@@ -38,10 +38,10 @@ function DirRow({ item, onTap }: { item: DirectoryItem; onTap: () => void }) {
     <view {...bind} className={`DirRow ${hover ? 'DirRow-hover' : ''} ${pressed ? 'Pressed-row' : ''}`} bindtap={onTap}>
       <Avatar id={item.room} label={item.name || item.room} size={24} room />
       <view className="DirInfo">
-        <text className="DirName" text-maxline="1">
+        <text className="DirName L1" text-maxline="1">
           {item.name || item.room.split('@')[0]}
         </text>
-        <text className="DirAddr" text-maxline="1">
+        <text className="DirAddr L1" text-maxline="1">
           {item.room}
         </text>
       </view>
@@ -194,10 +194,10 @@ export function NewSheet(props: SheetProps) {
                 <view className="ResultTop">
                   <Avatar id={cand.jid} label={info?.name || cand.jid} size={36} room />
                   <view className="ResultInfo">
-                    <text className="ResultTitle" text-maxline="1">
+                    <text className="ResultTitle L1" text-maxline="1">
                       {kind === 'new_room' ? cand.jid.split('@')[0] : info?.name || cand.jid.split('@')[0]}
                     </text>
-                    <text className="ResultSub" text-maxline="1">
+                    <text className="ResultSub L1" text-maxline="1">
                       {kind === 'new_room'
                         ? `New room on ${cand.jid.split('@')[1]}`
                         : `${cand.jid}${typeof info?.occupants === 'number' ? `  ·  ${info.occupants} here` : ''}`}
@@ -394,10 +394,10 @@ export function AccountMenu({
             <Avatar id={me} src={avatar} size={40} />
           </view>
           <view className="PopInfo">
-            <text className="PopName" text-maxline="1">
+            <text className="PopName L1" text-maxline="1">
               {me.split('@')[0]}
             </text>
-            <text className="PopJid" text-maxline="1">
+            <text className="PopJid L1" text-maxline="1">
               {me}
             </text>
           </view>

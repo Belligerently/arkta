@@ -1099,3 +1099,14 @@ export function joinProblem(
   }
 }
 
+/** How many lines `text` takes in a field `width` px wide (estimated; see Composer). */
+export function composerLines(text: string, width: number): number {
+  if (width < 40) return Math.max(1, text.split('\n').length);
+  let lines = 0;
+  for (const seg of text.split('\n')) {
+    let px = 0;
+    for (const ch of seg) px += ch.charCodeAt(0) > 0x2e7f ? 14 : /[mwMW@%]/.test(ch) ? 10.5 : /[ilj.,'!|:;\s]/.test(ch) ? 4 : 7.2;
+    lines += Math.max(1, Math.ceil(px / width));
+  }
+  return lines;
+}

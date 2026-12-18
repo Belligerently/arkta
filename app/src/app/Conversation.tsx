@@ -2,9 +2,9 @@
 // Copyright (C) 2026 The Arkta contributors
 
 import { useEffect, useMemo, useRef, useState } from '@lynx-js/react';
-import { Avatar, Btn, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, DragBar, isCompact, IS_MOBILE } from './ui';
-import { hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
-import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, type ChatHistory, type Msg, type Occupant, type Room } from './model';
+import { Avatar, Btn, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
+import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
+import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
 import { sizeLabel } from './sbmodel';
 
 export interface ConvoProps {
@@ -96,8 +96,10 @@ interface BubbleCtx {
   onMedia: (url: string) => void;
   /** The bubble whose tools show without hover: phones (after a long press) and the design preview. */
   toolsFor?: string | null;
-  /** Phones: long-press a bubble to show its tools (`null` hides them). */
+  /** Phones: long-press a bubble for its action sheet (`null` closes it). */
   onHold?: (key: string | null) => void;
+  /** Phones: the bubble whose action sheet is open. */
+  held?: string | null;
   pickFor?: string | null;
 }
 
@@ -120,7 +122,7 @@ function XImage({ url, name, auto, ctx }: { url: string; name: string; auto: boo
     return (
       <view className="SbFile SbFile-link XLoadImg" bindtap={() => ctx.onMedia(url)} accessibility-label={`Load picture from ${hostLabel(url)}`}>
         <Icon name="image" color={p.text2} size={14} />
-        <text className="SbFileName" text-maxline="1">
+        <text className="SbFileName L1" text-maxline="1">
           {name}
         </text>
         <text className="XLoadText">Load from {hostLabel(url)}</text>
@@ -156,7 +158,7 @@ function XFile({ m, ctx }: { m: Msg; ctx: BubbleCtx }) {
   return (
     <view {...bind} className={`SbFile ${live ? 'SbFile-link' : ''} ${hover && live ? 'SbFile-hover' : ''}`} bindtap={live ? () => openUrl(a.url) : undefined}>
       {m.status === 'pending' ? <Spinner size={11} /> : <Icon name="clip" color={p.text2} size={13} />}
-      <text className="SbFileName" text-maxline="1">
+      <text className="SbFileName L1" text-maxline="1">
         {name}
       </text>
       {a.size ? <text className="SbFileSize">{sizeLabel(a.size)}</text> : null}
@@ -211,13 +213,13 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
     : { borderTopLeftRadius: px(first ? R : r), borderTopRightRadius: px(R), borderBottomRightRadius: px(R), borderBottomLeftRadius: px(last ? R : r) };
   const tools = (reply ? 1 : 0) + (react ? 1 : 0) + (edit ? 1 : 0) + (del ? 1 : 0);
   const width = picking ? (QUICK.length + 1) * 30 + 14 : tools * 28 + 14;
-  const showTools = (hov.hover || picking || ctx.toolsFor === m.key) && tools > 0 && !m.retracted;
+  const showTools = (isTouch() ? !IS_MOBILE && ctx.toolsFor === m.key && !ctx.held : hov.hover || picking || ctx.toolsFor === m.key) && tools > 0 && !m.retracted;
   return (
     <view
       id={`xm-${m.key}`}
       className={`XBubbleWrap XBubbleWrap-${side}`}
       {...hov.bind}
-      bindlongpress={IS_MOBILE && tools > 0 && !m.retracted ? () => ctx.onHold?.(m.key) : undefined}
+      bindlongpress={isTouch() && tools > 0 && !m.retracted ? () => ctx.onHold?.(m.key) : undefined}
     >
       {bubble ? (
         <view
@@ -230,7 +232,7 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
               accessibility-label={q ? `Reply to ${q.name}` : 'Reply to a message not loaded here'}
               catchtap={() => q?.key && ctx.onJump(q.key)}
             >
-              <text className={`XQuoteName XQuoteName-${side}`} text-maxline="1">
+              <text className={`XQuoteName XQuoteName-${side} L1`} text-maxline="1">
                 {q ? q.name : 'Reply'}
               </text>
               <text className={`XQuoteText XQuoteText-${side}`} text-maxline="2">
@@ -370,10 +372,10 @@ export function ComposerBar({ icon, label, detail, onCancel }: { icon: 'reply' |
   return (
     <view className={`SbComposerBar ${mo('enter-rise')}`}>
       <Icon name={icon} color={p.accent} size={13} />
-      <text className="SbComposerBarLabel" text-maxline="1">
+      <text className="SbComposerBarLabel L1" text-maxline="1">
         {label}
       </text>
-      <text className="SbComposerBarText" text-maxline="1">
+      <text className="SbComposerBarText L1" text-maxline="1">
         {detail}
       </text>
       <view className="SbComposerBarX" bindtap={onCancel}>
@@ -407,9 +409,12 @@ export function Composer({
   const p = usePalette();
   const draft = useRef('');
   const [has, setHas] = useState(false);
-  // Lynx's textarea doesn't size itself: grow with the lines typed, up to 6.
+  // Lynx's textarea doesn't size itself: grow with the lines, typed or wrapped, up to 6.
+  // Wrapping is estimated from the box's width (an average letter is about 7 px at 13.5 px),
+  // rounding up, so a line wraps here no later than in the field.
   const [rows, setRows] = useState(1);
-  const fit = (v: string) => setRows(Math.min(6, v.split('\n').length));
+  const boxW = useRef(0);
+  const fit = (v: string) => setRows(Math.min(6, composerLines(v, boxW.current - (onAttach ? 34 : 0) - 16 - 6 - 30 - 8)));
   const [focus, setFocus] = useState(false);
   const setBox = (value: string) => {
     lynx.createSelectorQuery().select('#composer').invoke({ method: 'setValue', params: { value } }).exec();
@@ -497,7 +502,16 @@ export function Composer({
   return (
     <view className="Composer">
       {above}
-      <view className={`ComposerBox ${focus ? 'ComposerBox-focus' : ''} ${enabled ? '' : 'ComposerBox-off'}`}>
+      <view
+        className={`ComposerBox ${focus ? 'ComposerBox-focus' : ''} ${enabled ? '' : 'ComposerBox-off'}`}
+        bindlayoutchange={(e: any) => {
+          const w = Number(e?.detail?.width ?? 0) || 0;
+          if (w && Math.abs(w - boxW.current) > 1) {
+            boxW.current = w;
+            fit(draft.current);
+          }
+        }}
+      >
         {onAttach ? (
           <view className="AttachBtn" bindtap={attach}>
             <Icon name="clip" color={enabled ? p.text2 : p.text3} size={16} />
@@ -611,7 +625,7 @@ function MemberRow({
     <view className="XMemberWrap">
       <view {...bind} className={`Member ${hover || open ? 'Member-hover' : ''}`} bindtap={actions.length ? onTap : undefined}>
         <Avatar id={o.nick} label={o.nick} src={avatar} size={22} />
-        <text className="MemberNick" text-maxline="1">
+        <text className="MemberNick L1" text-maxline="1">
           {o.nick}
         </text>
         {tag ? <text className="MemberTag">{tag}</text> : null}
@@ -954,9 +968,9 @@ export function Conversation(props: ConvoProps) {
   // right after the long press (the finger lifting) doesn't close them.
   const [held, setHeld] = useState<string | null>(null);
   const heldAt = useRef(0);
-  function hold(key: string | null) {
+  function hold(key: string | null, now = false) {
     if (key) heldAt.current = Date.now();
-    else if (Date.now() - heldAt.current < 450) return;
+    else if (!now && Date.now() - heldAt.current < 450) return;
     setHeld(key);
   }
 
@@ -999,8 +1013,11 @@ export function Conversation(props: ConvoProps) {
     },
     flash,
     onHold: hold,
+    held: held ?? (pv.includes('hold') ? [...messages].reverse().find((m) => !m.own && !m.retracted && m.body)?.key ?? null : null),
     toolsFor: held ?? (pv.includes('xtools') ? [...messages].reverse().find((m) => m.own && !m.retracted)?.key ?? null : pv.includes('xpick') ? [...messages].reverse().find((m) => !m.own && !m.retracted)?.key ?? null : null),
   };
+
+  const heldMsg = ctx.held && isTouch() ? messages.find((m) => m.key === ctx.held && !m.retracted) ?? null : null;
 
   // Find in this conversation (the messages loaded here).
   const [searching, setSearching] = useState(pv.includes('xsearch'));
@@ -1076,10 +1093,10 @@ export function Conversation(props: ConvoProps) {
         {props.onBack ? <IconBtn icon="back" onTap={props.onBack} size={36} title="Back" /> : null}
         <Avatar id={id} label={title} src={avatar} size={30} room={isRoom} show={show} ring={p.canvas} />
         <view className="HeaderInfo">
-          <text className="HeaderTitle" text-maxline="1">
+          <text className="HeaderTitle L1" text-maxline="1">
             {title}
           </text>
-          <text className="HeaderSub" text-maxline="1">
+          <text className="HeaderSub L1" text-maxline="1">
             {sub}
           </text>
         </view>
@@ -1104,7 +1121,7 @@ export function Conversation(props: ConvoProps) {
       {isRoom && room?.status === 'joined' && subtitle ? (
         <view className="Topic">
           <text className="TopicLabel">TOPIC</text>
-          <text className="TopicText" text-maxline="1">
+          <text className="TopicText L1" text-maxline="1">
             {subtitle}
           </text>
         </view>
@@ -1159,7 +1176,7 @@ export function Conversation(props: ConvoProps) {
                 <view className="SbTypingDot SbTypingDot-2" />
                 <view className="SbTypingDot SbTypingDot-3" />
               </view>
-              <text className="SbTypingText" text-maxline="1">
+              <text className="SbTypingText L1" text-maxline="1">
                 {`${title} is typing…`}
               </text>
             </>
@@ -1187,6 +1204,25 @@ export function Conversation(props: ConvoProps) {
           prefill={fill}
         />
       )}
+      <ActionSheet
+        open={!!heldMsg}
+        reactions={heldMsg && ctx.canReact(heldMsg) ? QUICK.slice(0, 6) : undefined}
+        onReact={(e) => heldMsg && ctx.onReact(heldMsg, toggleReaction(heldMsg, ctx.me, e))}
+        actions={heldMsg ? xmppActions(heldMsg, ctx) : []}
+        onClose={(chosen) => hold(null, chosen)}
+      />
     </view>
   );
 }
+
+/** Phones: what the long-press sheet offers for a message (the desktop's hover tools, plus Copy). */
+function xmppActions(m: Msg, ctx: BubbleCtx): SheetAction[] {
+  const out: SheetAction[] = [];
+  if (ctx.canReply(m)) out.push({ icon: 'reply', label: 'Reply', onTap: () => ctx.onReply(m) });
+  if (ctx.canEdit(m)) out.push({ icon: 'pencil', label: 'Edit message', onTap: () => ctx.onEdit(m) });
+  const text = m.retracted ? '' : m.attachment && m.body.trim() === m.attachment.url ? m.attachment.url : m.body;
+  if (text) out.push({ icon: 'copy', label: m.attachment && text === m.attachment.url ? 'Copy link' : 'Copy text', onTap: () => void copyText(text) });
+  if (ctx.canRetract(m)) out.push({ icon: 'trash', label: 'Delete for everyone', danger: true, onTap: () => ctx.onRetract(m) });
+  return out;
+}
+

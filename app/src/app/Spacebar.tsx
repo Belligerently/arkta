@@ -6,7 +6,7 @@
 // (Discord-style) communities are organised: guilds → categories → channels.
 
 import { useEffect, useMemo, useRef, useState } from '@lynx-js/react';
-import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth } from './ui';
+import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { MenuItem, Toasts } from './Overlays';
 import {
@@ -191,7 +191,7 @@ function Rail({ s, onView, onSwitch, onAdd, xmppUnread }: { s: SbState; onView: 
   const add = useHover();
   return (
     <view className="SbRail">
-      <view className="SbRailTop">
+      <view className={`SbRailTop ${IS_MOBILE ? 'SbRailTop-phone' : ''}`}>
         <DragBar className="DragFill" />
       </view>
       <RailItem id={HOME} label="Direct messages" icon="chat" active={s.view === HOME} unread={unreadIn(s, HOME)} mentions={mentionsIn(s, HOME)} index={0} onTap={() => onView(HOME)} />
@@ -274,7 +274,7 @@ function ChanRow({
       ) : (
         <Icon name={icon ?? 'hash'} color={active || unread ? p.text : p.text3} size={15} />
       )}
-      <text className={`RowTitle ${avatar ? '' : 'SbChanTitle'} ${unread ? 'RowTitle-unread' : ''} ${active ? 'RowTitle-active' : ''} ${!active && !unread ? 'SbChanTitle-quiet' : ''}`} text-maxline="1">
+      <text className={`RowTitle ${avatar ? '' : 'SbChanTitle'} ${unread ? 'RowTitle-unread' : ''} ${active ? 'RowTitle-active' : ''} ${!active && !unread ? 'SbChanTitle-quiet' : ''} L1`} text-maxline="1">
         {label}
       </text>
       {onSettings && (hover || active) ? (
@@ -312,7 +312,7 @@ function GuildHead({ s, guild, open, onTap }: { s: SbState; guild: SbGuild; open
   return (
     <view className="SbGuildHeadWrap">
       <view {...bind} className={`SbGuildHead ${hover || open ? 'SbGuildHead-on' : ''} ${pressed ? 'Pressed-row' : ''}`} bindtap={onTap}>
-        <text className="SbSideTitle" text-maxline="1">
+        <text className="SbSideTitle L1" text-maxline="1">
           {guild.name}
         </text>
         <view className={`SbGuildChevron ${open ? 'SbGuildChevron-open' : ''}`}>
@@ -368,14 +368,14 @@ function ChannelPane({
   return (
     <view className="Sidebar SbSide" style={{ width: `${width}px` }}>
       {/* The window buttons sit in this strip; the title goes below them. */}
-      <view className="SbSideTop">
+      <view className={`SbSideTop ${IS_MOBILE ? 'SbSideTop-phone' : ''}`}>
         <DragBar className="DragFill" />
       </view>
       {guild ? (
         <GuildHead s={s} guild={guild} open={guildMenuOpen} onTap={onGuildMenu} />
       ) : (
         <view className="SbGuildHead">
-          <text className="SbSideTitle" text-maxline="1">
+          <text className="SbSideTitle L1" text-maxline="1">
             Direct messages
           </text>
         </view>
@@ -405,7 +405,7 @@ function ChannelPane({
                   {g.category ? (
                     <view className="SectionHead">
                       <view className="SectionToggle" bindtap={() => onToggleCollapsed(`c:${key}`)}>
-                        <text className="SectionTitle" text-maxline="1">
+                        <text className="SectionTitle L1" text-maxline="1">
                           {(g.category.name ?? '').toUpperCase()}
                         </text>
                         <view className={`SectionChevron ${shut ? 'SectionChevron-closed' : ''}`}>
@@ -493,12 +493,12 @@ function ChannelPane({
       <view {...me.bind} className={`Account ${me.hover || menuOpen ? 'Account-hover' : ''} ${me.pressed ? 'Pressed-row' : ''}`} bindtap={onMenu}>
         <Avatar id={s.me?.id ?? '?'} label={userName(s.me)} src={s.me ? s.images[`u:${s.me.id}`] : null} size={26} />
         <view className="AccountInfo">
-          <text className="AccountName" text-maxline="1">
+          <text className="AccountName L1" text-maxline="1">
             {userName(s.me)}
           </text>
           <view className="AccountState">
             <view className="StateDot" style={{ backgroundColor: dot }} />
-            <text className="AccountStateText" text-maxline="1">
+            <text className="AccountStateText L1" text-maxline="1">
               {s.conn === 'online' ? s.instance : STATE_LABEL[s.conn]}
             </text>
           </view>
@@ -689,7 +689,7 @@ function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
   return (
     <view className="SbEmbed" style={{ borderLeftColor: e.color ? hex(e.color) : p.text3 }}>
       {e.author ? (
-        <text className="SbEmbedAuthor" text-maxline="1">
+        <text className="SbEmbedAuthor L1" text-maxline="1">
           {e.author}
         </text>
       ) : null}
@@ -730,7 +730,7 @@ function FileRow({ a }: { a: SbAttachment }) {
   return (
     <view {...bind} className={`SbFile ${a.url ? 'SbFile-link' : ''} ${hover && a.url ? 'SbFile-hover' : ''}`} bindtap={a.url ? () => openUrl(a.url!) : undefined}>
       <Icon name="clip" color={p.text2} size={13} />
-      <text className="SbFileName" text-maxline="1">
+      <text className="SbFileName L1" text-maxline="1">
         {a.filename}
       </text>
       <text className="SbFileSize">{sizeLabel(a.size)}</text>
@@ -812,9 +812,9 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
   return (
     <view
       {...bind}
-      bindlongpress={IS_MOBILE && live ? () => ctx.onHold?.(m.key) : undefined}
+      bindlongpress={isTouch() && live ? () => ctx.onHold?.(m.key) : undefined}
       id={m.id ? `sbm-${m.id}` : undefined}
-      className={`SbLine ${m.status === 'pending' ? 'SbLine-pending' : ''} ${hover && live ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
+      className={`SbLine ${m.status === 'pending' ? 'SbLine-pending' : ''} ${(hover && live && !isTouch()) || ctx.held === m.key ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
     >
       {m.forwarded ? (
         <view className="SbFwd">
@@ -852,7 +852,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
       {m.thread ? (
         <view className="SbThreadChip" bindtap={() => ctx.onOpenThread(m.thread!.id, m.thread!.name)}>
           <Icon name="thread" color={p.accent} size={13} />
-          <text className="SbThreadName" text-maxline="1">
+          <text className="SbThreadName L1" text-maxline="1">
             {m.thread.name}
           </text>
           <text className="SbThreadOpen">Open thread</text>
@@ -875,7 +875,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
       ) : m.edited || m.status !== 'sent' ? (
         <text className="SbMeta">{m.status === 'pending' ? (m.attachments.length ? 'uploading…' : 'sending…') : 'edited'}</text>
       ) : null}
-      {(hover || picking || ctx.held === m.key) && live ? (
+      {(hover || picking) && live && !isTouch() ? (
         <view className={`SbTools ${mo('enter-fade')}`} catchtap={() => ctx.onHold?.(null)}>
           {picking ? (
             <>
@@ -953,7 +953,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
             {replyName ?? 'Original message was deleted'}
           </text>
           {reply.author ? (
-            <text className="SbReplyText" text-maxline="1">
+            <text className="SbReplyText L1" text-maxline="1">
               {reply.content ? ctx.render(reply.content) : 'Click to see attachment'}
             </text>
           ) : null}
@@ -965,7 +965,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
         </view>
         <view className="SbGroupMain">
           <view className="SbGroupHead">
-            <text className="SbAuthor" style={{ color: color ?? p.text }} text-maxline="1" bindtap={() => onProfile(author.id)}>
+            <text className="SbAuthor L1" style={{ color: color ?? p.text }} text-maxline="1" bindtap={() => onProfile(author.id)}>
               {name}
             </text>
             <text className="SbTime">{timeLabel(first.ts)}</text>
@@ -1007,7 +1007,7 @@ function PinsPanel({ s, ctx, pins, onClose, onJump }: { s: SbState; ctx: MsgCtx;
             <view key={m.key} className="SbPin">
               <view className="SbPinHead">
                 <Avatar id={m.author.id} label={memberName(s, ctx.guild?.id, m.author)} src={s.images[`u:${m.author.id}`]} size={20} />
-                <text className="SbPinName" text-maxline="1">
+                <text className="SbPinName L1" text-maxline="1">
                   {memberName(s, ctx.guild?.id, m.author)}
                 </text>
                 <text className="SbTime">{timeLabel(m.ts)}</text>
@@ -1089,10 +1089,10 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
             <view key={m.key} className="SbPin SbSearchHit" bindtap={() => m.id && onOpen(m.channel ?? channelId, m.id)}>
               <view className="SbPinHead">
                 <Avatar id={m.author.id} label={memberName(s, guild.id, m.author)} src={s.images[`u:${m.author.id}`]} size={20} />
-                <text className="SbPinName" text-maxline="1">
+                <text className="SbPinName L1" text-maxline="1">
                   {memberName(s, guild.id, m.author)}
                 </text>
-                <text className="SbSearchWhere" text-maxline="1">
+                <text className="SbSearchWhere L1" text-maxline="1">
                   #{chanName(m.channel ?? channelId)}
                 </text>
                 <text className="SbTime">{dateLabel(m.ts)}</text>
@@ -1217,9 +1217,9 @@ function SbConvo({
   // right after the long press (the finger lifting) doesn't close them.
   const [held, setHeld] = useState<string | null>(null);
   const heldAt = useRef(0);
-  function hold(key: string | null) {
+  function hold(key: string | null, now = false) {
     if (key) heldAt.current = Date.now();
-    else if (Date.now() - heldAt.current < 450) return;
+    else if (!now && Date.now() - heldAt.current < 450) return;
     setHeld(key);
   }
   const ctx: MsgCtx = {
@@ -1416,6 +1416,9 @@ function SbConvo({
   }, [lastKey]);
 
   const replyName = replyTo ? memberName(s, guild?.id, replyTo.author) : '';
+  // Phones: the message a long press opened the sheet for (the design preview: `hold`).
+  const heldKey = held ?? (preview.includes('hold') ? msgs.filter((m) => m.id && m.content).slice(-1)[0]?.key ?? null : null);
+  const heldMsg = heldKey ? msgs.find((m) => m.key === heldKey && m.status === 'sent' && !!m.id) ?? null : null;
   return (
     <view className={`Convo SbConvo ${mo('enter-swap')}`}>
       <view className="Header">
@@ -1429,10 +1432,10 @@ function SbConvo({
           </view>
         )}
         <view className="HeaderInfo">
-          <text className="HeaderTitle" text-maxline="1">
+          <text className="HeaderTitle L1" text-maxline="1">
             {title}
           </text>
-          <text className="HeaderSub" text-maxline="1">
+          <text className="HeaderSub L1" text-maxline="1">
             {dm ? `direct message · ${s.instance}` : thread ? `thread in #${parent?.name ?? 'channel'}` : info.topic || `${guild?.name ?? ''} · ${s.instance}`}
           </text>
         </view>
@@ -1492,6 +1495,7 @@ function SbConvo({
           stick.view.bindlayoutchange(e);
         }}
         bindscroll={stick.view.bindscroll}
+        bindcontentsizechanged={stick.view.bindcontentsizechanged}
         bindtap={held ? () => hold(null) : undefined}
       >
         <view style={{ height: `${spacer}px` }} />
@@ -1565,7 +1569,7 @@ function SbConvo({
               <view className="SbTypingDot SbTypingDot-2" />
               <view className="SbTypingDot SbTypingDot-3" />
             </view>
-            <text className="SbTypingText" text-maxline="1">
+            <text className="SbTypingText L1" text-maxline="1">
               {typingLine(typingHere)}
             </text>
           </>
@@ -1608,14 +1612,18 @@ function SbConvo({
                 {suggestions.map((u) => (
                   <view key={u.id} className="SbMention" bindtap={() => pickMention(u)} accessibility-element accessibility-label={`Mention ${userName(u)}`}>
                     <Avatar id={u.id} label={userName(u)} src={s.images[`u:${u.id}`]} size={22} />
-                    <text className="SbMentionName" text-maxline="1">
+                    <text className="SbMentionName L1" text-maxline="1">
                       {memberName(s, guild?.id, u)}
                     </text>
-                    <text className="SbMentionUser" text-maxline="1">
+                    <text className="SbMentionUser L1" text-maxline="1">
                       @{u.username}
                     </text>
                   </view>
                 ))}
+              </view>
+            ) : mentionQ !== null ? (
+              <view className={`SbMentions ${mo('enter-fade')}`}>
+                <text className="SbMentionsHead">{mentionQ ? `NO ONE HERE MATCHES @${mentionQ.toUpperCase()}` : 'NO ONE ELSE HERE TO MENTION'}</text>
               </view>
             ) : editing ? (
               <ComposerBar icon="pencil" label="Editing your message" detail="Enter saves" onCancel={stopEditing} />
@@ -1630,8 +1638,32 @@ function SbConvo({
           <text className="SbNoSendText">You don't have permission to send messages in #{title}.</text>
         </view>
       )}
+      <ActionSheet
+        open={!!heldMsg}
+        reactions={heldMsg && ctx.canReact ? QUICK.slice(0, 6) : undefined}
+        onReact={(e) => {
+          if (!heldMsg) return;
+          const r = (heldMsg.reactions ?? []).find((x) => !x.emoji_id && x.emoji === e);
+          ctx.onReact(heldMsg, e, null, !r?.me);
+        }}
+        onMoreEmoji={heldMsg && ctx.canReact ? () => ctx.onMoreEmoji(heldMsg) : undefined}
+        actions={heldMsg ? sbActions(heldMsg, ctx) : []}
+        onClose={(chosen) => hold(null, chosen)}
+      />
     </view>
   );
+}
+
+/** Phones: what the long-press sheet offers for a message (the same as the desktop's hover tools, plus Copy). */
+function sbActions(m: SbMsg, ctx: MsgCtx): SheetAction[] {
+  const out: SheetAction[] = [];
+  if (ctx.canWrite) out.push({ icon: 'reply', label: 'Reply', onTap: () => ctx.onReply(m) });
+  if (m.own && !m.poll) out.push({ icon: 'pencil', label: 'Edit message', onTap: () => ctx.onEdit(m) });
+  if (ctx.canThread && !m.thread) out.push({ icon: 'thread', label: 'Start a thread', onTap: () => ctx.onThread(m) });
+  if (ctx.canPin && (m.kind ?? 0) !== 6) out.push({ icon: 'bookmark', label: m.pinned ? 'Unpin message' : 'Pin message', accent: m.pinned, onTap: () => ctx.onPin(m) });
+  if (m.content) out.push({ icon: 'copy', label: 'Copy text', onTap: () => void copyText(m.content) });
+  if (m.own || ctx.canManage) out.push({ icon: 'trash', label: 'Delete message', danger: true, onTap: () => ctx.onDelete(m) });
+  return out;
 }
 
 function SbWelcome({ s }: { s: SbState }) {
@@ -1690,11 +1722,11 @@ function MemberRow({ s, guild, e, index, onTap }: { s: SbState; guild: SbGuild; 
     >
       <Avatar id={uid} label={name} src={s.images[`u:${uid}`]} size={34} show={showOf(e.status)} halo />
       <view className="SbMemberText">
-        <text className="SbMemberName" style={{ color: color ?? p.text }} text-maxline="1">
+        <text className="SbMemberName L1" style={{ color: color ?? p.text }} text-maxline="1">
           {name}
         </text>
         {note ? (
-          <text className="SbMemberNote" text-maxline="1">
+          <text className="SbMemberNote L1" text-maxline="1">
             {note}
           </text>
         ) : null}
@@ -1771,7 +1803,7 @@ function MemberPanel({
             return (
               <view key={g.id} className="MemberSection">
                 <view className="SbMemberHead" bindtap={() => setShut({ ...shut, [key]: !closed })}>
-                  <text className="MemberSectionLabel SbMemberLabel" text-maxline="1">
+                  <text className="MemberSectionLabel SbMemberLabel L1" text-maxline="1">
                     {g.label.toUpperCase()} — {g.count}
                   </text>
                   <view className={`SectionChevron ${closed ? 'SectionChevron-closed' : ''}`}>
@@ -1870,7 +1902,7 @@ function ProfileCard({
           <text className="SbProfileName" text-maxline="2">
             {name}
           </text>
-          <text className="SbProfileUser" text-maxline="1">
+          <text className="SbProfileUser L1" text-maxline="1">
             {u ? userTag(u) : cur.userId}
             {d?.pronouns ? ` · ${d.pronouns}` : ''}
             {rel === REL.FRIEND ? ' · Friend' : rel === REL.BLOCKED ? ' · Blocked' : ''}
@@ -2025,10 +2057,10 @@ function SbMenu({
         <view className="PopHead" bindtap={onProfile}>
           <Avatar id={s.me?.id ?? '?'} label={userName(s.me)} src={s.me ? s.images[`u:${s.me.id}`] : null} size={40} />
           <view className="PopInfo">
-            <text className="PopName" text-maxline="1">
+            <text className="PopName L1" text-maxline="1">
               {userName(s.me)}
             </text>
-            <text className="PopJid" text-maxline="1">
+            <text className="PopJid L1" text-maxline="1">
               {s.me ? `${userTag(s.me)} · ${s.instance}` : s.instance}
             </text>
           </view>
@@ -2178,10 +2210,10 @@ function ServerSheet({
             )}
           </view>
           <view className="SbServerName">
-            <text className="SbProfileName" text-maxline="1">
+            <text className="SbProfileName L1" text-maxline="1">
               {guild.name}
             </text>
-            <text className="SbProfileUser" text-maxline="1">
+            <text className="SbProfileUser L1" text-maxline="1">
               {list?.memberCount ?? guild.member_count ?? '?'} members · created {dateLabel(snowflakeMs(guild.id))}
             </text>
           </view>
@@ -2271,7 +2303,7 @@ function ServerSheet({
           {manageRoles ? (
             <view className="SbRoleRow SbRoleRow-tap" bindtap={() => setRoleId(guild.id)}>
               <view className="SbRoleDotBig" style={{ backgroundColor: p.text3 }} />
-              <text className="SbRoleRowName" text-maxline="1">
+              <text className="SbRoleRowName L1" text-maxline="1">
                 @everyone
               </text>
               <text className="MemberTag">default permissions</text>
@@ -2283,7 +2315,7 @@ function ServerSheet({
             .map((r) => (
               <view key={r.id} className={`SbRoleRow ${manageRoles ? 'SbRoleRow-tap' : ''}`} bindtap={manageRoles ? () => setRoleId(r.id) : undefined}>
                 <view className="SbRoleDotBig" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
-                <text className="SbRoleRowName" style={r.color ? { color: hex(r.color) } : undefined} text-maxline="1">
+                <text className="SbRoleRowName L1" style={r.color ? { color: hex(r.color) } : undefined} text-maxline="1">
                   {r.name}
                 </text>
                 {r.hoist ? <text className="MemberTag">listed separately</text> : null}
@@ -2325,7 +2357,7 @@ function InviteSheet({ s, exiting, onClose }: { s: SbState; exiting: boolean; on
           <>
             <text className="ExplainText">Share this code. People enter it in their Spacebar app to join, landing in #{chan?.name ?? 'channel'}.</text>
             <view className={`SbInviteCode ${mo('enter-pop')}`}>
-              <text className="SbInviteCodeText" text-maxline="1">
+              <text className="SbInviteCodeText L1" text-maxline="1">
                 {inv.code}
               </text>
               <Btn
@@ -3031,7 +3063,7 @@ export function SbLoginForm({
         </text>
       ) : null}
       {busy && !error && steps.length ? (
-        <text className="LoginStep" text-maxline="1">
+        <text className="LoginStep L1" text-maxline="1">
           {steps[steps.length - 1]}
         </text>
       ) : null}

@@ -224,7 +224,7 @@ export function Login({
 
           {error ? <text className={`LoginError ${mo('enter-fade')}`}>{error}</text> : null}
           {busy && !error && steps.length ? (
-            <text className="LoginStep" text-maxline="1">
+            <text className="LoginStep L1" text-maxline="1">
               {steps[steps.length - 1]}
             </text>
           ) : null}

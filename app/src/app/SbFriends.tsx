@@ -69,14 +69,14 @@ function FriendRow({
       <Avatar id={r.id} label={name} src={s.images[`u:${r.id}`]} size={36} show={r.kind === REL.FRIEND ? showOf(status) : undefined} halo={r.kind === REL.FRIEND} />
       <view className="SbFriendText">
         <view className="SbFriendNameRow">
-          <text className="SbFriendName" text-maxline="1">
+          <text className="SbFriendName L1" text-maxline="1">
             {name}
           </text>
-          <text className="SbFriendTag" text-maxline="1">
+          <text className="SbFriendTag L1" text-maxline="1">
             {userTag(u)}
           </text>
         </view>
-        <text className="SbFriendNote" text-maxline="1">
+        <text className="SbFriendNote L1" text-maxline="1">
           {line}
         </text>
       </view>

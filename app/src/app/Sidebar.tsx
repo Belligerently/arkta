@@ -55,7 +55,7 @@ function ConvoRow({
         <Avatar id={row.id} label={row.title} src={avatar} size={24} room={row.kind === 'room'} show={row.show} ring={active ? p.rowActive : undefined} />
       </view>
       <text
-        className={`RowTitle ${unread ? 'RowTitle-unread' : ''} ${idle ? 'RowTitle-idle' : ''} ${active ? 'RowTitle-active' : ''}`}
+        className={`RowTitle ${unread ? 'RowTitle-unread' : ''} ${idle ? 'RowTitle-idle' : ''} ${active ? 'RowTitle-active' : ''} L1`}
         text-maxline="1"
       >
         {row.title}
@@ -352,12 +352,12 @@ export function Sidebar({
       >
         <Avatar id={me || '?'} src={myAvatar} size={26} />
         <view className="AccountInfo">
-          <text className="AccountName" text-maxline="1">
+          <text className="AccountName L1" text-maxline="1">
             {me.split('@')[0] || 'Not signed in'}
           </text>
           <view className="AccountState">
             <view className="StateDot" style={{ backgroundColor: dot }} />
-            <text className="AccountStateText" text-maxline="1">{stateText}</text>
+            <text className="AccountStateText L1" text-maxline="1">{stateText}</text>
           </view>
         </view>
         <Icon name="chevronUpDown" color={p.text3} size={14} />

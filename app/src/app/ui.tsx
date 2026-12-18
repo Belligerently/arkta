@@ -137,6 +137,15 @@ export const VAULT_SHORT = IS_MOBILE ? 'Keystore' : 'Keychain';
 /** This device, in the words the user sees. */
 export const DEVICE = IS_MOBILE ? 'this phone' : 'this Mac';
 
+let touchMode = IS_MOBILE;
+/** Touch screens: long-press a message for its actions in a bottom sheet (the phone design preview sets it too). */
+export function isTouch(): boolean {
+  return touchMode;
+}
+export function setTouch(v: boolean) {
+  touchMode = v || IS_MOBILE;
+}
+
 let compactMode = false;
 /**
  * Phone-sized layout: one screen at a time (list, then chat, then details).
@@ -267,14 +276,24 @@ export function useStickToBottom(id: string) {
   // While Arkta's own scroll runs, scroll events don't count as the reader leaving.
   const pinUntil = useRef(0);
   const pinned = () => atBottom.current || Date.now() < pinUntil.current;
-  const toBottom = (smooth: boolean) => {
-    atBottom.current = true;
-    pinUntil.current = Date.now() + (smooth ? 600 : 150);
+  const scroll = (smooth: boolean) =>
     lynx
       .createSelectorQuery()
       .select(`#${id}`)
       .invoke({ method: 'scrollTo', params: { index: 0, offset: contentH.current + viewH.current + 1000, smooth } })
       .exec();
+  const retries = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const toBottom = (smooth: boolean) => {
+    atBottom.current = true;
+    pinUntil.current = Date.now() + (smooth ? 600 : 450);
+    scroll(smooth);
+    if (smooth) return;
+    // Android: the layout event can arrive before the native scroll view has taken its new
+    // size (a reply bar appearing, the keyboard, pictures loading), and a scroll then stops at
+    // the old bottom. Scroll again once it has settled.
+    // (Lynx's clearTimeout takes exactly one argument.)
+    retries.current.forEach((t) => clearTimeout(t));
+    retries.current = [90, 280].map((ms) => setTimeout(() => atBottom.current && scroll(false), ms));
   };
   return {
     pinned,
@@ -282,6 +301,10 @@ export function useStickToBottom(id: string) {
     view: {
       bindlayoutchange: (e: any) => {
         viewH.current = layoutHeight(e);
+        if (pinned()) toBottom(false);
+      },
+      // The native size of what scrolls changed: keep the newest message in view.
+      bindcontentsizechanged: () => {
         if (pinned()) toBottom(false);
       },
       bindscroll: (e: any) => {
@@ -734,6 +757,69 @@ export function Chip({ label, tone: t = 'neutral' }: { label: string; tone?: 'ne
   return (
     <view className={`Chip Chip-${t}`}>
       <text className={`ChipText ChipText-${t}`}>{label}</text>
+    </view>
+  );
+}
+
+export type SheetAction = { icon: IconName; label: string; onTap: () => void; danger?: boolean; accent?: boolean };
+
+/**
+ * Phones: what a long press on a message opens, as in other chat apps. A row of
+ * quick reactions, then the actions, sliding up from the bottom. Tapping outside
+ * or choosing anything closes it.
+ */
+export function ActionSheet({
+  open,
+  reactions,
+  onReact,
+  onMoreEmoji,
+  actions,
+  onClose,
+}: {
+  open: boolean;
+  reactions?: string[];
+  onReact?: (emoji: string) => void;
+  onMoreEmoji?: () => void;
+  actions: SheetAction[];
+  /** `true` when an item was chosen (closes at once); without it, a tap on the dimmed area. */
+  onClose: (chosen?: boolean) => void;
+}) {
+  const p = usePalette();
+  const { mounted, state } = usePresence(open, MOTION.base);
+  if (!mounted) return null;
+  const leaving = state === 'exit';
+  const pick = (f: () => void) => () => {
+    onClose(true);
+    f();
+  };
+  return (
+    <view className="ActScrimWrap">
+      <view className={`ActScrim ${mo(leaving ? 'exit-fade' : 'enter-fade')}`} bindtap={() => onClose()} />
+      <view className={`ActSheet ${mo(leaving ? 'exit-sheet' : 'enter-sheet')}`} catchtap={() => {}}>
+        <view className="ActGrab" />
+        {reactions?.length && onReact ? (
+          <view className="ActReacts">
+            {reactions.map((e) => (
+              <view key={e} className="ActReact" accessibility-label={`React ${e}`} bindtap={pick(() => onReact(e))}>
+                <text className="ActReactEmoji">{e}</text>
+              </view>
+            ))}
+            {onMoreEmoji ? (
+              <view className="ActReact" accessibility-label="More emoji" bindtap={pick(onMoreEmoji)}>
+                <Icon name="plus" color={p.text2} size={20} />
+              </view>
+            ) : null}
+          </view>
+        ) : null}
+        <view className="ActList">
+          {actions.map((a, i) => (
+            <view key={a.label} className={`ActRow ${i ? 'ActRow-sep' : ''}`} accessibility-label={a.label} bindtap={pick(a.onTap)}>
+              <text className={`ActLabel ${a.danger ? 'ActLabel-danger' : ''}`}>{a.label}</text>
+              <Icon name={a.icon} color={a.danger ? p.danger : a.accent ? p.accent : p.text2} size={20} />
+            </view>
+          ))}
+        </view>
+      </view>
     </view>
   );
 }

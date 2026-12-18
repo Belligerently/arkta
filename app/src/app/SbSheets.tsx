@@ -29,7 +29,7 @@ export function SheetFrame({ title, exiting, onClose, children, wide }: { title:
     <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
       <view className={`Sheet ${wide ? 'SbSheetWide' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
         <view className="SheetHead">
-          <text className="SheetTitle" text-maxline="1">
+          <text className="SheetTitle L1" text-maxline="1">
             {title}
           </text>
           <IconBtn icon="x" onTap={onClose} size={24} />
@@ -312,7 +312,7 @@ export function ChannelSheet({
             <view className="SbPickRow">
               {[null, ...cats].map((c) => (
                 <view key={c?.id ?? '_'} className={`SbPick ${parent === (c?.id ?? null) ? 'SbPick-on' : ''}`} bindtap={() => setParent(c?.id ?? null)}>
-                  <text className={`SbPickText ${parent === (c?.id ?? null) ? 'SbPickText-on' : ''}`} text-maxline="1">
+                  <text className={`SbPickText ${parent === (c?.id ?? null) ? 'SbPickText-on' : ''} L1`} text-maxline="1">
                     {c ? c.name ?? 'category' : 'None'}
                   </text>
                 </view>
@@ -475,7 +475,7 @@ function PermsEditor({ guild, channel, command, nameOf }: { guild: SbGuild; chan
         {rows.map((r) => (
           <view key={r.id} className={`SbPermsWhoRow ${sel === r.id ? 'SbPermsWhoRow-on' : ''}`} bindtap={() => setSel(r.id)}>
             <Icon name={r.kind === 1 ? 'user' : 'shield'} color={sel === r.id ? p.accent : p.text3} size={13} />
-            <text className={`SbPermsWhoName ${sel === r.id ? 'SbPermsWhoName-on' : ''}`} text-maxline="1">
+            <text className={`SbPermsWhoName ${sel === r.id ? 'SbPermsWhoName-on' : ''} L1`} text-maxline="1">
               {r.name}
             </text>
           </view>
@@ -503,7 +503,7 @@ function PermsEditor({ guild, channel, command, nameOf }: { guild: SbGuild; chan
                 const v = overwriteBit(d, x.index);
                 return (
                   <view key={x.index} className="SbPermRow">
-                    <text className="SbPermLabel" text-maxline="1">
+                    <text className="SbPermLabel L1" text-maxline="1">
                       {x.label}
                     </text>
                     <view className="SbTri">
@@ -546,7 +546,7 @@ export function RolePicker({ roles, onPick, onClose }: { roles: SbRole[]; onPick
         roles.map((r) => (
           <view key={r.id} className="SbRolePick" bindtap={() => onPick(r)}>
             <view className="SbRoleDot" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
-            <text className="SbRoleName SbRolePickName" text-maxline="1">
+            <text className="SbRoleName SbRolePickName L1" text-maxline="1">
               {r.name}
             </text>
           </view>

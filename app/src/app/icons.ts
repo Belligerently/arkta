@@ -60,6 +60,7 @@ const P: Record<string, string> = {
   userPlus: '<circle cx="9.5" cy="8.5" r="3.8"/><path d="M3 19.5c.7-3.4 3.4-5.5 6.5-5.5s5.8 2.1 6.5 5.5"/><path d="M18.5 8v6M15.5 11h6"/>',
   userCheck: '<circle cx="9.5" cy="8.5" r="3.8"/><path d="M3 19.5c.7-3.4 3.4-5.5 6.5-5.5s5.8 2.1 6.5 5.5"/><path d="M15.5 11l2 2 4-4"/>',
   ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
   more: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/>',
   poll: '<path d="M5 19.5V11M10 19.5V5M15 19.5v-6M20 19.5V9"/>',
 };

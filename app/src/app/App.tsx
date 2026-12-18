@@ -10,7 +10,7 @@ import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, type SbMsg } from './
 import { SbShell, type SbCreds } from './Spacebar';
 import { sbNotice, xmppNotice } from './notifications';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
-import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, DEVICE } from './ui';
+import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, DEVICE } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -88,6 +88,7 @@ export function App() {
   setCompact(compact, width);
   const [mobileDetails, setMobileDetails] = useState(false);
   const [preview, setPreview] = useState('');
+  setTouch(preview.split(',').includes('phone'));
   const scheduled = useRef(new Set<number>());
   const [confirm, setConfirm] = useState<ConfirmReq | null>(null);
   const lastConfirm = useRef<ConfirmReq | null>(null);
