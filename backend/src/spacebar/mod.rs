@@ -63,6 +63,8 @@ pub enum SbCmd {
     Close {
         logout: bool,
     },
+    /// The app came back (see `Command::Wake`): check the gateway now.
+    Wake,
 }
 
 /// What the gateway loop should do after a command.
@@ -71,6 +73,8 @@ pub(crate) enum Next {
     /// Write this payload to the gateway socket.
     Gateway(Value),
     Close { logout: bool },
+    /// Check the connection now (or, while waiting to reconnect, stop waiting).
+    Wake,
 }
 
 pub struct SbHandle {
@@ -188,6 +192,7 @@ impl Ctx {
     pub fn handle(&self, cmd: SbCmd) -> Next {
         match cmd {
             SbCmd::Close { logout } => return Next::Close { logout },
+            SbCmd::Wake => return Next::Wake,
             SbCmd::Mfa(_) => {}
             SbCmd::Ui(cmd) => return self.ui(cmd),
             SbCmd::Members { guild_id, channel_id, start } => {
@@ -408,6 +413,23 @@ async fn keychain<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
     tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err("The Keychain request failed.".into()))
 }
 
+/// Extra attempts a saved sign-in makes before it reports a network error.
+const SAVED_RETRIES: u32 = 4;
+
+/// Wait before trying again, before the session exists. `false`: the UI closed it.
+/// Other commands can't be served yet and are dropped; a wake cuts the wait short.
+async fn pause(rx: &mut mpsc::Receiver<SbCmd>, d: Duration) -> bool {
+    let until = tokio::time::Instant::now() + d;
+    loop {
+        match tokio::time::timeout_at(until, rx.recv()).await {
+            Err(_) => return true,
+            Ok(None) | Ok(Some(SbCmd::Close { .. })) => return false,
+            Ok(Some(SbCmd::Wake)) => return true,
+            Ok(Some(_)) => {}
+        }
+    }
+}
+
 async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<SbCmd>, out: mpsc::UnboundedSender<Event>) {
     let instance = origin.key.clone();
     let account = crate::keychain::sb_account(&login, &instance);
@@ -451,9 +473,23 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
         Err(e) => return fail(e),
     };
     progress(format!("Looking up {instance}"));
-    let ep = match api::discover(&http, &origin).await {
-        Ok(ep) => ep,
-        Err(e) => return fail(e),
+    // A saved sign-in (opening the app) rides out a network that isn't up yet; one typed
+    // in by hand reports the problem at once.
+    let mut tries = 0;
+    let mut delay = Duration::from_secs(2);
+    let ep = loop {
+        match api::discover(&http, &origin).await {
+            Ok(ep) => break ep,
+            Err(e) if p.use_saved && e.code == "sb_network" && tries < SAVED_RETRIES => {
+                tries += 1;
+                emit(state(ConnState::Reconnecting, None, Some(instance.clone())));
+                if !pause(&mut rx, delay).await {
+                    return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
+                }
+                delay = (delay * 2).min(Duration::from_secs(30));
+            }
+            Err(e) => return fail(e),
+        }
     };
     progress(format!(
         "Found the API at {}",
@@ -527,6 +563,7 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
         }
     };
     let mut ever_ready = false;
+    let mut first_tries = 0;
     let mut backoff = Duration::from_secs(2);
     progress("Connecting to the gateway".into());
     loop {
@@ -560,8 +597,13 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
                 ));
             }
             gateway::End::Fatal(e) => return fail(e),
-            gateway::End::Retry(e) if !ever_ready => return fail(e),
+            // Never connected: a typed sign-in reports the problem; a saved one tries a few
+            // more times first (the network may still be coming up).
+            gateway::End::Retry(e) if !ever_ready && (!p.use_saved || first_tries >= SAVED_RETRIES) => return fail(e),
             gateway::End::Retry(_) => {
+                if !ever_ready {
+                    first_tries += 1;
+                }
                 emit(state(ConnState::Reconnecting, None, Some(instance.clone())));
                 let wake = tokio::time::Instant::now() + backoff;
                 backoff = (backoff * 2).min(Duration::from_secs(60));
@@ -569,14 +611,21 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
                     match tokio::time::timeout_at(wake, rx.recv()).await {
                         Err(_) => break,
                         Ok(None) => return emit(state(ConnState::Disconnected, None, Some(instance.clone()))),
-                        Ok(Some(cmd)) => {
-                            if let Next::Close { logout } = ctx.handle(cmd) {
+                        Ok(Some(cmd)) => match ctx.handle(cmd) {
+                            Next::Close { logout } => {
                                 if logout {
                                     sign_out(&ctx).await;
                                 }
                                 return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
                             }
-                        }
+                            // Back in the app (or on a new network): try now, and start the
+                            // back-off over.
+                            Next::Wake => {
+                                backoff = Duration::from_secs(2);
+                                break;
+                            }
+                            _ => {}
+                        },
                     }
                 }
             }

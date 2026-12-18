@@ -13,7 +13,9 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -39,6 +41,7 @@ class Backend(
     private var stdin: OutputStream? = null
     private var generation = 0
     private val restarts = AtomicInteger(0)
+    private val firstSpawn = CountDownLatch(1)
 
     @Volatile
     var quitting = false
@@ -51,10 +54,29 @@ class Backend(
         starter.execute { spawn() }
     }
 
+    /**
+     * Wait (off the main thread) until the first start has been tried, so a UI that
+     * loads faster than the process starts doesn't think there is no backend.
+     */
+    fun awaitFirstStart(ms: Long) {
+        try {
+            firstSpawn.await(ms, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
+    }
+
     /** A `ready` event: the backend is up, so the restart budget is reset. */
     fun resetRestarts() = restarts.set(0)
 
     private fun spawn() {
+        try {
+            spawnOnce()
+        } finally {
+            firstSpawn.countDown()
+        }
+    }
+
+    private fun spawnOnce() {
         if (quitting) return
         val bin = File(context.applicationInfo.nativeLibraryDir, "libxmppcore.so")
         if (!bin.isFile) {

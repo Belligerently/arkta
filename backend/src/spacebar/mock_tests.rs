@@ -31,6 +31,8 @@ struct Mock {
     http_port: u16,
     logged_out: Arc<AtomicBool>,
     log: Log,
+    /// Set: the gateway stops answering heartbeats (a socket that died quietly).
+    mute: Arc<AtomicBool>,
 }
 
 impl Mock {
@@ -167,7 +169,7 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
     }
 }
 
-async fn ws_conn(s: TcpStream, log: Log) {
+async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
     let Ok(mut ws) = tokio_tungstenite::accept_async(s).await else { return };
     let send = |v: Value| Message::Text(v.to_string().into());
     let _ = ws.send(send(json!({"op": 10, "d": {"heartbeat_interval": 45000}}))).await;
@@ -224,6 +226,10 @@ async fn ws_conn(s: TcpStream, log: Log) {
         if let Message::Text(t) = m {
             let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
             if v["op"] == 1 {
+                log.lock().unwrap().push(("WS".into(), "1".into(), String::new()));
+                if mute.load(Ordering::SeqCst) {
+                    continue;
+                }
                 let _ = ws.send(send(json!({"op": 11, "d": {}}))).await;
             }
             if v["op"] == 3 {
@@ -273,6 +279,8 @@ async fn mock() -> Mock {
     let logged_out = Arc::new(AtomicBool::new(false));
     let log: Log = Arc::new(Mutex::new(Vec::new()));
     let (lo, l1, l2) = (logged_out.clone(), log.clone(), log.clone());
+    let mute = Arc::new(AtomicBool::new(false));
+    let mu = mute.clone();
     tokio::spawn(async move {
         while let Ok((s, _)) = http.accept().await {
             tokio::spawn(http_conn(s, http_port, ws_port, lo.clone(), l1.clone()));
@@ -280,10 +288,10 @@ async fn mock() -> Mock {
     });
     tokio::spawn(async move {
         while let Ok((s, _)) = ws.accept().await {
-            tokio::spawn(ws_conn(s, l2.clone()));
+            tokio::spawn(ws_conn(s, l2.clone(), mu.clone()));
         }
     });
-    Mock { http_port, logged_out, log }
+    Mock { http_port, logged_out, log, mute }
 }
 
 fn params(port: u16, password: &str) -> Params {
@@ -568,6 +576,40 @@ async fn friends_reactions_files_and_more() {
     assert_eq!(m.find("WS", "3").as_deref(), Some("dnd"));
     assert!(m.find("PUT", "/api/v9/channels/10/messages/250/reactions/%F0%9F%91%8D/@me").is_some());
     assert!(m.find("POST", "/api/v9/channels/10/typing").is_some());
+
+    h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
+    ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    ev.assert_no_secrets();
+}
+
+#[tokio::test]
+async fn wake_checks_the_gateway_and_reconnects_a_dead_one() {
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, PASSWORD), tx).expect("start");
+    ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+    let beats = || m.log.lock().unwrap().iter().filter(|(k, op, _)| k == "WS" && op == "1").count();
+
+    // A healthy socket: the wake sends a heartbeat at once, it is answered, nothing else happens.
+    h.tx.send(SbCmd::Wake).await.unwrap();
+    let quiet_until = tokio::time::Instant::now() + Duration::from_secs(7);
+    while let Ok(Some(e)) = tokio::time::timeout_at(quiet_until, ev.rx.recv()).await {
+        assert!(!matches!(e, Event::SbState { state: ConnState::Reconnecting, .. }), "a healthy socket was dropped");
+    }
+    // The wake's heartbeat, then the 5 s check's (the regular one is 22 s away).
+    assert_eq!(beats(), 2, "heartbeats sent");
+
+    // A socket that died quietly: no answer within the probe, so it reconnects and comes back.
+    m.mute.store(true, Ordering::SeqCst);
+    let asked = tokio::time::Instant::now();
+    h.tx.send(SbCmd::Wake).await.unwrap();
+    ev.until("reconnecting", |e| matches!(e, Event::SbState { state: ConnState::Reconnecting, .. })).await;
+    assert!(asked.elapsed() < Duration::from_secs(7), "noticed within the probe, not the heartbeat interval");
+    m.mute.store(false, Ordering::SeqCst);
+    // Woken again while waiting to retry: it reconnects at once.
+    h.tx.send(SbCmd::Wake).await.unwrap();
+    ev.until("ready again", |e| matches!(e, Event::SbReady { .. })).await;
+    ev.until("online again", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
 
     h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
     ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;

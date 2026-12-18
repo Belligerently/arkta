@@ -8,6 +8,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +21,7 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 
 /**
  * The Android host: a Kotlin port of app/src/main/desktop/main.ts. It relays
@@ -111,6 +114,7 @@ class ArktaHost(private val app: Context) {
 
         private const val DISCONNECTED = """{"type":"connection_state","state":"disconnected"}"""
         private const val SB_DISCONNECTED = """{"type":"sb_state","state":"disconnected"}"""
+        private const val WAKE = """{"type":"wake"}"""
         private val DIGITS_20 = Regex("^[0-9]{1,20}$")
         private val BAD_TO = Regex("[${Prefs.JS_SPACE}<>\"']")
         private val COLOR = Regex("^#[0-9a-fA-F]{6}$")
@@ -179,6 +183,50 @@ class ArktaHost(private val app: Context) {
         notifier.ensureChannel()
         io.execute { files.cleanOld() }
         backend.start()
+        watchNetwork()
+    }
+
+    // ---- waking the backend ----------------------------------------------------
+    // In the background Android freezes the app, backend included, and sockets can die
+    // without a word; a new network kills them too. Either way the backend would only
+    // notice at its next heartbeat (up to a minute or more), so tell it to check now.
+
+    @Volatile
+    private var wasAway = false
+
+    private fun wake() {
+        thread(name = "arkta-wake") { backend.send(WAKE) }
+    }
+
+    /** MainActivity.onResume. */
+    fun onForeground() {
+        foreground = true
+        if (wasAway) wake()
+        wasAway = false
+    }
+
+    /** MainActivity.onPause. */
+    fun onBackground() {
+        foreground = false
+        wasAway = true
+    }
+
+    private fun watchNetwork() {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        try {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                private var current: Network? = null
+
+                override fun onAvailable(network: Network) {
+                    // The first call is the network we started on; later ones are a switch.
+                    val switched = current != null && current != network
+                    current = network
+                    if (switched) wake()
+                }
+            })
+        } catch (_: Exception) {
+            // Not fatal: the heartbeat still notices, only later.
+        }
     }
 
     fun stop() = backend.stop()
@@ -319,7 +367,10 @@ class ArktaHost(private val app: Context) {
                 }
             }
             // Lets a freshly loaded UI catch up with the current state.
-            "xmpp:snapshot" -> {
+            "xmpp:snapshot" -> thread(name = "arkta-snapshot") {
+                // A cold start can load the UI before the backend process is up: wait for
+                // it (briefly), or the UI would skip signing in with the saved token.
+                backend.awaitFirstStart(4000)
                 val m = JavaOnlyMap()
                 m["backend"] = backend.running
                 m["state"] = parseOr(lastState, DISCONNECTED)

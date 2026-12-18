@@ -98,7 +98,8 @@ only, certificates a user installed are not trusted, no iOS.
 - **System appearance** is polled every 5 s, because Lynxtron has no `nativeTheme` event.
 - **Composer:** a Lynx `<textarea>`. Enter sends, Shift+Enter adds a line; whether this
   host reports Shift in `keydown` is **not verified** (typed input couldn't be automated).
-  No link detection.
+  No link detection. Messages are capped at 4,000 characters. On phones the keyboard shows a
+  send key rather than Enter, so a line break can only be pasted in, not typed.
 - **Backend restarts:** if the host restarts the backend, the session is lost and the
   user must press Reconnect.
 

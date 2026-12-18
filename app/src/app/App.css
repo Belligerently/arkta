@@ -653,6 +653,9 @@
 .ComposerBox-off { opacity: 0.6; }
 .ComposerInput { flex: 1; margin: 11px 0px 10px 0px; font-size: 13.5px; line-height: 19px; color: var(--text); caret-color: var(--signal); }
 .ComposerInput::placeholder { color: var(--text-3); }
+/* The composer's hidden twin: same font and width as the field, measured for its line count. */
+.ComposerMeasure { height: 0px; overflow: hidden; }
+.ComposerMeasureText { font-size: 13.5px; line-height: 19px; }
 .SendBtn { display: flex; margin-bottom: 5px; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 15px; background-color: var(--field-quiet); cursor: pointer; transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1), transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1); }
 .SendBtn-live { background-color: var(--signal); transform: scale(1.06); }
 

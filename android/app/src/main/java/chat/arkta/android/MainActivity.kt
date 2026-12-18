@@ -74,12 +74,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        host.foreground = true
+        host.onForeground()
         lynxView?.onEnterForeground()
     }
 
     override fun onPause() {
-        host.foreground = false
+        host.onBackground()
         lynxView?.onEnterBackground()
         super.onPause()
     }

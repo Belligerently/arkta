@@ -410,11 +410,20 @@ export function Composer({
   const draft = useRef('');
   const [has, setHas] = useState(false);
   // Lynx's textarea doesn't size itself: grow with the lines, typed or wrapped, up to 6.
-  // Wrapping is estimated from the box's width (an average letter is about 7 px at 13.5 px),
-  // rounding up, so a line wraps here no later than in the field.
+  // A hidden copy of the text, laid out at the field's width with the field's font, says how
+  // many lines it takes. Until that copy has been measured, estimate from letter widths.
   const [rows, setRows] = useState(1);
-  const boxW = useRef(0);
-  const fit = (v: string) => setRows(Math.min(6, composerLines(v, boxW.current - (onAttach ? 34 : 0) - 16 - 6 - 30 - 8)));
+  const [mirror, setMirror] = useState('');
+  // The field's width as it reports it; failing that, worked out from the box around it
+  // (border 2, padding 16 + 6, paperclip 34, send button 30).
+  const [ownW, setOwnW] = useState(0);
+  const [boxW, setBoxW] = useState(0);
+  const fieldW = ownW || (boxW ? boxW - 2 - 16 - 6 - (onAttach ? 34 : 0) - 30 : 0);
+  const measured = useRef(false);
+  const fit = (v: string) => {
+    setMirror(v);
+    if (!measured.current) setRows(Math.min(6, composerLines(v, fieldW)));
+  };
   const [focus, setFocus] = useState(false);
   const setBox = (value: string) => {
     lynx.createSelectorQuery().select('#composer').invoke({ method: 'setValue', params: { value } }).exec();
@@ -434,6 +443,7 @@ export function Composer({
     draft.current = '';
     setHas(false);
     setRows(1);
+    setMirror('');
     setBox('');
   };
   const attach = () => {
@@ -443,6 +453,7 @@ export function Composer({
     draft.current = '';
     setHas(false);
     setRows(1);
+    setMirror('');
     setBox('');
   };
   const live = has && enabled;
@@ -474,7 +485,7 @@ export function Composer({
       const prev = draft.current;
       const typedNewline =
         e?.detail?.inputType !== 'paste' && raw.length === prev.length + 1 && (raw.match(/\n/g) ?? []).length > (prev.match(/\n/g) ?? []).length;
-      // Phones: Enter on the on-screen keyboard is a new line; the send button sends.
+      // Phones: a line break that arrives as text (pasted, or a keyboard's own Enter) stays.
       if (typedNewline && !IS_MOBILE && Date.now() - shiftAt.current > 300) {
         // Enter on its own: drop the newline it typed and send.
         const at = Number(e?.detail?.selectionStart ?? raw.length);
@@ -487,8 +498,10 @@ export function Composer({
       }
       setDraft(raw);
     },
+    // Phones show this as the keyboard's send key (there is no Enter key with confirm-type
+    // "send"), so it sends there too; `confirm-enter` keeps the keyboard up afterwards.
     bindconfirm: () => {
-      if (!IS_MOBILE && Date.now() - shiftAt.current > 300) sendOnce();
+      if (IS_MOBILE || Date.now() - shiftAt.current > 300) sendOnce();
     },
     // This host types a line break on Enter; the documented PC keydown says which key and
     // whether Shift was down. Enter sends here; the line break that follows is removed above.
@@ -505,11 +518,8 @@ export function Composer({
       <view
         className={`ComposerBox ${focus ? 'ComposerBox-focus' : ''} ${enabled ? '' : 'ComposerBox-off'}`}
         bindlayoutchange={(e: any) => {
-          const w = Number(e?.detail?.width ?? 0) || 0;
-          if (w && Math.abs(w - boxW.current) > 1) {
-            boxW.current = w;
-            fit(draft.current);
-          }
+          const w = Math.floor(Number(e?.detail?.width ?? 0) || 0);
+          if (w > 0 && Math.abs(w - boxW) > 1) setBoxW(w);
         }}
       >
         {onAttach ? (
@@ -522,8 +532,14 @@ export function Composer({
           className="ComposerInput"
           placeholder={placeholder}
           confirm-type="send"
+          confirm-enter={IS_MOBILE}
           maxlines={6}
+          maxlength={MAX_MESSAGE}
           style={{ height: `${rows * 19}px` }}
+          bindlayoutchange={(e: any) => {
+            const w = Math.floor(Number(e?.detail?.width ?? 0) || 0);
+            if (w > 0 && Math.abs(w - ownW) > 1) setOwnW(w);
+          }}
           disabled={!enabled}
           {...line}
           bindfocus={() => setFocus(true)}
@@ -533,9 +549,30 @@ export function Composer({
           <Icon name="send" color={live ? '#ffffff' : p.text3} size={14} stroke={2.2} />
         </view>
       </view>
+      {fieldW > 0 ? (
+        <view className="ComposerMeasure">
+          <text
+            className="ComposerMeasureText"
+            // A hair narrower than the field, so a line breaks here no later than there.
+            style={{ width: `${fieldW - 2}px` }}
+            bindlayoutchange={(e: any) => {
+              const h = Number(e?.detail?.height ?? 0) || 0;
+              if (h <= 0) return;
+              measured.current = true;
+              setRows(Math.max(1, Math.min(6, Math.round(h / 19))));
+            }}
+          >
+            {/* An empty last line (a typed line break) still takes a row. */}
+            {mirror === '' || mirror.endsWith('\n') ? `${mirror}\u200b` : mirror}
+          </text>
+        </view>
+      ) : null}
     </view>
   );
 }
+
+/** Longest message the composer takes (Lynx's textarea stops at 140 characters by default). */
+const MAX_MESSAGE = 4000;
 
 function JoinBar({
   room,

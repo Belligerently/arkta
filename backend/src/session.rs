@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_xmpp::connect::{DnsConfig, ServerConnector, StartTlsServerConnector};
 use tokio_xmpp::minidom::{Element, IntoAttributeValue};
 use tokio_xmpp::parsers::{
@@ -34,6 +34,7 @@ use tokio_xmpp::parsers::{
     iq::Iq,
     jid::{BareJid, Jid},
     message::{Id as MessageId, Lang, Message, MessageType},
+    ping::Ping,
     muc::user::Status as MucStatus,
     ns,
     occupant_id::OccupantId,
@@ -59,6 +60,8 @@ use tokio_xmpp::{Error as XmppError, Stanza, error::AuthError};
 mod edits;
 mod extras;
 mod features;
+#[cfg(test)]
+mod wake_tests;
 
 use crate::avatar;
 use crate::disco::{self, Outcome, Probe, Resolution};
@@ -66,6 +69,9 @@ use crate::ipc::{Bookmark, ConnState, Contact, Event, RoomStatus, now_ms};
 use crate::muc;
 
 pub enum SessionCmd {
+    /// The app came back to the foreground or the network changed (see `Command::Wake`):
+    /// check the connection now rather than in minutes.
+    Wake,
     Send {
         to: String,
         body: String,
@@ -141,7 +147,7 @@ impl SessionCmd {
     /// (`None`: nothing to say, e.g. a typing notice).
     pub fn offline_event(&self, message: &str) -> Option<Event> {
         Some(match self {
-            SessionCmd::ChatState { .. } | SessionCmd::SetPresence { .. } => return None,
+            SessionCmd::ChatState { .. } | SessionCmd::SetPresence { .. } | SessionCmd::Wake => return None,
             SessionCmd::Extra(cmd) => return extras::offline_event(cmd, message),
             SessionCmd::LoadHistory { jid, before } => Event::History {
                 jid: jid.clone(),
@@ -366,6 +372,8 @@ enum Route {
 
 /// Bound on TLS + SASL once a TCP connection is up.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a ping sent on wake may go unanswered before the connection is replaced.
+const WAKE_PROBE: Duration = Duration::from_secs(8);
 /// After SASL, the server must finish binding a resource within this time.
 const BIND_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -375,10 +383,11 @@ fn make_connector(
     password: String,
     ever_online: Arc<AtomicBool>,
     reports: mpsc::UnboundedSender<ConnectReport>,
-) -> Box<dyn FnMut(Option<String>, oneshot::Sender<Connection>) + Send + 'static> {
+    wake: Arc<Notify>,
+) -> Connector {
     Box::new(move |_pref, mut slot: oneshot::Sender<Connection>| {
         let (route, jid, password) = (route.clone(), jid.clone(), password.clone());
-        let (ever_online, reports) = (ever_online.clone(), reports.clone());
+        let (ever_online, reports, wake) = (ever_online.clone(), reports.clone(), wake.clone());
         tokio::spawn(async move {
             let mut delay = Duration::from_secs(1);
             loop {
@@ -444,6 +453,11 @@ fn make_connector(
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => {}
                     _ = slot.closed() => return,
+                    // Back in the app or on a new network: try now, and start the back-off over.
+                    _ = wake.notified() => {
+                        delay = Duration::from_secs(1);
+                        continue;
+                    }
                 }
                 delay = (delay * 2).min(Duration::from_secs(30));
             }
@@ -2218,7 +2232,7 @@ impl Ctx {
     async fn on_command(&mut self, stream: &mut StanzaStream, cmd: SessionCmd) {
         let online = self.online.load(Ordering::SeqCst);
         match cmd {
-            SessionCmd::Close => unreachable!("handled by the loop"),
+            SessionCmd::Close | SessionCmd::Wake => unreachable!("handled by the loop"),
             // Reconnecting: remember the room; `on_online` joins it.
             SessionCmd::JoinRoom {
                 room, nick, password, ..
@@ -2588,24 +2602,51 @@ impl Ctx {
     }
 }
 
+type Connector = Box<dyn FnMut(Option<String>, oneshot::Sender<Connection>) + Send + 'static>;
+
+/// What a connector shares with the session loop.
+struct Links {
+    ever_online: Arc<AtomicBool>,
+    reports: mpsc::UnboundedSender<ConnectReport>,
+    wake: Arc<Notify>,
+}
+
 async fn run(
     jid: BareJid,
     password: String,
     route: Route,
+    save: Option<String>,
+    cmds: mpsc::Receiver<SessionCmd>,
+    out: mpsc::UnboundedSender<Event>,
+) {
+    let account = Jid::from(jid.clone());
+    // (The password stays in this task's memory for reconnects, as it does in the connector.)
+    let connector = move |l: &Links| {
+        make_connector(route.clone(), account.clone(), password.clone(), l.ever_online.clone(), l.reports.clone(), l.wake.clone())
+    };
+    run_with(jid, save, cmds, out, connector).await
+}
+
+/// The session loop, with the network side (`connector`) passed in so tests can use an
+/// in-memory server.
+async fn run_with(
+    jid: BareJid,
     mut save: Option<String>,
     mut cmds: mpsc::Receiver<SessionCmd>,
     out: mpsc::UnboundedSender<Event>,
+    mut connector: impl FnMut(&Links) -> Connector,
 ) {
     let ever_online = Arc::new(AtomicBool::new(false));
     let (rep_tx, mut reports) = mpsc::unbounded_channel();
-    let connector = make_connector(
-        route,
-        Jid::from(jid.clone()),
-        password,
-        ever_online.clone(),
-        rep_tx,
-    );
-    let mut stream = StanzaStream::new(connector, 16);
+    let links = Links { ever_online: ever_online.clone(), reports: rep_tx, wake: Arc::new(Notify::new()) };
+    let wake = links.wake.clone();
+    // A fresh stream, for the start and for replacing one that died quietly.
+    let mut new_stream = || StanzaStream::new(connector(&links), 16);
+    let mut stream = new_stream();
+    // Bound and not suspended: the only time a ping can tell us anything.
+    let mut live = false;
+    // A ping sent on wake: its id and when to give up on it.
+    let mut probe: Option<(String, tokio::time::Instant)> = None;
     let (internal_tx, mut internal) = mpsc::unbounded_channel();
     let mut ctx = Ctx::new(jid.clone(), out.clone(), internal_tx, ever_online.clone());
     let mut sweep = tokio::time::interval(Duration::from_secs(5));
@@ -2620,6 +2661,7 @@ async fn run(
         tokio::select! {
             rep = reports.recv() => match rep {
                 Some(ConnectReport::Attempting) => {
+                    live = false;
                     if ever_online.load(Ordering::SeqCst) {
                         let _ = out.send(Event::ConnectionState { state: ConnState::Reconnecting, jid: None });
                     }
@@ -2660,6 +2702,20 @@ async fn run(
                     let _ = out.send(Event::ConnectionState { state: ConnState::Disconnected, jid: None });
                     return;
                 }
+                Some(SessionCmd::Wake) => {
+                    if live && probe.is_none() {
+                        // The socket may have died while the app was frozen in the background
+                        // or the network changed; tokio-xmpp would only notice after minutes of
+                        // silence. Ping the server (XEP-0199): any answer, even an error, will do.
+                        let id = ctx.next_id("wake");
+                        let iq = Iq::from_get(id.clone(), Ping).with_to(Jid::from(jid.domain().to_owned()));
+                        stream.send(Box::new(iq.into())).await;
+                        probe = Some((id, tokio::time::Instant::now() + WAKE_PROBE));
+                    } else if !live {
+                        // Waiting to reconnect: stop waiting.
+                        wake.notify_waiters();
+                    }
+                }
                 Some(cmd) => ctx.on_command(&mut stream, cmd).await,
             },
             Some(msg) = internal.recv() => match msg {
@@ -2676,6 +2732,19 @@ async fn run(
                 Internal::Uploaded(u) => ctx.on_uploaded(&mut stream, u).await,
             },
             _ = sweep.tick() => ctx.sweep(&mut stream).await,
+            _ = async {
+                match &probe {
+                    Some((_, d)) => tokio::time::sleep_until(*d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                // No answer: the connection is dead. Drop it (closing would wait on the dead
+                // socket) and start a new one; `on_online` rejoins rooms as after any reconnect.
+                probe = None;
+                live = false;
+                let _ = out.send(Event::ConnectionState { state: ConnState::Reconnecting, jid: None });
+                stream = new_stream();
+            }
             _ = async {
                 match bind_deadline {
                     Some(d) => tokio::time::sleep_until(d).await,
@@ -2698,15 +2767,29 @@ async fn run(
                 }
                 Some(StreamEv::Stream(StreamEvent::Reset { bound_jid, .. })) => {
                     bind_deadline = None;
+                    live = true;
+                    probe = None;
                     ctx.on_online(&mut stream, bound_jid.to_string()).await;
                 }
                 Some(StreamEv::Stream(StreamEvent::Resumed)) => {
+                    live = true;
+                    probe = None;
                     let _ = out.send(Event::ConnectionState { state: ConnState::Online, jid: None });
                 }
                 Some(StreamEv::Stream(StreamEvent::Suspended)) => {
+                    live = false;
+                    probe = None;
                     let _ = out.send(Event::ConnectionState { state: ConnState::Reconnecting, jid: None });
                 }
-                Some(StreamEv::Stanza(st)) => ctx.on_stanza(&mut stream, st).await,
+                Some(StreamEv::Stanza(st)) => {
+                    if let (Some((want, _)), Stanza::Iq(Iq::Result { id, .. } | Iq::Error { id, .. })) = (&probe, &st)
+                        && id == want
+                    {
+                        probe = None;
+                        continue;
+                    }
+                    ctx.on_stanza(&mut stream, st).await
+                }
             },
         }
     }

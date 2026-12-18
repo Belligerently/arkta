@@ -50,6 +50,10 @@ pub enum Command {
     GetContacts,
     /// Health check: the backend answers with `pong`.
     Ping,
+    /// From the host, never the UI: the app came back to the foreground or the
+    /// network changed, so connections that went quiet may be dead. Spacebar checks
+    /// its gateway at once instead of waiting for the next heartbeat.
+    Wake,
     /// Join a multi-user chat room (XEP-0045). Emits `room_state`,
     /// `occupant`, `room_subject` and `room_message` events.
     JoinRoom {

@@ -235,6 +235,15 @@ async fn run() {
                     version: env!("CARGO_PKG_VERSION"),
                 });
             }
+            Command::Wake => {
+                // Best effort: a full queue means the session is busy, so not asleep.
+                if let Some(h) = &sb {
+                    let _ = h.tx.try_send(spacebar::SbCmd::Wake);
+                }
+                if let Some(h) = &session {
+                    let _ = h.tx.try_send(SessionCmd::Wake);
+                }
+            }
             Command::GetContacts => {
                 forward(&session, &out_tx, SessionCmd::GetContacts, None, None).await
             }

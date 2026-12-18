@@ -140,7 +140,7 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
     }
 
     let period = Duration::from_millis(interval);
-    let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + period / 2, period);
+    let mut beat = heartbeats(period / 2, period);
     let mut seq: Option<i64> = None;
     let mut acked = true;
     // Commands (member lists, status) asked for before READY: sent once it arrives.
@@ -216,6 +216,21 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
                             }
                             continue;
                         }
+                        Next::Wake => {
+                            // Back from the background (where Android freezes the app) or on a
+                            // new network: the socket may have died without a word. Heartbeat now;
+                            // with no answer in WAKE_PROBE the next tick drops it and reconnects.
+                            if *ready {
+                                if acked {
+                                    acked = false;
+                                    if ws.send(Message::Text(json!({"op": 1, "d": seq}).to_string().into())).await.is_err() {
+                                        return End::Retry(gw_error(&host, "talk to"));
+                                    }
+                                }
+                                beat = heartbeats(WAKE_PROBE, period);
+                            }
+                            continue;
+                        }
                         Next::Close { logout } => logout,
                     },
                 };
@@ -224,6 +239,17 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
             }
         }
     }
+}
+
+/// How long a heartbeat sent on wake may go unanswered before the socket is dropped.
+const WAKE_PROBE: Duration = Duration::from_secs(5);
+
+/// Heartbeat ticks: the first after `first`, then every `period`. Ticks missed while the
+/// process was frozen are not fired in a burst (that would drop a healthy socket).
+fn heartbeats(first: Duration, period: Duration) -> tokio::time::Interval {
+    let mut i = tokio::time::interval_at(tokio::time::Instant::now() + first, period);
+    i.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    i
 }
 
 /// Next JSON payload, skipping pings. `Err` carries how the socket ended.
