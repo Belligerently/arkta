@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+// DEV-ONLY design harness: the Spacebar fixtures (see preview.ts).
+// The fixtures use the reserved `.example` domain.
+
+import placeholder from '@assets/placeholder.png?inline';
+import type { BackendEvent, Command, SbChannel, SbGuild, SbListEntry, SbMember, SbRole, SbUser } from './xmpp';
+import { HOME, sbInitial, toWire, type SbMsg, type SbState } from './sbmodel';
+
+const MIN = 60000;
+
+/** 160×100, 12 frames: the `sbgif` fixture. */
+const SLIDING_GIF = 'data:image/gif;base64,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';
+
+// ---- Spacebar fixtures (instance `chat.example`) ----
+
+/**
+ * `sb` (a guild channel), `sbhome` (direct messages), `sblogin`, `sbmfa`.
+ * Every Spacebar preview sets the platform to Spacebar.
+ */
+export function previewSbState(which: string): SbState {
+  const now = Date.now();
+  const user = (id: string, username: string, display_name?: string, discriminator?: string): SbUser => ({ id, username, display_name, avatar: null, discriminator });
+  const me = user('100', 'mara', 'Mara', '0420');
+  const theo = user('101', 'theo', 'Theo', '1187');
+  const priya = user('102', 'priya', 'Priya', '0042');
+  const jun = user('103', 'jun', 'Jun Park', '7310');
+  const ana = user('104', 'ana', 'Ana', '2001');
+  const bot = user('105', 'ci-bot', 'CI', '0001');
+  const rory = user('106', 'rory', '🔥 Rory', '5150');
+  const sam = user('107', 'sam', 'Sam', '9001');
+  const spam = user('108', 'deals4u', 'Deals', '6666');
+  if (which.includes('sblogin') || which.includes('sbmfa')) {
+    return {
+      ...sbInitial,
+      mfa: which.includes('sbmfa'),
+      loginSteps: which.includes('sbmfa') ? ['Looking up chat.example', 'Found the API at api.chat.example', 'Signing in as mara@arkta.example', 'Waiting for your authenticator code'] : [],
+    };
+  }
+  const ch = (id: string, kind: number, name: string, position: number, parent_id?: string, topic?: string, overwrites: SbChannel['overwrites'] = []): SbChannel => ({
+    id,
+    guild_id: '7',
+    kind,
+    name,
+    position,
+    parent_id,
+    topic,
+    recipients: [],
+    overwrites,
+  });
+  const roles: SbRole[] = [
+    { id: '900', name: 'Maintainers', color: 0xe67e22, position: 3, hoist: true, permissions: String(1 << 5) },
+    { id: '901', name: 'Contributors', color: 0x3498db, position: 2, hoist: true, permissions: '0' },
+    { id: '902', name: 'Night shift', color: 0x9b59b6, position: 1, hoist: false, permissions: '0' },
+    // @everyone: view, send, history, invite.
+    { id: '7', name: '@everyone', color: 0, position: 0, hoist: false, permissions: String((1 << 10) | (1 << 11) | (1 << 16) | (1 << 15) | (1 << 6) | 1) },
+  ];
+  const noSend = [{ id: '7', kind: 0, allow: '0', deny: String(1 << 11) }];
+  const hidden = [{ id: '7', kind: 0, allow: '0', deny: String(1 << 10) }];
+  const guilds: SbGuild[] = [
+    {
+      id: '7',
+      name: 'Lynx Makers',
+      owner_id: which.includes('sbadmin') ? '100' : '101',
+      description: 'People building desktop apps with Lynx.',
+      member_count: 6,
+      roles,
+      emojis: [
+        { id: '800', name: 'lynx', animated: false },
+        { id: '801', name: 'shipit', animated: true },
+        { id: '802', name: 'blobwave', animated: false },
+      ],
+      channels: [
+        ch('20', 4, 'Info', 0),
+        ch('21', 5, 'announcements', 1, '20', 'Release notes and meetups', noSend),
+        ch('22', 0, 'rules', 2, '20', undefined, noSend),
+        ch('25', 4, 'Staff', 8, undefined, undefined, hidden),
+        ch('26', 0, 'staff-only', 9, '25', undefined, hidden),
+        ch('30', 4, 'Chat', 3),
+        ch('31', 0, 'general', 4, '30', 'Anything Lynx: layouts, CSS quirks, bridges'),
+        ch('32', 0, 'show-and-tell', 5, '30'),
+        ch('33', 0, 'help', 6, '30'),
+        ch('34', 2, 'Voice', 7, '30'),
+        { ...ch('35', 11, 'Small window sizes', 0, '31'), parent_id: '31' },
+        { ...ch('36', 11, 'Title bar drag regions', 0, '31'), parent_id: '31' },
+        { ...ch('37', 11, 'Release checklist', 0, '31'), parent_id: '31' },
+      ],
+    },
+    { id: '8', name: 'Rust Desk', channels: [ch('40', 0, 'tokio', 0), ch('41', 0, 'async-help', 1)] },
+    { id: '9', name: '🦉 Night Owls', channels: [ch('50', 0, 'lobby', 0)] },
+    { id: '10', name: 'Book club', channels: [ch('60', 0, 'this-month', 0)] },
+  ];
+  const dms: SbChannel[] = [
+    { id: '70', kind: 1, position: 0, recipients: [priya] },
+    { id: '71', kind: 1, position: 0, recipients: [jun] },
+    { id: '72', kind: 3, name: 'Release crew', position: 0, recipients: [theo, priya] },
+  ];
+  let n = BigInt('1000000000000000000');
+  const m = (author: SbUser, content: string, minsAgo: number, extra: Partial<SbMsg> = {}): SbMsg => {
+    const id = String(++n);
+    return { key: id, id, author, own: author.id === me.id, content, ts: now - minsAgo * MIN, edited: false, attachments: [], status: 'sent', ...extra };
+  };
+  const general: SbMsg[] = [
+    m(theo, 'Morning! Has anyone tried the new Lynxtron build with a custom title bar?', 26 * 60 + 5),
+    m(priya, 'Yes, title-bar-view works; you just need the drag region on top of everything else.', 26 * 60 + 2),
+    m(theo, 'Nice, thanks', 26 * 60 + 1),
+    m(jun, 'Pushed the layout fixes to the shared branch.', 52),
+    m(jun, 'Screenshots of the before and after:', 51, {
+      attachments: [
+        { id: 'a1', filename: 'layout-before-after.png', size: 284_000, url: 'https://cdn.chat.example/attachments/31/1/layout-before-after.png', content_type: 'image/png', width: 1200, height: 750 },
+        { id: 'a2', filename: 'notes.md', size: 3_210, url: 'https://cdn.chat.example/attachments/31/1/notes.md', content_type: 'text/markdown' },
+      ],
+      reactions: [
+        { emoji: '🔥', count: 4, me: true },
+        { emoji: '👀', count: 1, me: false },
+      ],
+    }),
+    m(me, 'Looks much better. The sidebar spacing finally lines up.', 40),
+    m(priya, 'Agreed. <@101> can you check it on the small window size?', 33, { thread: { id: '35', name: 'Small window sizes' }, pinned: true }),
+    m(theo, "On it. I'll post in <#33> if anything breaks.", 31, { edited: true }),
+    m(theo, '', 30, {
+      poll: {
+        question: 'Meetup in May: which day?',
+        answers: [
+          { id: '1', text: 'Saturday 10th', count: 3, me: true },
+          { id: '2', text: 'Sunday 11th', count: 1, me: false },
+          { id: '3', text: "Can't make it", count: 0, me: false },
+        ],
+        multi: false,
+      },
+    }),
+    m(ana, '', 20, { kind: 7 }),
+    m(bot, '', 12, {
+      embeds: [
+        {
+          color: 0x2ecc71,
+          author: 'CI',
+          title: 'Build #418 passed',
+          description: 'lynxtron-desktop · main · 3m 12s',
+          fields: [{ name: 'Tests', value: '214 passed' }],
+          footer: 'chat.example CI',
+          media: false,
+        },
+      ],
+    }),
+    m(priya, 'Nice, green again.', 9, { reply: { id: 'x', author: bot, content: 'Build #418 passed' }, reactions: [{ emoji: '🎉', count: 3, me: false }, { emoji: 'lynx', emoji_id: '800', count: 2, me: true }, { emoji: '👍', count: 1, me: true }] }),
+    m(theo, '<:lynx:800><a:shipit:801>', 7),
+    m(me, 'Thanks both. Release notes going into <#21> tonight.', 4),
+  ];
+  const gifMsg = which.includes('sbgif')
+    ? m(ana, 'https://tenor.com/view/sliding-block', 2, { embeds: [{ url: 'https://tenor.com/view/sliding-block', media: true, image: 'https://cdn.chat.example/proxy/sliding.gif', width: 160, height: 100, fields: [] }] })
+    : null;
+  if (gifMsg) general.push(gifMsg);
+  const friends = which.includes('sbfriends');
+  const home = which.includes('sbhome') || friends;
+  const active = friends ? null : home ? '70' : which.includes('sbrules') ? '22' : which.includes('sbthread') ? '35' : '31';
+  const dmMsgs: SbMsg[] = [
+    m(priya, 'Are you around for a quick review later?', 90),
+    m(me, 'Sure, after four works.', 85),
+    m(priya, 'Perfect. I will send the link.', 84),
+  ];
+  return {
+    ...sbInitial,
+    conn: 'online',
+    signedIn: true,
+    instance: 'chat.example',
+    me,
+    guilds,
+    dms,
+    view: home ? HOME : '7',
+    active,
+    lastIn: { [HOME]: '70', '7': '31' },
+    // sbsearch: the search panel showing results for "layout".
+    search: which.includes('sbsearch')
+      ? {
+          guild: '7',
+          query: 'the',
+          offset: 0,
+          total: general.filter((x) => /\bthe\b/i.test(x.content)).length,
+          messages: general.filter((x) => /\bthe\b/i.test(x.content)).reverse().map((x) => ({ ...x, key: `search-${x.key}`, channel: '31' })),
+          error: null,
+        }
+      : null,
+    chans: {
+      // sbnew: the "New" divider before the last two messages.
+      '31': { messages: general, loaded: true, loading: false, complete: true, unread: 0, newAfter: which.includes('sbnew') ? general[general.length - 3]?.id ?? null : null },
+      '22': { messages: [m(theo, 'Be kind. Keep threads on topic. Ask in <#33> before DMing people.', 3000)], loaded: true, loading: false, complete: true, unread: 0 },
+      '33': { messages: [], loaded: false, loading: false, complete: false, unread: 2 },
+      '70': { messages: dmMsgs, loaded: true, loading: false, complete: true, unread: 0 },
+      '35': {
+        messages: [m(theo, 'At 760px wide the member list floats over the chat; looks fine.', 28), m(priya, 'And the composer still fits. Closing this one.', 25)],
+        loaded: true,
+        loading: false,
+        complete: true,
+        unread: 0,
+      },
+      '71': { messages: [], loaded: false, loading: false, complete: false, unread: 1, mentions: 1 },
+      '40': { messages: [], loaded: false, loading: false, complete: false, unread: 4, mentions: 1 },
+    },
+    images: {
+      'u:102': placeholder,
+      'm:a:a1': placeholder,
+      'e:800': placeholder,
+      'e:801': SLIDING_GIF,
+      'e:802': placeholder,
+      ...(which.includes('sbbanner') ? { 'gb:7': placeholder } : {}),
+      // A small animated GIF (a sliding block) standing in for a Tenor embed.
+      ...(gifMsg ? { [`m:e:${gifMsg.id}:0`]: SLIDING_GIF } : {}),
+    },
+    members: { '7': Object.fromEntries(previewMembers().map((e) => [e.member.user.id, e.member])) },
+    lists: which.includes('sbnolist') ? {} : { '7': previewList() },
+    presence: Object.fromEntries(previewMembers().map((e) => [e.member.user.id, e.status])),
+    activity: { '101': 'Shipping 0.4 today', '102': '☕ back in 10', '105': 'Watching main' },
+    users: Object.fromEntries([me, theo, priya, jun, ana, bot, rory, sam, spam].map((u) => [u.id, u])),
+    relationships: {
+      '101': { id: '101', kind: 1, user: theo },
+      '102': { id: '102', kind: 1, user: priya },
+      '104': { id: '104', kind: 1, user: ana },
+      '106': { id: '106', kind: 1, user: rory },
+      '103': { id: '103', kind: 3, user: jun },
+      '107': { id: '107', kind: 4, user: sam },
+      '108': { id: '108', kind: 2, user: spam },
+    },
+    typing: which.includes('sbtyping') ? { '31': { '102': now + 600_000 } } : {},
+    profile: which.includes('sbprofile') ? (({ id }) => ({ userId: id, guildId: '7', data: previewProfile(id) }))({ id: which.includes('sbprofilereq') ? '103' : '102' }) : null,
+    invite: which.includes('sbinvite') ? { channelId: '31', code: 'lynx-7Kq2Wd' } : null,
+    pins: which.includes('sbpins') ? { channel: '31', messages: null, version: 1 } : null,
+  };
+}
+
+function previewMembers(): SbListEntry[] {
+  const u = (id: string, username: string, display_name?: string): SbUser => ({ id, username, display_name, avatar: null });
+  const mem = (user: SbUser, roles: string[], status: string, group: string, nick?: string): SbListEntry => ({
+    group,
+    status,
+    member: { guild_id: '7', user, roles, nick, joined_at: '2025-03-14T10:00:00Z' },
+  });
+  return [
+    mem(u('101', 'theo', 'Theo'), ['900'], 'online', '900'),
+    mem(u('102', 'priya', 'Priya'), ['901', '902'], 'idle', '901'),
+    mem(u('100', 'mara', 'Mara'), ['901'], 'online', '901'),
+    mem(u('103', 'jun', 'Jun Park'), [], 'dnd', 'online'),
+    mem(u('105', 'ci-bot', 'CI'), [], 'online', 'online'),
+    mem(u('104', 'ana', 'Ana'), ['902'], 'offline', 'offline'),
+    // Emoji first: initials must not split a surrogate pair.
+    mem(u('106', 'rory', '🔥 Rory'), [], 'online', 'online'),
+  ];
+}
+
+function previewList() {
+  const entries = previewMembers();
+  return {
+    groups: [
+      { id: '900', count: 1 },
+      { id: '901', count: 2 },
+      { id: 'online', count: 2 },
+      { id: 'offline', count: 1 },
+    ],
+    entries,
+    memberCount: 6,
+    onlineCount: 5,
+    next: 300,
+  };
+}
+
+function previewProfile(id: string) {
+  const e = previewMembers().find((x) => x.member.user.id === id) ?? previewMembers()[0];
+  return {
+    user_id: e.member.user.id,
+    guild_id: '7',
+    user: e.member.user,
+    bio: 'Design systems and desktop apps. Ask me about title bars.',
+    pronouns: 'she/her',
+    accent_color: 0x6c5ce7,
+    member: e.member as SbMember,
+  };
+}
+
+/** Canned answers to Spacebar commands in the design preview. */
+export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendEvent[] | null {
+  switch (c.type) {
+    case 'sb_friend_request':
+      return { type: 'sb_relationship', relationship: { id: '199', kind: 4, user: { id: '199', username: c.username, discriminator: c.discriminator } } };
+    case 'sb_set_relationship': {
+      const old = s.relationships[c.user_id];
+      const kind = c.kind === 'block' ? 2 : old?.kind === 3 ? 1 : 4;
+      return { type: 'sb_relationship', relationship: { id: c.user_id, kind, user: old?.user ?? s.users[c.user_id] ?? null } };
+    }
+    case 'sb_remove_relationship':
+      return { type: 'sb_relationship_removed', user_id: c.user_id };
+    case 'sb_create_guild':
+    case 'sb_join_invite': {
+      const id = c.type === 'sb_create_guild' ? '11' : '12';
+      const name = c.type === 'sb_create_guild' ? c.name : 'Invited server';
+      return [
+        { type: 'sb_guild', guild: { id, name, owner_id: c.type === 'sb_create_guild' ? s.me?.id : '101', channels: [{ id: `${id}1`, guild_id: id, kind: 0, name: 'general', position: 0, recipients: [] }], roles: [] } },
+        { type: 'sb_guild_joined', guild_id: id },
+      ];
+    }
+    case 'sb_create_channel':
+      return { type: 'sb_channel', channel: { id: String(Date.now()), guild_id: c.guild_id, kind: c.kind, name: c.name, parent_id: c.parent_id ?? null, position: 99, recipients: [] } };
+    case 'sb_update_channel': {
+      const ch = s.guilds.flatMap((g) => g.channels ?? []).find((x) => x.id === c.channel_id);
+      return ch ? { type: 'sb_channel', channel: { ...ch, name: c.name ?? ch.name, topic: c.topic ?? ch.topic } } : null;
+    }
+    case 'sb_create_role':
+      return { type: 'sb_role', guild_id: c.guild_id, role: { id: String(Date.now()), name: c.name, color: 0, position: 1, hoist: false, permissions: '0' } };
+    case 'sb_update_role': {
+      const r = s.guilds.find((g) => g.id === c.guild_id)?.roles?.find((x) => x.id === c.role_id);
+      return r ? { type: 'sb_role', guild_id: c.guild_id, role: { ...r, name: c.name ?? r.name, color: c.color ?? r.color, hoist: c.hoist ?? r.hoist, permissions: c.permissions ?? r.permissions } } : null;
+    }
+    case 'sb_member_role': {
+      const mem = s.members[c.guild_id]?.[c.user_id];
+      if (!mem) return null;
+      const roles = c.add ? [...mem.roles, c.role_id] : mem.roles.filter((r) => r !== c.role_id);
+      return { type: 'sb_member', member: { ...mem, roles } };
+    }
+    case 'sb_group_dm': {
+      const users = c.user_ids.map((id) => s.users[id]).filter(Boolean);
+      return { type: 'sb_dm_opened', channel: { id: String(Date.now()), kind: 3, position: 0, recipients: users } };
+    }
+    case 'sb_members': {
+      const l = previewList();
+      return { type: 'sb_member_list', guild_id: c.guild_id, start: c.start ?? 0, groups: l.groups, entries: l.entries, member_count: l.memberCount, online_count: l.onlineCount };
+    }
+    case 'sb_profile':
+      return { type: 'sb_profile', ...previewProfile(c.user_id) };
+    case 'sb_create_invite':
+      return { type: 'sb_invite', channel_id: c.channel_id, code: 'lynx-7Kq2Wd', expires_at: null };
+    case 'sb_open_dm': {
+      const u = s.users[c.user_id];
+      return u ? { type: 'sb_dm_opened', channel: { id: `9${c.user_id}`, kind: 1, position: 0, recipients: [u] } } : null;
+    }
+    case 'sb_update_guild': {
+      const g = s.guilds.find((x) => x.id === c.guild_id);
+      return g ? { type: 'sb_guild', guild: { ...g, name: c.name ?? g.name, description: c.description ?? g.description, channels: null, roles: null } } : null;
+    }
+    case 'sb_leave_guild':
+      return { type: 'sb_guild_removed', guild_id: c.guild_id };
+    case 'sb_search': {
+      // Matches across every loaded channel of the guild, newest first.
+      const g = s.guilds.find((x) => x.id === c.guild_id);
+      const q = c.query.toLowerCase();
+      const hits = (g?.channels ?? [])
+        .filter((ch) => !c.channel_id || ch.id === c.channel_id)
+        .flatMap((ch) => (s.chans[ch.id]?.messages ?? []).filter((m) => m.id && m.content.toLowerCase().includes(q)).map((m) => toWire(m, ch.id)))
+        .sort((a, b) => b.timestamp - a.timestamp);
+      const offset = c.offset ?? 0;
+      return { type: 'sb_search', guild_id: c.guild_id, query: c.query, offset, total: hits.length, messages: hits.slice(offset, offset + 25) };
+    }
+    case 'sb_set_overwrite':
+    case 'sb_delete_overwrite': {
+      const ch = s.guilds.flatMap((g) => g.channels ?? []).find((x) => x.id === c.channel_id);
+      if (!ch) return null;
+      const rest = (ch.overwrites ?? []).filter((o) => o.id !== c.id);
+      const overwrites = c.type === 'sb_set_overwrite' ? [...rest, { id: c.id, kind: c.kind, allow: c.allow, deny: c.deny }] : rest;
+      return { type: 'sb_channel', channel: { ...ch, overwrites } };
+    }
+  }
+  return null;
+}

@@ -1,0 +1,147 @@
+# Known issues and limitations
+
+## Verification status
+
+| Item | Status |
+|---|---|
+| Lynxtron window launches on Apple Silicon macOS and renders the Lynx UI | **Verified** (screenshots) |
+| UI renders: sign-in, chats, rooms, details panel, join sheet (detection results, browse), inline join fixes, invites, account menu, light/dark | **Verified** visually via the design preview, capturing the Arkta window only |
+| Grouped bubble corners, prefilled inputs (`setValue`), monospaced metadata font | **Verified** (screenshots). `default-value` is not honoured by this Lynx host, so inputs are seeded through `setValue` |
+| Enter animations | Render to their end state correctly (screenshots). Exit animations, spring overshoot, stagger, press feedback and sliding highlights are **not verified** frame by frame or by clicking |
+| Material 3 Expressive style, light and dark (sign-in, chat, room, menu, Settings) | **Verified** visually via the design preview |
+| Settings window renders (Appearance page) | **Verified** (screenshots). Loading is **verified**: the real app started in Material dark from a hand-written `settings.json` (test file removed afterwards). Switching options by clicking, and saving through the host, are **not verified**: input automation was unavailable |
+| Inline SVG icons, gradient avatars, data-URI avatar images, inset title bar, system dark mode | **Verified** (screenshots) |
+| UI → host → Rust → host → UI round trip in the real window | **Verified**: the sign-in session log shows "backend xmpp-core 0.1.0 ready" from a `ping`/`pong` |
+| Host supervises the backend; backend exits when the host quits | **Verified** (stdin EOF) |
+| Backend error paths offline: invalid JID, malformed JSON, DNS failure, not connected (DM, room, avatar) | **Verified** (`scripts/smoke-backend.sh`) |
+| Room/avatar stanza builders, disco classification, invite parsing, image pipeline, SASL selection, SRV ordering, Keychain account naming, reducer logic | **Verified** by unit tests (54 Rust, 28 UI) |
+| XMPP auto sign-in with the Keychain password, real account | **Verified** once: after a backend rebuild macOS asked for Keychain access, and once answered the window showed XMPP signed in |
+| Spacebar discovery, TLS and gateway against a real instance (spacebar.chat) | **Verified** up to the gateway hello, without signing in (`live_discovery` ignored test) |
+| Spacebar sign-in, two-step codes, READY parsing, history order, sending, send errors, sign-out (`auth/logout`), rejected token, "not a Spacebar instance" | **Verified against a mock instance only** (in-process HTTP + WebSocket written from spacebarchat/server's source), not a real server |
+| Spacebar screens (rail, channels, DMs, messages, menus, two-step page, Settings accounts), light/dark, both styles | **Verified** visually via the design preview |
+| Spacebar permissions (hidden channels, read-only channels, owner/admin/timeout), role colours, member groups | **Verified** by UI unit tests and the preview; READY roles/members, member list (op 14) and message member roles parsed in the mock-instance test |
+| Spacebar member sidebar, profiles, banners, invites, server edits and leaving, embeds/replies/system messages against a real instance | **Not verified live.** Built from spacebarchat/server's source and checked against the mock and the preview only |
+| Spacebar friends, replies, reactions, edit/delete, file upload (multipart), typing, instance-only image fetching, invites, server/channel/role/thread creation, polls, status | **Verified against the mock instance only** (`friends_reactions_files_and_more` checks the requests Arkta sends) and in the preview. **Not verified on a real instance** |
+| Spacebar backend error paths offline (no session, plain HTTP refused, missing input, unknown instance, no saved token) and no secret in the output | **Verified** (`scripts/smoke-backend.sh`) |
+| Live Spacebar use with a real account (sign-in, guilds, messages, reconnects, saved token on relaunch) | **Not verified.** No account was available and none was created |
+| Offline answers for `resolve_address` / `discover_rooms` | **Verified** (`scripts/smoke-backend.sh`) |
+| Live sign-in, roster, DMs, rooms, address detection, room directory, invites, bookmarks, avatars against a real server and another client | **Not verified.** No test account or server was available. See the README's manual procedure |
+| Typed interaction in the window (forms, hover, sheet submit, file picker) | **Not verified** by me. Input automation was unavailable; the preview screens were opened via the `ARKTA_UI_PREVIEW` flag |
+
+### Android (prototype)
+
+Builds and runs on an arm64 emulator with the real UI and backend; no live sign-in,
+message or certificate check has been made from it yet. Details, and what is and isn't
+verified, in [ANDROID.md](ANDROID.md). No background delivery (no push service), arm64
+only, certificates a user installed are not trusted, no iOS.
+
+### Release builds (0.1.0)
+
+- **macOS:** signed ad hoc, not with an Apple Developer ID, so not notarized; macOS
+  asks people to confirm the first launch. Apple silicon only.
+- **macOS, Lynxtron 0.0.34:** its packager stops because the runtime has no "fuse" wire
+  for it to write (the switches that turn off Node's run-as-node, `NODE_OPTIONS` and
+  inspector entry points in shipped apps). `scripts/package-mac.sh` builds the app
+  without that step, so those entry points stay on, as in a development run. The host
+  process holds no passwords or tokens (only the Rust backend and the Keychain do).
+  Rebuild once a Lynxtron runtime with fuses is published.
+- **Android:** arm64 only, sideloaded (not on Google Play or F-Droid yet).
+- Third-party notice to review: Fresco 2.3.0 pulls in Bolts 1.4.0, published under
+  Facebook's BSD + PATENTS licence (Bolts was later relicensed to MIT); moving to a
+  newer Fresco without Bolts would remove the question.
+
+## Limitations
+
+- **New features (2026-12-17), unverified live:** XMPP presence/status, contact add/rename/remove, typing (XEP-0085), receipts (XEP-0184), carbons (XEP-0280) and MAM history (XEP-0313); Spacebar read-state sync, pins, kick/ban, jump to a message, @mention suggestions; desktop notifications and the dock badge. Covered by unit tests and the design preview only. XMPP corrections (XEP-0308) and replies (XEP-0461) are likewise unit-tested and previewed only; a correction that fails to send keeps the new text on screen with a notice. Not done: XMPP Invisible (no XEP-0186 parser), keyboard selection in mention suggestions.
+- **Second round (2026-12-17), unverified live:** multi-line composer; XMPP file sharing (XEP-0363/0066), inline pictures, reactions (XEP-0444), delete for everyone (XEP-0424), saved history, occupant private messages, invites (XEP-0249), moderation, topic changes and in-conversation search; Spacebar custom-emoji reactions, server search, channel permission overwrites, thread archiving, ban with message deletion and server deletion. Unit-tested and checked in the design preview only. Work through `docs/LIVE_TEST_CHECKLIST.md` to verify them. Known gaps: uploads are read into memory whole (up to 100 MB); the upload service is looked for only among the server's disco items; carbons of occupant private messages are ignored; in rooms a reaction or deletion shows at once but relies on the room echoing it; room passwords are still not saved. After "Load earlier messages" on XMPP the view may jump.
+- **Spacebar:** sign-in takes the account's **email or phone number**, never a username:
+  the standard server only looks those two up, so a username-only account can't sign in
+  with a password from any client. No captcha (instances that require one at sign-in
+  can't be used), no security-key (WebAuthn) sign-in, and **no voice or video**. One file
+  per message (25 MB). Images from other sites than the instance and the GIF services
+  (Tenor, Giphy, Klipy) aren't shown, only linked; animated WebP and GIF videos (MP4)
+  show at most a still picture. Not yet seen on a live instance: Tenor/Giphy embeds
+  loading and animating (checked with a local GIF in the design preview). Reactions can
+  use the server's own custom emoji (that server's only; a server's first 500 are kept)
+  and about 120 common unicode ones; custom emoji in running text show as `:name:`, and a
+  message of only custom emoji shows them large. Composer emoji insertion isn't there.
+  Channel permission overwrites cover 11 common permissions (role permissions: 14).
+  Search uses the instance's `messages/search` route, which matches words anywhere in a
+  message (no `from:`/`has:` filters); an instance can turn it off. The member list
+  loads 300 members at a time (more as you scroll) and handles only full (SYNC)
+  updates; people joining or leaving wait for the next request, while presence changes
+  apply live. Who is online is only as good as the instance's sessions: like the
+  server, Arkta counts an "unknown" session (a client that never sent a status) as
+  online, and a session the server never closed after a crash still looks online. Permissions are computed in Arkta from roles and overwrites
+  as Spacebar's server does; the instance still enforces them. Arkta talks to Spacebar
+  instances only; it is not a Discord client.
+
+- **No end-to-end encryption** (no OMEMO, OpenPGP or OTR). TLS protects only the
+  client-to-server hop.
+- **Saved history is plain text on disk:** when kept (Settings, default Keep), XMPP
+  messages are saved per conversation as JSONL readable only by your macOS user, not
+  encrypted. Choosing Don't keep stops saving; "Delete saved history" removes it.
+- **Room passwords** are kept in memory for rejoins and never saved to bookmarks. A
+  password-protected autojoin room will therefore fail on the next sign-in until you
+  join it again from the sheet.
+- **Not supported in rooms:** room configuration, affiliation lists, and room avatars set
+  by owners. Banning needs the occupant's real address.
+- **Address detection:** some services answer `item-not-found` for hidden rooms as
+  well as missing ones. Those rooms show as "new room", though joining still works.
+  Only the first 20 server items are checked for a room service.
+- **Own avatar** is published via XEP-0084 only. Clients that only read vCards won't see
+  it unless the server converts it (e.g. Prosody's `mod_pep_vcard_avatar`).
+- **Password zeroization:** the account password is kept in the UI's JS heap during a
+  session so Reconnect works. It cannot be zeroized reliably in JS or in the Rust
+  `String` copies inside tokio-xmpp.
+- **STARTTLS only** (SRV or a `host:port` override). Direct TLS (XEP-0368) is not offered.
+- **System appearance** is polled every 5 s, because Lynxtron has no `nativeTheme` event.
+- **Composer:** a Lynx `<textarea>`. Enter sends, Shift+Enter adds a line; whether this
+  host reports Shift in `keydown` is **not verified** (typed input couldn't be automated).
+  No link detection.
+- **Backend restarts:** if the host restarts the backend, the session is lost and the
+  user must press Reconnect.
+
+## Proposed next milestones
+
+1. **Live interop pass** against Prosody and ejabberd, with Gajim or Conversations on the
+   other side. Turn the manual procedure into a scripted test with a local Prosody and a
+   test CA supplied via `SSL_CERT_FILE`.
+2. **Message reliability:** chat markers (XEP-0333) and message retry.
+3. **Local storage:** encrypt the saved history (a key in the Keychain).
+4. **OMEMO** using an audited Rust implementation, with clear trust UI.
+5. **Room features:** room configuration, affiliation lists, room avatars.
+6. **Packaging:** `lynxtron-builder` app bundle with the backend in `extraResources`,
+   signing and notarization.
+
+## Sign-in: channel binding
+
+tokio-xmpp binds SCRAM to the TLS connection (`tls-exporter`, `SCRAM-*-PLUS`) when TLS 1.3 is used, and gives up at the first failure. Some servers offer `-PLUS` but cannot check `tls-exporter`, so they reject a correct password; others offer only plain SCRAM, and sign-in then fails with "no mechanism". Arkta now keeps the binding only when the server advertises `tls-exporter` support (XEP-0440); otherwise it uses plain SCRAM. Certificate checks are unchanged. Sign-in errors now name the server's SASL condition and the mechanism used (never the password). This fallback is unit-tested but **not verified against a live server**.
+
+## Text input on this host
+
+Lynx documents `<input>` as single-line, with Enter firing `confirm`. This desktop host instead inserts a line break on Enter and does not move focus on Tab. Arkta reads Enter and Tab from the documented PC `keydown` event and, as a fallback, strips line breaks and tabs from input values (treating them as Enter and Tab). Typed keyboard input could not be automated here, so this is **not verified** by a test run; please check Enter-to-sign-in and Tab between fields by hand.
+
+## Remember password (Keychain)
+
+The password is saved only when "Remember password" is ticked, and only in the macOS
+login Keychain. The backend stores it with the `security-framework` crate (no Swift, no
+code of ours across FFI). It is saved only after the server accepts it, read back by the
+backend itself for automatic sign-in, and removed on sign-out, untick or Settings →
+Forget. The host's `account.json` holds the address, server and a flag, never the
+secret. This departs from the original "no password on disk" rule at the user's
+request. Keychain items are encrypted by macOS and unlocked with the user's login.
+
+- **Verified:** save, replace, read and delete against the real login Keychain (an
+  ignored test using a dummy item under a separate service, cleaned up). The backend
+  smoke test checks that a failed sign-in saves nothing and that a missing item gives
+  a clear error. Settings and sign-in screens render (screenshots).
+- **Not verified:** the full loop with a real account (save after sign-in, then sign in
+  automatically at the next launch), because no test account was available. Whether
+  macOS shows an access prompt after a rebuild is also unchecked.
+- On Linux the backend reports that saving is unsupported; the address is still
+  remembered.
+
+## Sign-in: finding the server
+
+tokio-xmpp's own resolver tries SRV targets in arbitrary order with no per-connect timeout, so an unreachable host could stall sign-in until the overall timeout. Arkta now resolves the server itself (`backend/src/resolve.rs`): SRV records sorted by priority and weight with a 4 s DNS limit, hosts resolved with the OS resolver, and a 6 s connect limit per host. It then hands the reachable address to tokio-xmpp. TLS is still verified against the account's domain. Each step is shown in the sign-in log. If the server accepts the password but does not finish binding a resource within 20 s, sign-in stops with an error instead of waiting forever. Lookup and TCP connect were checked live against a public server (about 0.5 s); a full sign-in against a real account is **not verified** here.

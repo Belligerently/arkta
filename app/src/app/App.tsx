@@ -1,0 +1,1255 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+// Based on the create-lynxtron project template (MIT, The Lynxtron Authors); see THIRD_PARTY_NOTICES.md.
+
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from '@lynx-js/react';
+import './App.css';
+import './xmpp-extra.css';
+import { DEFAULT_SETTINGS, bare, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings } from './xmpp';
+import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, type SbMsg } from './sbmodel';
+import { SbShell, type SbCreds } from './Spacebar';
+import { sbNotice, xmppNotice } from './notifications';
+import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
+import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, DEVICE } from './ui';
+import { SettingsSheet, type SettingsPage } from './Settings';
+import { Login, type Creds } from './Login';
+import { Sidebar } from './Sidebar';
+import { ContactPanel, Conversation, Members, type ModAction } from './Conversation';
+import { ConfirmSheet } from './SbSheets';
+import { AccountMenu, NewSheet, Toasts } from './Overlays';
+import { previewDirectory, previewResolve, previewSbAnswer, previewSbState, previewState } from './preview';
+
+// Password lives only in this JS heap for in-session reconnects; never
+// persisted here. ("Remember password" is handled by the backend, which keeps
+// it in the macOS Keychain and never sends it back to the UI.)
+let sessionCreds: Creds | null = null;
+// The same for Spacebar: kept only while signing in (the instance trades the
+// password for a token, which the backend holds; the UI never sees it).
+let sbCreds: SbCreds | null = null;
+let previewMode = '';
+
+function send(cmd: Command) {
+  // The design preview never talks to the backend.
+  if (previewMode) return Promise.resolve(true);
+  return sendCommand(cmd);
+}
+
+type SheetReq = { tab: 'address' | 'browse'; text?: string };
+/** A question before something that can't be undone (XMPP side). */
+type ConfirmReq = { title: string; body: string; action: string; icon?: 'trash' | 'ban' | 'door' | 'x'; run: () => void };
+
+/** `--chrome` and `--canvas` per theme (App.css), for the phone's system bars. */
+const CHROME: Record<string, string> = { light: '#ebe8e2', dark: '#121110', 'm3-light': '#f3edf7', 'm3-dark': '#211f26' };
+const CANVAS: Record<string, string> = { light: '#fbfaf7', dark: '#1c1b19', 'm3-light': '#fef7ff', 'm3-dark': '#141218' };
+
+export function App() {
+  const [s, dispatch] = useReducer(reduce, initialState);
+  const [sb, sbDispatch] = useReducer(sbReduce, sbInitial);
+  const [sbSaved, setSbSavedState] = useState<SavedSbAccount | null>(null);
+  const sbSavedRef = useRef<SavedSbAccount | null>(null);
+  const setSbSaved = (a: SavedSbAccount | null, persist = true) => {
+    sbSavedRef.current = a;
+    setSbSavedState(a);
+    if (a && persist && !previewMode) saveSbAccount(a);
+  };
+  const [sbMenu, setSbMenu] = useState(false);
+  const sbMenuP = usePresence(sbMenu);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  // Collapsed Spacebar categories (`c:<id>`), hidden threads (`t:<channel id>`) and XMPP sections (`x:rooms`, `x:people`), saved.
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const toggleCollapsed = useCallback((key: string) => {
+    setCollapsed((cur) => {
+      const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+      if (!previewMode) saveCollapsed(next);
+      return next;
+    });
+  }, []);
+  // The last account that signed in here (address, server, password saved?).
+  const [saved, setSavedState] = useState<SavedAccount | null>(null);
+  const savedRef = useRef<SavedAccount | null>(null);
+  // Login mounts again once the snapshot arrives, so it can prefill.
+  const [loaded, setLoaded] = useState(false);
+  const setSaved = (a: SavedAccount | null, persist = true) => {
+    savedRef.current = a;
+    setSavedState(a);
+    if (a && persist && !previewMode) saveAccount(a);
+  };
+  const [systemTheme, setSystemTheme] = useState<Mode>('light');
+  const [settingsOpen, setSettingsOpen] = useState<SettingsPage | null>(null);
+  const lastSettingsPage = useRef<SettingsPage>('appearance');
+  const [width, setWidth] = useState(1180);
+  const [query, setQuery] = useState('');
+  const [sheet, setSheet] = useState<SheetReq | null>(null);
+  const lastSheet = useRef<SheetReq>({ tab: 'address' });
+  const [account, setAccount] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(true);
+  // Phones: one screen at a time. The details panel covers the chat, so it starts closed.
+  const compact = width < 640;
+  setCompact(compact, width);
+  const [mobileDetails, setMobileDetails] = useState(false);
+  const [preview, setPreview] = useState('');
+  const scheduled = useRef(new Set<number>());
+  const [confirm, setConfirm] = useState<ConfirmReq | null>(null);
+  const lastConfirm = useRef<ConfirmReq | null>(null);
+  if (confirm) lastConfirm.current = confirm;
+  const confirmP = usePresence(!!confirm);
+
+  const mode: Mode = settings.mode === 'system' ? systemTheme : settings.mode;
+  const theme = themeKey(settings.look, mode);
+  // Read by `mo()` while this render's children build their class names.
+  setReducedMotion(settings.motion === 'reduced');
+  if (sheet) lastSheet.current = sheet;
+  if (settingsOpen) lastSettingsPage.current = settingsOpen;
+  const sheetP = usePresence(!!sheet);
+  const accountP = usePresence(account);
+  const settingsP = usePresence(!!settingsOpen);
+  // Keep the last details panel around while it slides out.
+  // `room` unset: a person's details.
+  const lastMembers = useRef<{ id: string; room?: import('./model').Room } | null>(null);
+  const membersP = usePresence(!!(s.signedIn && s.active && (compact ? mobileDetails : membersOpen)), MOTION.base);
+  // Typing notices sent for the open DM: when the last "composing" went, and the pause timer.
+  // Your chosen availability. The backend keeps it across automatic reconnects;
+  // after "Go offline" and "Reconnect" (a new session) it is sent again.
+  const wantPresence = useRef<{ show: import('./xmpp').MyShow; status: string | null } | null>(null);
+  const typingOut = useRef<{ to: string; at: number; timer: ReturnType<typeof setTimeout> | null }>({ to: '', at: 0, timer: null });
+
+  const updateSettings = useCallback((next: Settings) => {
+    // Keeping XMPP history on this computer: the backend's store follows the setting.
+    if (!previewMode && (next.history ?? 'keep') !== (settingsRef.current.history ?? 'keep')) {
+      sendCommand({ type: 'history_settings', keep: (next.history ?? 'keep') === 'keep' });
+    }
+    setSettings(next);
+    // The design preview never writes the user's settings file.
+    if (!previewMode) saveSettings(next);
+  }, []);
+
+  const fake = (ev: BackendEvent, ms = 600) => setTimeout(() => dispatch({ t: 'event', ev }), ms);
+
+  useEffect(() => {
+    const offEv = subscribe((ev) => {
+      if (ev.type === 'sb_token_saved') {
+        const cur = sbSavedRef.current;
+        const c = sbCreds;
+        const base = cur ?? (c ? { instance: c.instance, login: c.login, remember: false } : null);
+        if (base && base.login.toLowerCase() === ev.login && base.remember !== ev.saved) setSbSaved({ ...base, remember: ev.saved });
+        return;
+      }
+      if (ev.type === 'notification_click') {
+        noticeClick.current(ev.platform, ev.target);
+        return;
+      }
+      const mode = settingsRef.current.notify ?? 'text';
+      if (isSbEvent(ev)) {
+        const n = sbNotice(sbRef.current, ev, mode);
+        if (n) notify(n);
+        sbDispatch({ t: 'event', ev });
+        return;
+      }
+      const xn = xmppNotice(sRef.current, ev, mode);
+      if (xn) notify(xn);
+      if (ev.type === 'password_saved') {
+        // May arrive before or after `online`; match by address either way.
+        const j = ev.jid.toLowerCase();
+        const cur = savedRef.current;
+        const c = sessionCreds;
+        const base =
+          cur && cur.jid.toLowerCase() === j
+            ? cur
+            : c && c.jid.toLowerCase() === j
+              ? { jid: c.jid, server: c.server ?? '', remember: false }
+              : null;
+        if (base && base.remember !== ev.saved) setSaved({ ...base, remember: ev.saved });
+        return;
+      }
+      dispatch({ t: 'event', ev });
+    });
+    const offAp = onGlobal('app:appearance', (d) => d?.appearance && setSystemTheme(d.appearance));
+    snapshot().then((snap) => {
+      if (snap.appearance) setSystemTheme(snap.appearance);
+      if (snap.settings) setSettings({ ...DEFAULT_SETTINGS, ...snap.settings });
+      // Before any sign-in below, so saved history is there when it finishes.
+      if (!snap.preview && snap.backend) sendCommand({ type: 'history_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.history ?? DEFAULT_SETTINGS.history) === 'keep' });
+      if (snap.account) setSaved(snap.account, false);
+      if (snap.sbAccount) setSbSaved(snap.sbAccount, false);
+      if (Array.isArray(snap.collapsed)) setCollapsed(snap.collapsed);
+      setLoaded(true);
+      // Spacebar sign-in token in the Keychain: sign in with it too.
+      const sbAcct = snap.sbAccount;
+      const sbUp = snap.sbState?.type === 'sb_state' && snap.sbState.state !== 'disconnected';
+      if (sbAcct?.remember && snap.backend && !snap.preview && !sbUp) {
+        sbSignIn({ instance: sbAcct.instance, login: sbAcct.login, password: '', remember: true, useSaved: true });
+      }
+      // Password saved in the Keychain: sign straight in with it.
+      const acct = snap.account;
+      const alreadyUp = snap.state?.type === 'connection_state' && snap.state.state !== 'disconnected';
+      if (acct?.remember && snap.backend && !snap.preview && !alreadyUp) {
+        signIn({ jid: acct.jid, password: '', server: acct.server || undefined, remember: true, useSaved: true });
+      }
+      if (snap.preview) {
+        previewMode = snap.preview;
+        setPreview(snap.preview);
+        if (snap.preview.includes('toolhover')) setPreviewHover('React 🎉');
+        const pv = snap.preview;
+        const sbPv = /(^|,)sb/.test(pv);
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          look: pv.includes('m3') ? 'm3' : 'arkta',
+          mode: pv.includes('dark') ? 'dark' : pv.includes('light') ? 'light' : 'system',
+          motion: pv.includes('reduced') ? 'reduced' : 'full',
+          platform: sbPv ? 'spacebar' : 'xmpp',
+        });
+        if (sbPv) sbDispatch({ t: 'replace', state: previewSbState(pv) });
+        if (pv.includes('sbmenu')) setSbMenu(true);
+        if (pv.includes('sbthreadshut')) setCollapsed(['t:31']);
+        if (pv.includes('settings')) setSettingsOpen(pv.includes('account') ? 'account' : 'appearance');
+        if (pv.includes('saved')) setSaved({ jid: 'mara@arkta.example', server: '', remember: true }, false);
+        dispatch({ t: 'replace', state: previewState(snap.preview) });
+        const m = /sheet(?:=([^,-]+))?/.exec(snap.preview);
+        if (m) setSheet(m[1] === 'browse' ? { tab: 'browse' } : { tab: 'address', text: m[1] });
+        if (snap.preview.includes('menu')) setAccount(true);
+        return;
+      }
+      if (snap.state && snap.state.type === 'connection_state') dispatch({ t: 'event', ev: snap.state });
+      if (snap.sbState && snap.sbState.type === 'sb_state') sbDispatch({ t: 'event', ev: snap.sbState });
+      sendCommand({ type: 'ping' });
+      if (!snap.backend) dispatch({ t: 'loginError', message: 'The backend is not running. Build it with `cargo build --release` in backend/.' });
+    });
+    return () => {
+      offEv();
+      offAp();
+    };
+  }, []);
+
+  // Auto-dismiss notices.
+  useEffect(() => {
+    for (const n of s.notices) {
+      if (scheduled.current.has(n.id)) continue;
+      scheduled.current.add(n.id);
+      setTimeout(() => closeNotice(n.id), 7000);
+    }
+  }, [s.notices]);
+  useEffect(() => {
+    for (const n of sb.notices) {
+      if (scheduled.current.has(n.id)) continue;
+      scheduled.current.add(n.id);
+      setTimeout(() => closeSbNotice(n.id), 7000);
+    }
+  }, [sb.notices]);
+
+  /** Play a notice's exit animation, then remove it. */
+  const closeNotice = useCallback((id: number) => {
+    dispatch({ t: 'closing', id });
+    setTimeout(() => dispatch({ t: 'dismiss', id }), MOTION.fast);
+  }, []);
+  const closeSbNotice = useCallback((id: number) => {
+    sbDispatch({ t: 'closing', id });
+    setTimeout(() => sbDispatch({ t: 'dismiss', id }), MOTION.fast);
+  }, []);
+
+  // Once signed in, remember this address (and server) for next time.
+  useEffect(() => {
+    if (s.conn !== 'online' || !sessionCreds || previewMode) return;
+    const c = sessionCreds;
+    const cur = savedRef.current;
+    const sameAcct = cur && cur.jid.toLowerCase() === c.jid.toLowerCase();
+    // `remember` turns true only when the backend reports the Keychain save.
+    const remember = c.remember && !!sameAcct && cur!.remember;
+    const next = { jid: c.jid, server: c.server ?? '', remember };
+    if (!cur || cur.jid !== next.jid || cur.server !== next.server || cur.remember !== next.remember) setSaved(next);
+  }, [s.conn]);
+
+  // Once Spacebar is signed in, remember the instance and email or phone.
+  useEffect(() => {
+    if (sb.conn !== 'online' || !sbCreds || previewMode) return;
+    const c = sbCreds;
+    const cur = sbSavedRef.current;
+    const same = cur && cur.login.toLowerCase() === c.login.toLowerCase() && cur.instance.toLowerCase() === c.instance.toLowerCase();
+    const remember = c.remember && !!same && cur!.remember;
+    const next = { instance: c.instance, login: c.login, remember };
+    if (!cur || !same || cur.remember !== remember || cur.instance !== next.instance) setSbSaved(next);
+    // Nothing else needs the password now.
+    sbCreds = { ...c, password: '' };
+  }, [sb.conn]);
+
+  const connRef = useRef(s.conn);
+  connRef.current = s.conn;
+  const me = bare(s.myJid || sessionCreds?.jid || '');
+  const defaultNick = me.split('@')[0] || '';
+
+  const signIn = useCallback((c: Creds) => {
+    sessionCreds = c;
+    dispatch({ t: 'signin' });
+    send({
+      type: 'connect',
+      jid: c.jid,
+      password: c.password,
+      server: c.server,
+      remember_password: c.remember,
+      use_saved_password: !!c.useSaved,
+    }).then((ok) => {
+      if (!ok) dispatch({ t: 'loginError', message: 'Could not reach the backend process.' });
+    });
+  }, []);
+
+  const sbSignIn = useCallback((c: SbCreds) => {
+    sbCreds = c;
+    sbDispatch({ t: 'signin' });
+    send({ type: 'sb_connect', instance: c.instance, login: c.login, password: c.password, remember: c.remember, use_saved: !!c.useSaved }).then((ok) => {
+      if (!ok) sbDispatch({ t: 'loginError', message: 'Could not reach the backend process.' });
+    });
+  }, []);
+
+  const sbSignOut = useCallback(() => {
+    // Ends the session on the instance and removes the saved token; the
+    // instance and email or phone stay filled in.
+    send({ type: 'sb_disconnect', forget: true });
+    const acct = sbSavedRef.current;
+    if (acct) setSbSaved({ ...acct, remember: false });
+    sbCreds = null;
+    setSbMenu(false);
+    setSettingsOpen(null);
+    sbDispatch({ t: 'signout' });
+  }, []);
+
+  const sbOpen = useCallback(
+    (id: string) => {
+      sbDispatch({ t: 'open', id });
+      if (!sb.chans[id]?.loaded) {
+        sbDispatch({ t: 'loading', id });
+        send({ type: 'sb_history', channel_id: id });
+        if (previewMode) {
+          const ev: BackendEvent = { type: 'sb_history', channel_id: id, messages: [], complete: true };
+          setTimeout(() => sbDispatch({ t: 'event', ev }), 500);
+        }
+      }
+    },
+    [sb.chans]
+  );
+
+  const sbView = useCallback(
+    (id: string) => {
+      // Phones show the server's channel list; desktops reopen its last channel.
+      sbDispatch({ t: 'view', id, stay: compact });
+      const last = sb.lastIn[id];
+      if (!compact && last && !sb.chans[last]?.loaded) {
+        sbDispatch({ t: 'loading', id: last });
+        send({ type: 'sb_history', channel_id: last });
+      }
+    },
+    [sb.lastIn, sb.chans, compact]
+  );
+
+  // A channel opened from elsewhere (a profile's "Message" button) still
+  // needs its history.
+  useEffect(() => {
+    const id = sb.active;
+    if (!id || sb.chans[id]?.loaded || sb.chans[id]?.loading) return;
+    sbDispatch({ t: 'loading', id });
+    send({ type: 'sb_history', channel_id: id });
+    if (previewMode) {
+      const ev: BackendEvent = { type: 'sb_history', channel_id: id, messages: [], complete: true };
+      setTimeout(() => sbDispatch({ t: 'event', ev }), 400);
+    }
+  }, [sb.active]);
+
+  const sbCommand = useCallback(
+    (c: Command) => {
+      if (previewMode) {
+        // Canned answers so the preview's panels and sheets fill in.
+        const ev = previewSbAnswer(c, sb);
+        const evs = ev ? (Array.isArray(ev) ? ev : [ev]) : [];
+        evs.forEach((e, i) => setTimeout(() => sbDispatch({ t: 'event', ev: e }), 350 + i * 120));
+        return;
+      }
+      send(c);
+    },
+    [sb]
+  );
+
+  const sbOlder = useCallback(() => {
+    const id = sb.active;
+    if (!id) return;
+    const first = sb.chans[id]?.messages.find((m) => m.id)?.id;
+    sbDispatch({ t: 'loading', id });
+    send({ type: 'sb_history', channel_id: id, before: first });
+  }, [sb.active, sb.chans]);
+
+  const sbSend = useCallback(
+    (body: string, replyTo?: SbMsg) => {
+      const channel = sb.active;
+      if (!channel || !sb.me) return;
+      const key = `c${Date.now()}-${nextSeq()}`;
+      const reply = replyTo?.id ? { id: replyTo.id, author: replyTo.author, content: replyTo.content.slice(0, 200) } : null;
+      sbDispatch({
+        t: 'outgoing',
+        channel,
+        msg: { key, author: sb.me, own: true, content: body, ts: Date.now(), edited: false, attachments: [], status: 'pending', reply },
+      });
+      send({ type: 'sb_send', channel_id: channel, body, client_id: key, ...(replyTo?.id ? { reply_to: replyTo.id } : {}) }).then((ok) => !ok && sbDispatch({ t: 'failed', key }));
+      if (previewMode) {
+        const ev: BackendEvent = {
+          type: 'sb_message',
+          client_id: key,
+          message: { id: String(BigInt(Date.now() - 1420070400000) << 22n), channel_id: channel, author: sb.me, content: body, timestamp: Date.now(), edited: false, attachments: [], own: true, kind: reply ? 19 : 0, reply },
+        };
+        setTimeout(() => sbDispatch({ t: 'event', ev }), 500);
+      }
+    },
+    [sb.active, sb.me]
+  );
+
+  const platform: Platform = settings.platform;
+  // The event subscription is set up once; these keep it reading current state.
+  const sRef = useRef(s);
+  sRef.current = s;
+  const sbRef = useRef(sb);
+  sbRef.current = sb;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  // Dock badge: everything that pings you, on both sides.
+  const sbPings = sb.signedIn ? sb.guilds.reduce((n, g) => n + mentionsIn(sb, g.id), mentionsIn(sb, HOME)) : 0;
+  const dockCount = (s.signedIn ? xmppPings(s) : 0) + sbPings;
+  useEffect(() => {
+    setBadge(dockCount);
+  }, [dockCount]);
+  /** What pings you on XMPP (DMs, your nick in rooms, contact requests, invites), for the dot on Spacebar's "XMPP" switch. */
+  const xmppUnread = s.signedIn ? xmppPings(s) : 0;
+  const xmppShowing = platform === 'xmpp' && s.signedIn;
+  useEffect(() => {
+    dispatch({ t: 'visible', on: xmppShowing });
+  }, [xmppShowing]);
+  const sbShowing = platform === 'spacebar' && sb.signedIn;
+  useEffect(() => {
+    sbDispatch({ t: 'visible', on: sbShowing });
+  }, [sbShowing]);
+  const setPlatform = (p: Platform) => {
+    setAccount(false);
+    setSbMenu(false);
+    updateSettings({ ...settings, platform: p });
+  };
+
+  const signOut = useCallback(() => {
+    send({ type: 'disconnect' });
+    // Signing out also removes the saved password; the address stays filled in.
+    const acct = savedRef.current;
+    if (acct) {
+      send({ type: 'forget_password', jid: acct.jid });
+      setSaved({ ...acct, remember: false });
+    }
+    sessionCreds = null;
+    wantPresence.current = null;
+    setAccount(false);
+    setSettingsOpen(null);
+    dispatch({ t: 'signout' });
+  }, []);
+
+  const open = useCallback(
+    (id: string, kind: 'dm' | 'room') => {
+      // An address we already know as a room always opens as a room.
+      const k = s.rooms[id] ? 'room' : kind;
+      dispatch({ t: 'open', id, kind: k });
+      if (k === 'dm' && !isPm(id) && !(id in s.avatars)) send({ type: 'get_avatar', jid: id });
+    },
+    [s.avatars, s.rooms]
+  );
+
+  // A clicked desktop notification: show its side and open the conversation.
+  const noticeClick = useRef<(platform: 'xmpp' | 'spacebar', target: string) => void>(() => {});
+  noticeClick.current = (where, target) => {
+    if (where === 'spacebar') {
+      if (!sb.signedIn) return;
+      if (platform !== 'spacebar') setPlatform('spacebar');
+      sbOpen(target);
+    } else {
+      if (!s.signedIn) return;
+      if (platform !== 'xmpp') setPlatform('xmpp');
+      open(target, s.rooms[target] ? 'room' : 'dm');
+    }
+  };
+
+  const join = useCallback((room: string, nick: string, password?: string, remember = false) => {
+    // Offline (not reconnecting), a join could only fail: say so instead of spinning.
+    if (!previewMode && connRef.current === 'disconnected') {
+      dispatch({ t: 'notice', code: 'not_connected', message: 'You are offline. Reconnect from the account menu, then join.' });
+      return;
+    }
+    dispatch({ t: 'joining', room, nick, password });
+    dispatch({ t: 'open', id: room, kind: 'room' });
+    send({ type: 'join_room', room, nick, password, remember });
+    if (previewMode) fake({ type: 'room_state', room, state: 'joined', nick }, 900);
+  }, []);
+
+  const leave = useCallback((room: string, forget: boolean) => {
+    send({ type: 'leave_room', room, forget });
+    dispatch({ t: 'leave', room, forget });
+    if (previewMode) fake({ type: 'room_state', room, state: 'left' }, 300);
+  }, []);
+
+  const lookup = useCallback((jid: string, id: string) => {
+    dispatch({ t: 'lookup', id, jid });
+    send({ type: 'resolve_address', jid, request_id: id });
+    if (previewMode) fake({ type: 'address_info', ...previewResolve(jid, id) });
+  }, []);
+
+  const browse = useCallback((service: string) => {
+    dispatch({ t: 'browse', service });
+    send({ type: 'discover_rooms', service });
+    if (previewMode) fake({ type: 'room_directory', service, items: previewDirectory(service) }, 700);
+  }, []);
+
+  const openSheet = useCallback(
+    (req: SheetReq) => {
+      setSheet(req);
+      // Discovery normally runs after login; ask again if it has not answered.
+      if (s.roomServices === null && s.conn === 'online') send({ type: 'discover_rooms' });
+    },
+    [s.roomServices, s.conn]
+  );
+
+  // XEP-0085: "composing" at most every 10 s while typing, "paused" after 5 s
+  // without a keystroke, "active" when the box is emptied. Sending a message
+  // carries "active" itself.
+  const stopTyping = (state: 'paused' | 'active' | null) => {
+    const t = typingOut.current;
+    if (t.timer) clearTimeout(t.timer);
+    if (t.to && state) send({ type: 'chat_state', to: t.to, state });
+    typingOut.current = { to: '', at: 0, timer: null };
+  };
+  const onComposerInput = useCallback(
+    (v: string) => {
+      const to = s.active;
+      if (!to || s.chats[to]?.kind === 'room' || s.rooms[to] || isPm(to) || s.conn !== 'online') return;
+      const t = typingOut.current;
+      if (t.to && t.to !== to) stopTyping('paused');
+      if (!v.trim()) {
+        stopTyping(typingOut.current.to ? 'active' : null);
+        return;
+      }
+      const now = Date.now();
+      const cur = typingOut.current;
+      if (cur.to !== to || now - cur.at > 10000) {
+        send({ type: 'chat_state', to, state: 'composing' });
+        cur.to = to;
+        cur.at = now;
+      }
+      if (cur.timer) clearTimeout(cur.timer);
+      cur.timer = setTimeout(() => stopTyping('paused'), 5000);
+    },
+    [s.active, s.chats, s.rooms, s.conn]
+  );
+  // Leaving a conversation mid-sentence: tell them you stopped.
+  useEffect(() => () => stopTyping('paused'), [s.active]);
+  // Typing notices nobody followed up expire.
+  const anyTyping = Object.keys(s.typing).length > 0;
+  useEffect(() => {
+    if (!anyTyping) return;
+    const t = setInterval(() => dispatch({ t: 'tick', now: Date.now() }), 5000);
+    return () => clearInterval(t);
+  }, [anyTyping]);
+
+  const loadHistory = useCallback(
+    (jid: string, older: boolean) => {
+      const h = s.chats[jid]?.history;
+      if (h?.loading) return;
+      dispatch({ t: 'historyLoading', id: jid });
+      if (previewMode) {
+        fake({ type: 'history', jid, before: h?.oldest ?? null, messages: [], complete: true }, 600);
+        return;
+      }
+      send({ type: 'load_history', jid, before: older ? h?.oldest ?? null : null });
+    },
+    [s.chats]
+  );
+  // A conversation opened with nothing in it: fetch its latest history page.
+  // Rooms only when they keep an archive and you're in them.
+  useEffect(() => {
+    const id = s.active;
+    // Private room conversations have no archive of their own.
+    if (!id || s.conn !== 'online' || isPm(id)) return;
+    const c = s.chats[id];
+    // Saved history (from this computer) still asks the server for what's new.
+    if (c?.history || (c && c.messages.some((m) => !m.cached))) return;
+    const r = s.rooms[id];
+    if (r && !(r.status === 'joined' && r.info?.archived)) return;
+    loadHistory(id, false);
+  }, [s.active, s.conn, s.rooms[s.active ?? '']?.status, s.rooms[s.active ?? '']?.info?.archived]);
+
+  // Once per time online (the backend tidies status text, so comparing again could loop).
+  const presenceSynced = useRef(false);
+  useEffect(() => {
+    if (s.conn !== 'online') {
+      presenceSynced.current = false;
+      return;
+    }
+    const w = wantPresence.current;
+    if (presenceSynced.current || !w) return;
+    presenceSynced.current = true;
+    if (w.show !== s.myShow || w.status !== s.myStatus) send({ type: 'set_presence', show: w.show, status: w.status });
+  }, [s.conn, s.myShow, s.myStatus]);
+
+  const sendMsg = useCallback(
+    (body: string, replyMsg?: Msg | null) => {
+      const chat = s.active;
+      if (!chat) return;
+      if (typingOut.current.timer) clearTimeout(typingOut.current.timer);
+      typingOut.current = { to: '', at: 0, timer: null };
+      const kind = s.chats[chat]?.kind ?? 'dm';
+      const key = `c${Date.now()}-${nextSeq()}`;
+      const reply = replyMsg ? replyTo(replyMsg, kind, chat, s.myJid) : null;
+      dispatch({
+        t: 'outgoing',
+        chat,
+        msg: {
+          key,
+          sender: kind === 'room' ? s.rooms[chat]?.nick ?? defaultNick : me,
+          own: true,
+          body,
+          ts: Date.now(),
+          status: 'pending',
+          reply: reply ? { id: reply.id, to: reply.to } : null,
+        },
+      });
+      const extra = reply ? { reply } : {};
+      const cmd: Command =
+        kind === 'room'
+          ? { type: 'send_room_message', room: chat, body, client_id: key, ...extra }
+          : { type: 'send_message', to: chat, body, client_id: key, ...extra };
+      send(cmd).then((ok) => !ok && dispatch({ t: 'failed', key }));
+      if (previewMode) fake(kind === 'room' ? { type: 'room_message', room: chat, nick: s.rooms[chat]?.nick ?? defaultNick, body, client_id: key, timestamp: Date.now(), own: true, delayed: false, id: key, sid: `s-${key}` } : { type: 'message_sent', id: key, client_id: key, to: chat, body, timestamp: Date.now() }, 500);
+    },
+    [s.active, s.chats, s.rooms, s.myJid, me, defaultNick]
+  );
+
+  // Correct your last message (XEP-0308). It changes here at once; the room's
+  // echo of the correction applies the same text again.
+  const editMsg = useCallback(
+    (m: Msg, body: string) => {
+      const chat = s.active;
+      if (!chat || !m.id) return;
+      const kind = s.chats[chat]?.kind ?? 'dm';
+      const reply = m.reply ? { reply: { id: m.reply.id, to: m.reply.to ?? undefined } } : {};
+      const key = `e${Date.now()}-${nextSeq()}`;
+      dispatch({ t: 'edit', key: m.key, body });
+      const cmd: Command =
+        kind === 'room'
+          ? { type: 'send_room_message', room: chat, body, client_id: key, replace: m.id, ...reply }
+          : { type: 'send_message', to: chat, body, client_id: key, replace: m.id, ...reply };
+      send(cmd).then((ok) => !ok && dispatch({ t: 'notice', code: 'send_failed', message: 'Your correction was not sent.' }));
+    },
+    [s.active, s.chats]
+  );
+
+  // Reactions (XEP-0444): your full set goes out; it shows at once.
+  const reactTo = useCallback(
+    (m: Msg, emojis: string[]) => {
+      const chat = s.active;
+      if (!chat) return;
+      const room = s.chats[chat]?.kind === 'room';
+      const id = refId(m, room);
+      if (!id) return;
+      dispatch({ t: 'react', chat, key: m.key, emojis });
+      send({ type: 'send_reaction', to: chat, room, id, emojis });
+    },
+    [s.active, s.chats]
+  );
+
+  // Delete one of your messages for everyone (XEP-0424), after asking.
+  const retractMsg = useCallback(
+    (m: Msg) => {
+      const chat = s.active;
+      if (!chat) return;
+      const room = s.chats[chat]?.kind === 'room';
+      const id = refId(m, room);
+      if (!id) return;
+      setConfirm({
+        title: 'Delete for everyone?',
+        body: 'Their apps remove it if they support deleting messages; older apps keep showing it. Servers that already stored it may keep a copy.',
+        action: 'Delete',
+        icon: 'trash',
+        run: () => {
+          dispatch({ t: 'retract', key: m.key });
+          send({ type: 'retract', to: chat, room, id });
+        },
+      });
+    },
+    [s.active, s.chats]
+  );
+
+  // Shared pictures: fetched by the backend (https only, up to 10 MB).
+  const loadMedia = useCallback((url: string) => {
+    dispatch({ t: 'mediaLoading', key: url });
+    send({ type: 'get_media', key: url, url });
+    if (previewMode) fake({ type: 'media', key: url, data: null }, 500);
+  }, []);
+  const mediaAuto = useCallback(
+    (m: Msg, url: string) => {
+      const chat = s.active ?? '';
+      const own = bare(s.myJid).split('@')[1] ?? '';
+      if (s.chats[chat]?.kind === 'room') return mediaAutoload(url, { own, roomService: chat.split('@')[1] });
+      if (isPm(chat)) return mediaAutoload(url, { own, roomService: chat.split('/')[0].split('@')[1] });
+      return mediaAutoload(url, { own, sender: m.own ? own : m.sender.split('@')[1] });
+    },
+    [s.active, s.chats, s.myJid]
+  );
+
+  // Share a file (XEP-0363): the host's dialog picks it and sends it to the backend.
+  const attachFile = useCallback(
+    async (draft: string) => {
+      const chat = s.active;
+      if (!chat) return;
+      const room = s.chats[chat]?.kind === 'room';
+      const key = `f${Date.now()}-${nextSeq()}`;
+      const sender = room ? s.rooms[chat]?.nick ?? defaultNick : me;
+      const outgoing = (name: string, size: number) => {
+        if (draft) dispatch({ t: 'outgoing', chat, msg: { key: `${key}-c`, sender, own: true, body: draft, ts: Date.now(), status: 'pending' } });
+        dispatch({ t: 'outgoing', chat, msg: { key, sender, own: true, body: '', ts: Date.now() + 1, status: 'pending', attachment: { url: '', name, size } } });
+      };
+      if (previewMode) {
+        outgoing('notes.pdf', 48213);
+        return;
+      }
+      const f = await pickXmppFile({ to: chat, room, body: draft, client_id: key });
+      if (!f) return;
+      if (f.size < 0) {
+        dispatch({ t: 'notice', code: 'upload_failed', message: 'Arkta can send files up to 100 MB.' });
+        return;
+      }
+      outgoing(f.filename, f.size);
+    },
+    [s.active, s.chats, s.rooms, me, defaultNick]
+  );
+
+  // Room moderation (XEP-0045): removing and banning ask first.
+  const moderate = useCallback((room: string, nick: string, action: ModAction) => {
+    const go = () => send({ type: 'moderate', room, nick, action });
+    if (action === 'kick') {
+      setConfirm({ title: `Remove ${nick}?`, body: `${nick} leaves the room now. They can join again unless the room is members-only.`, action: 'Remove', icon: 'door', run: go });
+    } else if (action === 'ban') {
+      setConfirm({ title: `Ban ${nick}?`, body: `${nick} leaves the room and can't join again until an owner or admin lifts the ban.`, action: 'Ban', icon: 'ban', run: go });
+    } else {
+      go();
+    }
+  }, []);
+
+  const rooms = useMemo(() => buildRows(s, 'room', query), [s, query]);
+  const people = useMemo(() => buildRows(s, 'dm', query), [s, query]);
+
+  const toggleTheme = () => updateSettings({ ...settings, mode: mode === 'dark' ? 'light' : 'dark' });
+
+  // Phones: a new chat opens without its details panel.
+  useEffect(() => setMobileDetails(false), [s.active]);
+  // Design preview on a phone: `list` starts on the lists, `details` opens the details panel.
+  useEffect(() => {
+    const flags = preview.split(',');
+    if (flags.includes('list')) {
+      const t = setTimeout(() => {
+        dispatch({ t: 'close' });
+        sbDispatch({ t: 'close' });
+      }, 400);
+      return () => clearTimeout(t);
+    }
+    if (flags.includes('details')) {
+      const t = setTimeout(() => setMobileDetails(true), 600);
+      return () => clearTimeout(t);
+    }
+  }, [preview]);
+
+  // Phones: the system back button/gesture closes whatever is on top, then
+  // leaves the chat for the list; at the list it leaves the app (the host does that).
+  const sbBack = useRef<{ can: boolean; go: () => void }>({ can: false, go: () => {} });
+  const [sbCanBack, setSbCanBack] = useState(false);
+  const xmppScreen = platform !== 'spacebar' && s.signedIn;
+  const canGoBack =
+    !!confirm ||
+    settingsOpen !== null ||
+    !!sheet ||
+    account ||
+    sbMenu ||
+    (xmppScreen ? compact && !!s.active : platform === 'spacebar' && sb.signedIn && sbCanBack);
+  const goBack = useRef<() => void>(() => {});
+  goBack.current = () => {
+    if (confirm) setConfirm(null);
+    else if (settingsOpen !== null) setSettingsOpen(null);
+    else if (sheet) setSheet(null);
+    else if (account) setAccount(false);
+    else if (sbMenu) setSbMenu(false);
+    else if (xmppScreen) {
+      if (mobileDetails) setMobileDetails(false);
+      else if (compact && s.active) dispatch({ t: 'close' });
+    } else if (sbBack.current.can) sbBack.current.go();
+  };
+  useEffect(() => {
+    if (IS_MOBILE) setBackState(canGoBack);
+  }, [canGoBack]);
+  useEffect(() => (IS_MOBILE ? onGlobal('app:back', () => goBack.current()) : undefined), []);
+
+  // Phones: status and navigation bars match the screen behind them (the
+  // canvas in a chat, the chrome on the lists).
+  const inChat = compact && (platform === 'spacebar' ? sb.signedIn && sbCanBack : s.signedIn && !!s.active);
+  const onLogin = platform === 'spacebar' ? !sb.signedIn : !s.signedIn;
+  const barColor = (inChat || onLogin ? CANVAS : CHROME)[theme];
+  useEffect(() => {
+    if (IS_MOBILE) setSystemBars(mode === 'dark', barColor);
+  }, [mode, barColor]);
+  const phoneFrame = !IS_MOBILE && preview.split(',').includes('phone');
+
+  const layout = (e: any) => {
+    const w = e?.detail?.width;
+    if (typeof w === 'number' && Math.abs(w - width) > 1) setWidth(w);
+  };
+
+  const settingsSheet = settingsP.mounted ? (
+    <SettingsSheet
+      exiting={settingsP.state === 'exit'}
+      initialPage={lastSettingsPage.current}
+      settings={settings}
+      mode={mode}
+      onChange={updateSettings}
+      onClose={() => setSettingsOpen(null)}
+      me={me}
+      avatar={s.avatars[me]}
+      conn={s.conn}
+      backendVersion={s.backendVersion}
+      onPhoto={() => {
+        if (!previewMode) pickAvatar();
+      }}
+      onSignOut={signOut}
+      passwordSaved={!!saved?.remember && saved.jid.toLowerCase() === me.toLowerCase()}
+      onForgetPassword={() => {
+        const acct = savedRef.current;
+        if (!acct) return;
+        send({ type: 'forget_password', jid: acct.jid });
+        // Optimistic; the backend confirms with `password_saved`.
+        setSaved({ ...acct, remember: false });
+        if (sessionCreds) sessionCreds = { ...sessionCreds, remember: false };
+      }}
+      sb={
+        sb.signedIn
+          ? {
+              user: sb.me,
+              avatar: sb.me ? sb.images[`u:${sb.me.id}`] : null,
+              instance: sb.instance,
+              conn: sb.conn,
+              tokenSaved: !!sbSaved?.remember,
+              onForget: () => {
+                const acct = sbSavedRef.current;
+                if (!acct) return;
+                send({ type: 'sb_forget_token', instance: acct.instance, login: acct.login });
+                setSbSaved({ ...acct, remember: false });
+                if (sbCreds) sbCreds = { ...sbCreds, remember: false };
+              },
+              onSignOut: sbSignOut,
+            }
+          : null
+      }
+      xmppSignedIn={s.signedIn}
+      onClearHistory={() =>
+        setConfirm({
+          title: 'Delete saved XMPP history?',
+          body: `Removes the XMPP conversations Arkta saved on ${DEVICE}, for every account. Messages on your server, and the ones open now, stay.`,
+          action: 'Delete',
+          icon: 'trash',
+          run: () => {
+            send({ type: 'clear_history' });
+            dispatch({ t: 'notice', code: 'info', message: `Saved XMPP history deleted from ${DEVICE}.` });
+          },
+        })
+      }
+    />
+  ) : null;
+  const confirmSheet =
+    confirmP.mounted && lastConfirm.current ? (
+      <ConfirmSheet
+        title={lastConfirm.current.title}
+        body={lastConfirm.current.body}
+        action={lastConfirm.current.action}
+        icon={lastConfirm.current.icon}
+        exiting={confirmP.state === 'exit'}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => {
+          lastConfirm.current?.run();
+          setConfirm(null);
+        }}
+      />
+    ) : null;
+
+  let body;
+  if (platform === 'spacebar' && sb.signedIn) {
+    body = (
+      <view className="Shell">
+        <SbShell
+          s={sb}
+          width={width}
+          backRef={sbBack}
+          onBackState={setSbCanBack}
+          preview={preview}
+          menu={sbMenuP.mounted}
+          menuExiting={sbMenuP.state === 'exit'}
+          act={sbDispatch}
+          command={sbCommand}
+          onView={sbView}
+          onOpen={sbOpen}
+          onSend={sbSend}
+          onOlder={sbOlder}
+          onMenu={() => setSbMenu((v) => !v)}
+          onCloseMenu={() => setSbMenu(false)}
+          onSettings={() => {
+            setSbMenu(false);
+            setSettingsOpen('appearance');
+          }}
+          onSwitch={() => setPlatform('xmpp')}
+          xmppUnread={xmppUnread}
+          onSignOut={sbSignOut}
+          onE2eeInfo={() =>
+            sbDispatch({
+              t: 'notice',
+              code: 'info',
+              message: `TLS protects the link between Arkta and ${sb.instance}. The instance can read these messages: Spacebar has no end-to-end encryption.`,
+            })
+          }
+          onDismiss={closeSbNotice}
+          collapsed={collapsed}
+          onToggleCollapsed={toggleCollapsed}
+        />
+        {settingsSheet}
+        {confirmSheet}
+      </view>
+    );
+  } else if (platform === 'spacebar' || !s.signedIn) {
+    const sbLogin = {
+      busy: sb.busy,
+      error: sb.loginError,
+      steps: sb.loginSteps,
+      mfa: sb.mfa,
+      saved: sbSaved,
+      signedIn: sb.signedIn,
+      onSubmit: sbSignIn,
+      onMfa: (code: string) => {
+        sbDispatch({ t: 'mfaSent' });
+        send({ type: 'sb_mfa', code });
+      },
+      onCancelMfa: () => {
+        send({ type: 'sb_disconnect' });
+        sbDispatch({ t: 'signout' });
+      },
+      onError: (m: string) => sbDispatch({ t: 'loginError', message: m }),
+    };
+    body = (
+      <Login
+        key={loaded ? 'ready' : 'boot'}
+        platform={platform}
+        onPlatform={setPlatform}
+        sb={sbLogin}
+        xmppSignedIn={s.signedIn}
+        saved={saved}
+        busy={s.busy}
+        error={s.loginError}
+        backend={s.backendVersion || null}
+        conn={s.conn}
+        steps={s.loginSteps}
+        wide={width >= 860}
+        themeIcon={mode === 'dark' ? 'sun' : 'moon'}
+        onToggleTheme={toggleTheme}
+        onSubmit={signIn}
+        onError={(m) => dispatch({ t: 'loginError', message: m })}
+      />
+    );
+  } else {
+    const active = s.active;
+    const chat = active ? s.chats[active] : undefined;
+    const kind = chat?.kind ?? (active && s.rooms[active] ? 'room' : 'dm');
+    const room = active && kind === 'room' ? s.rooms[active] ?? { status: 'idle' as const, occupants: {} } : undefined;
+    const sidebarW = Math.round(Math.min(280, Math.max(220, width * 0.22)));
+    const membersInline = width >= 1040;
+    const showMembers = !!(active && (compact ? mobileDetails : membersOpen));
+    if (showMembers && active) lastMembers.current = { id: active, room };
+    const members = lastMembers.current;
+    const contactOf = (jid: string) => s.contacts.find((c) => bare(c.jid) === jid);
+    const detailPanel = (className: string) =>
+      !members ? null : members.room ? (
+        <Members
+          id={members.id}
+          room={members.room}
+          avatars={s.avatars}
+          className={className}
+          offline={s.conn !== 'online'}
+          onLeave={() => leave(members.id, false)}
+          onForget={() => leave(members.id, true)}
+          onMessage={(nick) => open(`${members.id}/${nick}`, 'dm')}
+          onModerate={(nick, action) => moderate(members.id, nick, action)}
+          onInvite={(jid) => {
+            send({ type: 'invite_to_room', room: members.id, jid });
+            dispatch({ t: 'notice', code: 'info', message: `Invitation to ${roomTitle(s, members.id)} sent to ${jid}.` });
+          }}
+          onSubject={(subject) => send({ type: 'set_subject', room: members.id, subject })}
+          initialOpen={preview.includes('xmod') ? 'guest42' : null}
+          onClose={compact ? () => setMobileDetails(false) : undefined}
+        />
+      ) : (
+        <ContactPanel
+          key={members.id}
+          id={members.id}
+          pm={isPm(members.id)}
+          name={displayName(s, members.id)}
+          contact={contactOf(members.id)}
+          status={s.presence[members.id]?.status}
+          className={className}
+          offline={s.conn !== 'online'}
+          onAdd={() => send({ type: 'add_contact', jid: members.id })}
+          onRename={(name) => send({ type: 'rename_contact', jid: members.id, name })}
+          onRemove={() => send({ type: 'remove_contact', jid: members.id })}
+          onClose={compact ? () => setMobileDetails(false) : undefined}
+        />
+      );
+    const canOlder =
+      !!active &&
+      !chat?.history?.complete &&
+      ((kind === 'dm' && !isPm(active)) || (room?.status === 'joined' && !!room.info?.archived));
+
+    body = (
+      <view className={`Shell ${mo('enter-shell')}`}>
+        {compact && active ? null : (
+        <Sidebar
+          width={compact ? width : sidebarW}
+          rooms={rooms}
+          people={people}
+          invites={s.invites}
+          requests={s.requests}
+          onAnswerRequest={(jid, accept) => {
+            send({ type: 'answer_subscription', jid, accept });
+            dispatch({ t: 'answerRequest', jid });
+          }}
+          collapsed={collapsed}
+          onToggleCollapsed={toggleCollapsed}
+          active={active}
+          avatars={s.avatars}
+          query={query}
+          onSearch={setQuery}
+          onOpen={(r: Row) => open(r.id, r.kind)}
+          onNewMessage={() => openSheet({ tab: 'address' })}
+          onJoinRoom={() => openSheet({ tab: s.roomServices?.length ? 'browse' : 'address' })}
+          onInviteJoin={(i: Invite) => join(i.room, defaultNick, i.password ?? undefined, false)}
+          onInviteDismiss={(i: Invite) => dispatch({ t: 'dismissInvite', room: i.room })}
+          me={me}
+          myAvatar={s.avatars[me]}
+          conn={s.conn}
+          myShow={s.myShow}
+          myStatus={s.myStatus}
+          onAccount={() => setAccount((v) => !v)}
+          accountOpen={account}
+          onSwitch={() => setPlatform('spacebar')}
+          switchUnread={sbPings}
+        />
+        )}
+        {compact && !active ? (
+          <view className="MainHidden">
+            <Toasts notices={s.notices} onDismiss={closeNotice} />
+          </view>
+        ) : (
+        <view className={`Main ${compact ? 'Main-compact' : ''}`}>
+          {preview ? (
+            <view className="PreviewBar">
+              <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
+            </view>
+          ) : null}
+          {s.conn !== 'online' ? (
+            <view className={`Banner ${mo('enter-fade')}`}>
+              {s.conn === 'disconnected' ? null : <Spinner size={11} />}
+              <text className="BannerText">
+                {s.conn === 'disconnected'
+                  ? 'Offline. Open the account menu to reconnect.'
+                  : s.conn === 'reconnecting'
+                    ? 'Connection lost. Reconnecting…'
+                    : 'Connecting…'}
+              </text>
+            </view>
+          ) : null}
+          {active ? (
+            <view className="MainRow">
+              <Conversation
+                key={active}
+                id={active}
+                kind={kind}
+                title={kind === 'room' ? roomTitle(s, active) : displayName(s, active)}
+                subtitle={kind === 'room' ? room?.subject || '' : ''}
+                status={kind === 'dm' ? s.presence[active]?.status : undefined}
+                show={kind === 'dm' ? s.presence[active]?.show : undefined}
+                avatar={s.avatars[active]}
+                avatars={s.avatars}
+                nameOf={(jid) => displayName(s, jid)}
+                myName={defaultNick}
+                myAvatar={s.avatars[me]}
+                messages={chat?.messages ?? []}
+                room={room}
+                conn={s.conn}
+                defaultNick={defaultNick}
+                membersOpen={showMembers}
+                onToggleMembers={() => (compact ? setMobileDetails((v) => !v) : setMembersOpen((v) => !v))}
+                onBack={compact ? () => dispatch({ t: 'close' }) : undefined}
+                onSend={sendMsg}
+                onEdit={editMsg}
+                preview={preview}
+                me={meIn(s, active)}
+                media={s.media}
+                mediaAuto={mediaAuto}
+                onMedia={loadMedia}
+                onReact={reactTo}
+                onRetract={retractMsg}
+                onAttach={s.conn === 'online' ? attachFile : undefined}
+                pm={isPm(active)}
+                onInput={kind === 'dm' ? onComposerInput : undefined}
+                typing={kind === 'dm' && !!s.typing[active]}
+                history={chat?.history}
+                canOlder={canOlder}
+                onOlder={() => loadHistory(active, true)}
+                onJoin={(nick, pw) => join(active, nick, pw, false)}
+                onLeave={() => leave(active, false)}
+                onForget={() => leave(active, true)}
+                onE2eeInfo={() =>
+                  dispatch({
+                    t: 'notice',
+                    code: 'info',
+                    message:
+                      'TLS protects the link between Arkta and your server. The servers involved can read these messages. OMEMO end-to-end encryption is not supported yet.',
+                  })
+                }
+              />
+              {membersP.mounted && members ? (
+                membersInline ? (
+                  // Inline: the dock's width changes frame by frame, so the chat
+                  // reflows with the panel instead of jumping or clipping.
+                  <Dock open={membersP.state !== 'exit'}>
+                    {detailPanel(`Members-inline ${membersP.state === 'exit' ? mo('exit-dock') : mo('enter-dock')}`)}
+                  </Dock>
+                ) : (
+                  detailPanel(`Members-float ${compact ? 'Members-full' : ''} ${membersP.state === 'exit' ? mo('exit-slide') : mo('enter-slide')}`)
+                )
+              ) : null}
+            </view>
+          ) : (
+            <view className="Welcome">
+              <view className="WelcomeTop">
+                <DragBar className="DragFill" />
+              </view>
+              <view className={`WelcomeCenter ${mo('enter-swap')}`}>
+                <text className="WelcomeTitle">Nothing open</text>
+                <text className="WelcomeBody">Pick a room or a person from the sidebar, or start something new.</text>
+                <view className="WelcomeFacts">
+                  <view className="Fact">
+                    <text className="FactLabel">ACCOUNT</text>
+                    <text className="FactValue">{me}</text>
+                  </view>
+                  <view className="Fact">
+                    <text className="FactLabel">LINK</text>
+                    <text className="FactValue">{s.conn === 'online' ? 'TLS to your server, certificate checked' : s.conn}</text>
+                  </view>
+                  <view className="Fact">
+                    <text className="FactLabel">ROOMS</text>
+                    <text className="FactValue">{s.roomServices === null ? 'looking for a room service…' : s.roomServices.length ? s.roomServices.join(', ') : 'no room service on this server'}</text>
+                  </view>
+                  <view className="Fact">
+                    <text className="FactLabel">E2EE</text>
+                    <text className="FactValue FactValue-warn">not supported yet (no OMEMO)</text>
+                  </view>
+                </view>
+                <view className="WelcomeActions">
+                  <Btn label="New message" kind="secondary" onTap={() => openSheet({ tab: 'address' })} />
+                  <view className="FootGap" />
+                  <Btn label="Browse rooms" kind="secondary" onTap={() => openSheet({ tab: 'browse' })} />
+                </view>
+              </view>
+            </view>
+          )}
+          <Toasts notices={s.notices} onDismiss={closeNotice} />
+        </view>
+        )}
+        {accountP.mounted ? (
+          <AccountMenu
+            onSwitch={() => setPlatform('spacebar')}
+            me={me}
+            avatar={s.avatars[me]}
+            conn={s.conn}
+            exiting={accountP.state === 'exit'}
+            show={s.myShow}
+            status={s.myStatus}
+            onPresence={(show, status) => {
+              wantPresence.current = { show, status };
+              send({ type: 'set_presence', show, status });
+              if (previewMode) fake({ type: 'own_presence', show, status }, 0);
+            }}
+            onSettings={() => {
+              setAccount(false);
+              setSettingsOpen('appearance');
+            }}
+            onPhoto={() => {
+              setAccount(false);
+              if (!previewMode) pickAvatar();
+            }}
+            onOffline={() => {
+              setAccount(false);
+              send({ type: 'disconnect' });
+            }}
+            onReconnect={() => {
+              setAccount(false);
+              if (sessionCreds) {
+                const c = sessionCreds;
+                // Reconnect without touching the Keychain (no save, no forget).
+                // Keep the user's own choice: a reconnect must never save a password they didn't opt to save.
+                send({ type: 'connect', jid: c.jid, password: c.password, server: c.server, remember_password: c.remember, use_saved_password: !!c.useSaved });
+              }
+            }}
+            onSignOut={signOut}
+            onClose={() => setAccount(false)}
+          />
+        ) : null}
+        {settingsSheet}
+        {confirmSheet}
+        {sheetP.mounted ? (
+          <NewSheet
+            initialTab={lastSheet.current.tab}
+            initialText={lastSheet.current.text}
+            exiting={sheetP.state === 'exit'}
+            defaultNick={defaultNick}
+            services={s.roomServices}
+            directory={s.directory}
+            directoryError={s.directoryError}
+            lookups={s.lookups}
+            onLookup={lookup}
+            onBrowse={browse}
+            onClose={() => setSheet(null)}
+            onDirect={(jid) => {
+              setSheet(null);
+              open(jid, 'dm');
+            }}
+            contacts={s.contacts.map((c) => bare(c.jid))}
+            onAddContact={(jid) => {
+              setSheet(null);
+              send({ type: 'add_contact', jid });
+              open(jid, 'dm');
+            }}
+            onJoin={(room, nick, pw, remember) => {
+              setSheet(null);
+              join(room, nick, pw, remember);
+            }}
+          />
+        ) : null}
+      </view>
+    );
+  }
+
+  const root = (
+    <view
+      className={`Root ${mode} ${settings.look === 'm3' ? `m3-${mode}` : ''}`}
+      style={phoneFrame ? { width: '392px' } : undefined}
+      bindlayoutchange={layout}
+    >
+      {body}
+    </view>
+  );
+  return (
+    <ThemeCtx.Provider value={theme}>
+      {/* Design preview `phone`: the app at phone width inside the desktop window. */}
+      {phoneFrame ? <view className="PhoneStage">{root}</view> : root}
+    </ThemeCtx.Provider>
+  );
+}

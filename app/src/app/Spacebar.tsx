@@ -1,0 +1,3060 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+// Spacebar screens: a guild rail, the channel list, and a flat message view.
+// Same theme and motion as the XMPP screens, laid out the way Spacebar
+// (Discord-style) communities are organised: guilds → categories → channels.
+
+import { useEffect, useMemo, useRef, useState } from '@lynx-js/react';
+import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth } from './ui';
+import { Composer, ComposerBar } from './Conversation';
+import { MenuItem, Toasts } from './Overlays';
+import {
+  copyText,
+  glyphs,
+  hue,
+  openUrl,
+  pickSbFile,
+  timeLabel,
+  type Command,
+  type ConnState,
+  type SavedSbAccount,
+  type SbAttachment,
+  type SbChannel,
+  type SbEmbed,
+  type SbGuild,
+  type SbListEntry,
+  type SbRelationship,
+  type SbRole,
+  type SbUser,
+  type Show,
+} from './xmpp';
+import {
+  HOME,
+  P,
+  REL,
+  can,
+  canIn,
+  canHigh,
+  MANAGE_THREADS,
+  applyMentions,
+  mentionCandidates,
+  CREATE_PUBLIC_THREADS,
+  PIN_MESSAGES,
+  idCmp,
+  toWire,
+  canSend,
+  channelGroups,
+  channelTitle,
+  dmTitle,
+  isImage,
+  isThread,
+  looksLikeUsername,
+  MEMBER_PAGE,
+  memberGroups,
+  myTopRole,
+  onlineCount,
+  memberName,
+  memberRoles,
+  readable,
+  relationshipWith,
+  roleColor,
+  sbTimeline,
+  sizeLabel,
+  threadsOf,
+  typingLine,
+  typingNames,
+  mentionsIn,
+  imageOnly,
+  linkShownAsImage,
+  unreadIn,
+  userName,
+  userTag,
+  type SbAction,
+  type SbMsg,
+  type SbState,
+  EMOJI_GROUPS,
+  SEARCH_PAGE,
+  emojiOnly,
+  overwriteName,
+} from './sbmodel';
+import { ChannelSheet, ConfirmSheet, JoinSheet, NameSheet, RoleEditor, RolePicker, SheetFrame } from './SbSheets';
+import { FriendsPage } from './SbFriends';
+
+const STATE_LABEL: Record<ConnState, string> = {
+  disconnected: 'Offline',
+  connecting: 'Connecting…',
+  online: 'Online',
+  reconnecting: 'Reconnecting…',
+};
+
+/** Only for guild initials on the rail; people get their role colour. */
+function nameColor(id: string, dark: boolean) {
+  return dark ? `hsl(${hue(id)}, 55%, 72%)` : `hsl(${hue(id)}, 50%, 36%)`;
+}
+
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+
+/** Spacebar presence → the avatar's presence dot. */
+function showOf(status?: string): Show | undefined {
+  if (!status) return undefined;
+  if (status === 'online') return 'online';
+  if (status === 'idle') return 'away';
+  if (status === 'dnd') return 'dnd';
+  return 'offline';
+}
+
+/** Snowflake → creation time (ms). */
+function snowflakeMs(id: string): number {
+  try {
+    return Number(BigInt(id) >> 22n) + 1420070400000;
+  } catch {
+    return 0;
+  }
+}
+
+function dateLabel(ms: number): string {
+  if (!ms) return '';
+  return new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function guildOf(s: SbState, channelId: string | null): SbGuild | undefined {
+  if (!channelId) return undefined;
+  return s.guilds.find((g) => g.channels?.some((c) => c.id === channelId));
+}
+
+// ---------------------------------------------------------------- rail
+
+function RailItem({
+  id,
+  label,
+  src,
+  icon,
+  active,
+  unread,
+  mentions,
+  index,
+  onTap,
+}: {
+  id: string;
+  label: string;
+  src?: string | null;
+  icon?: 'chat' | 'at';
+  active: boolean;
+  /** Any unread: the white pip. */
+  unread: number;
+  /** Mentions and DMs: the number badge. */
+  mentions: number;
+  index: number;
+  onTap: () => void;
+}) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  const on = active || hover;
+  const letters = label
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => glyphs(w, 1))
+    .join('')
+    .toUpperCase();
+  return (
+    <view className={`RailSlot ${mo('enter-row')}`} style={{ animationDelay: `${Math.min(index, 10) * 24}ms` }}>
+      <view className={`RailPip ${active ? 'RailPip-on' : unread ? 'RailPip-unread' : hover ? 'RailPip-hover' : ''}`} />
+      <view
+        {...bind}
+        className={`RailBtn ${on ? 'RailBtn-on' : ''} ${active ? 'RailBtn-active' : ''} ${pressed ? 'Pressed-icon' : ''}`}
+        bindtap={onTap}
+      >
+        {src ? (
+          <image src={src} mode="aspectFill" className={`RailImg ${on ? 'RailImg-on' : ''}`} />
+        ) : icon ? (
+          <Icon name={icon} color={active ? p.onAccent : p.text} size={19} />
+        ) : (
+          <text className={`RailLetters ${active ? 'RailLetters-active' : ''}`} style={active ? undefined : { color: nameColor(id, p.dark) }}>
+            {letters || '?'}
+          </text>
+        )}
+      </view>
+      {mentions && !active ? (
+        <view className={`RailBadge ${mo('enter-badge')}`}>
+          <text className="CountText">{mentions > 99 ? '99+' : mentions}</text>
+        </view>
+      ) : null}
+    </view>
+  );
+}
+
+function Rail({ s, onView, onSwitch, onAdd, xmppUnread }: { s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; xmppUnread: number }) {
+  const p = usePalette();
+  const sw = useHover();
+  const add = useHover();
+  return (
+    <view className="SbRail">
+      <view className="SbRailTop">
+        <DragBar className="DragFill" />
+      </view>
+      <RailItem id={HOME} label="Direct messages" icon="chat" active={s.view === HOME} unread={unreadIn(s, HOME)} mentions={mentionsIn(s, HOME)} index={0} onTap={() => onView(HOME)} />
+      <view className="RailSep" />
+      <scroll-view className="RailList" scroll-orientation="vertical">
+        {s.guilds.map((g, i) => (
+          <RailItem
+            key={g.id}
+            id={g.id}
+            label={g.name}
+            src={s.images[`g:${g.id}`]}
+            active={s.view === g.id}
+            unread={unreadIn(s, g.id)}
+            mentions={mentionsIn(s, g.id)}
+            index={i + 1}
+            onTap={() => onView(g.id)}
+          />
+        ))}
+        <view className="RailSlot">
+          <view className="RailPip" />
+          <view {...add.bind} className={`RailBtn RailAdd ${add.hover ? 'RailAdd-on' : ''} ${add.pressed ? 'Pressed-icon' : ''}`} bindtap={onAdd}>
+            <Icon name="plus" color={add.hover ? p.onAccent : p.ok} size={20} stroke={2.2} />
+          </view>
+        </view>
+      </scroll-view>
+      <view className="RailSep" />
+      <view {...sw.bind} className={`RailSwitch ${sw.hover ? 'RailSwitch-hover' : ''} ${sw.pressed ? 'Pressed-icon' : ''}`} bindtap={onSwitch}>
+        <Icon name="at" color={sw.hover ? p.text : p.text2} size={15} />
+        <text className="RailSwitchText">XMPP</text>
+        {xmppUnread ? <view className={`SideSwitchDot ${mo('enter-badge')}`} /> : null}
+      </view>
+    </view>
+  );
+}
+
+// ---------------------------------------------------------------- channel list
+
+function ChanRow({
+  label,
+  icon,
+  avatar,
+  active,
+  unread,
+  index,
+  onTap,
+  onSettings,
+  thread,
+  badge,
+  threads,
+}: {
+  label: string;
+  icon?: 'hash' | 'info' | 'thread' | 'users';
+  avatar?: { id: string; src?: string | null };
+  active: boolean;
+  unread: number;
+  index: number;
+  onTap: () => void;
+  /** Manage Channels: a gear on hover. */
+  onSettings?: () => void;
+  /** Indented under its parent channel. */
+  thread?: boolean;
+  /** The number badge: mentions, DM messages, or pending friend requests. */
+  badge?: number;
+  /** This channel has threads: a toggle to show or hide them. */
+  threads?: { count: number; open: boolean; onToggle: () => void };
+}) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  const count = badge ?? 0;
+  unread = unread || count;
+  return (
+    <view
+      {...bind}
+      className={`Row SbChan ${thread ? 'SbChan-thread' : ''} ${active ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''} ${mo('enter-row')}`}
+      style={{ animationDelay: `${Math.min(index, 12) * 18}ms` }}
+      bindtap={onTap}
+    >
+      {avatar ? (
+        <Avatar id={avatar.id} label={label} src={avatar.src} size={24} ring={active ? p.rowActive : undefined} />
+      ) : (
+        <Icon name={icon ?? 'hash'} color={active || unread ? p.text : p.text3} size={15} />
+      )}
+      <text className={`RowTitle ${avatar ? '' : 'SbChanTitle'} ${unread ? 'RowTitle-unread' : ''} ${active ? 'RowTitle-active' : ''} ${!active && !unread ? 'SbChanTitle-quiet' : ''}`} text-maxline="1">
+        {label}
+      </text>
+      {onSettings && (hover || active) ? (
+        <view className="SbChanGear" catchtap={onSettings}>
+          <Icon name="settings" color={p.text2} size={13} />
+        </view>
+      ) : null}
+      {threads ? (
+        <view className={`SbThreadToggle ${threads.open ? '' : 'SbThreadToggle-shut'}`} catchtap={threads.onToggle}>
+          {threads.open ? null : <text className="SbThreadToggleText">{threads.count}</text>}
+          <view className={`SectionChevron ${threads.open ? '' : 'SectionChevron-closed'}`}>
+            <Icon name="chevronDown" color={p.text3} size={11} />
+          </view>
+        </view>
+      ) : null}
+      {count ? (
+        <view className={`Count ${mo('enter-badge')}`}>
+          <text className="CountText">{count > 99 ? '99+' : count}</text>
+        </view>
+      ) : null}
+    </view>
+  );
+}
+
+function dmAvatar(s: SbState, c: SbChannel) {
+  const r = c.recipients[0];
+  return r ? { id: r.id, src: s.images[`u:${r.id}`] } : { id: c.id };
+}
+
+/** Guild name (opens the server menu) with its banner underneath. */
+function GuildHead({ s, guild, open, onTap }: { s: SbState; guild: SbGuild; open: boolean; onTap: () => void }) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  const banner = s.images[`gb:${guild.id}`];
+  return (
+    <view className="SbGuildHeadWrap">
+      <view {...bind} className={`SbGuildHead ${hover || open ? 'SbGuildHead-on' : ''} ${pressed ? 'Pressed-row' : ''}`} bindtap={onTap}>
+        <text className="SbSideTitle" text-maxline="1">
+          {guild.name}
+        </text>
+        <view className={`SbGuildChevron ${open ? 'SbGuildChevron-open' : ''}`}>
+          <Icon name="chevronDown" color={p.text2} size={13} />
+        </view>
+      </view>
+      {banner ? (
+        <view className={`SbBanner ${mo('enter-fade')}`} bindtap={onTap}>
+          <image src={banner} mode="aspectFill" className="SbBannerImg" />
+        </view>
+      ) : null}
+    </view>
+  );
+}
+
+function ChannelPane({
+  s,
+  width,
+  menuOpen,
+  guildMenuOpen,
+  onOpen,
+  onMenu,
+  onGuildMenu,
+  onFriends,
+  onChannelSettings,
+  onCreateChannel,
+  collapsed,
+  onToggleCollapsed,
+}: {
+  s: SbState;
+  width: number;
+  menuOpen: boolean;
+  guildMenuOpen: boolean;
+  onOpen: (id: string) => void;
+  onMenu: () => void;
+  onGuildMenu: () => void;
+  onFriends: () => void;
+  onChannelSettings: (c: SbChannel) => void;
+  onCreateChannel: (parentId: string | null) => void;
+  /** Collapsed sections, saved across launches: `c:<category id>`, `t:<channel id>`. */
+  collapsed: string[];
+  onToggleCollapsed: (key: string) => void;
+}) {
+  const p = usePalette();
+  const me = useHover();
+  const guild = s.view === HOME ? null : s.guilds.find((g) => g.id === s.view) ?? null;
+  const manage = guild ? can(s, guild, null, P.MANAGE_CHANNELS) : false;
+  const incoming = Object.values(s.relationships).filter((r) => r.kind === REL.INCOMING).length;
+  const groups = useMemo(() => (guild ? channelGroups(guild, s) : []), [guild, s.members, s.me]);
+  const shutSet = useMemo(() => new Set(collapsed), [collapsed]);
+  const dot = s.conn === 'online' ? p.ok : s.conn === 'disconnected' ? p.text3 : p.away;
+  let i = 0;
+  return (
+    <view className="Sidebar SbSide" style={{ width: `${width}px` }}>
+      {/* The window buttons sit in this strip; the title goes below them. */}
+      <view className="SbSideTop">
+        <DragBar className="DragFill" />
+      </view>
+      {guild ? (
+        <GuildHead s={s} guild={guild} open={guildMenuOpen} onTap={onGuildMenu} />
+      ) : (
+        <view className="SbGuildHead">
+          <text className="SbSideTitle" text-maxline="1">
+            Direct messages
+          </text>
+        </view>
+      )}
+      <scroll-view key={s.view} className={`SidebarList ${mo('enter-swap')}`} scroll-orientation="vertical">
+        {guild ? (
+          guild.channels == null ? (
+            <view className="SbSideNote">
+              <Spinner size={12} />
+              <text className="SectionEmpty">Loading channels…</text>
+            </view>
+          ) : groups.length === 0 ? (
+            <view>
+              <text className="SectionEmpty">No text channels you can see here.</text>
+              {manage ? (
+                <view className="SbSideAction">
+                  <Btn label="Create a channel" kind="plain" icon="plus" onTap={() => onCreateChannel(null)} />
+                </view>
+              ) : null}
+            </view>
+          ) : (
+            groups.map((g) => {
+              const key = g.category?.id ?? '_';
+              const shut = shutSet.has(`c:${key}`);
+              return (
+                <view key={key} className="Section">
+                  {g.category ? (
+                    <view className="SectionHead">
+                      <view className="SectionToggle" bindtap={() => onToggleCollapsed(`c:${key}`)}>
+                        <text className="SectionTitle" text-maxline="1">
+                          {(g.category.name ?? '').toUpperCase()}
+                        </text>
+                        <view className={`SectionChevron ${shut ? 'SectionChevron-closed' : ''}`}>
+                          <Icon name="chevronDown" color={p.text3} size={11} />
+                        </view>
+                      </view>
+                      {manage ? (
+                        <view className="SectionAdd" bindtap={() => onChannelSettings(g.category!)}>
+                          <Icon name="settings" color={p.text3} size={11} />
+                        </view>
+                      ) : null}
+                      {manage ? (
+                        <view className="SectionAdd" bindtap={() => onCreateChannel(g.category!.id)}>
+                          <Icon name="plus" color={p.text3} size={12} />
+                        </view>
+                      ) : null}
+                    </view>
+                  ) : null}
+                  {g.channels.map((c) => {
+                        const all = threadsOf(guild, c.id);
+                        // Hidden threads (the open thread always stays visible). A shut category hides them all.
+                        const shutT = shut || shutSet.has(`t:${c.id}`);
+                        const shown = shutT ? all.filter((t) => t.id === s.active) : all;
+                        // Hidden threads still count toward the parent's bold name and badge.
+                        const hiddenUnread = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.unread ?? 0), 0) : 0;
+                        const hiddenPings = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.mentions ?? 0), 0) : 0;
+                        // A shut category still shows the open channel and channels with something unread.
+                        if (shut && s.active !== c.id && !shown.length && !(s.chans[c.id]?.unread ?? 0) && !hiddenUnread) return null;
+                        return (
+                        <view key={c.id} className="SbChanGroup">
+                          <ChanRow
+                            label={c.name ?? 'channel'}
+                            icon={c.kind === 5 ? 'info' : 'hash'}
+                            active={s.active === c.id}
+                            unread={(s.chans[c.id]?.unread ?? 0) + hiddenUnread}
+                            badge={(s.chans[c.id]?.mentions ?? 0) + hiddenPings}
+                            index={i++}
+                            onTap={() => onOpen(c.id)}
+                            onSettings={manage ? () => onChannelSettings(c) : undefined}
+                            threads={all.length && !shut ? { count: all.length, open: !shutT, onToggle: () => onToggleCollapsed(`t:${c.id}`) } : undefined}
+                          />
+                          {shown.map((t) => (
+                            <ChanRow
+                              key={t.id}
+                              label={t.name ?? 'thread'}
+                              icon="thread"
+                              thread
+                              active={s.active === t.id}
+                              unread={s.chans[t.id]?.unread ?? 0}
+                              badge={s.chans[t.id]?.mentions ?? 0}
+                              index={i++}
+                              onTap={() => onOpen(t.id)}
+                            />
+                          ))}
+                        </view>
+                        );
+                      })}
+                </view>
+              );
+            })
+          )
+        ) : (
+          <view className="Section">
+            <ChanRow label="Friends" icon="users" active={!s.active} unread={0} badge={incoming} index={i++} onTap={onFriends} />
+            <view className="SectionHead SbDmHead">
+              <text className="SectionTitle">DIRECT MESSAGES</text>
+            </view>
+            {s.dms.length === 0 ? <text className="SectionEmpty SbSideEmpty">No direct messages yet. Conversations people start with you show up here.</text> : null}
+            {s.dms.map((c) => (
+              <ChanRow
+                key={c.id}
+                label={dmTitle(c)}
+                avatar={dmAvatar(s, c)}
+                active={s.active === c.id}
+                unread={s.chans[c.id]?.unread ?? 0}
+                badge={s.chans[c.id]?.mentions ?? 0}
+                index={i++}
+                onTap={() => onOpen(c.id)}
+              />
+            ))}
+          </view>
+        )}
+        <view className="ListPad" />
+      </scroll-view>
+      <view {...me.bind} className={`Account ${me.hover || menuOpen ? 'Account-hover' : ''} ${me.pressed ? 'Pressed-row' : ''}`} bindtap={onMenu}>
+        <Avatar id={s.me?.id ?? '?'} label={userName(s.me)} src={s.me ? s.images[`u:${s.me.id}`] : null} size={26} />
+        <view className="AccountInfo">
+          <text className="AccountName" text-maxline="1">
+            {userName(s.me)}
+          </text>
+          <view className="AccountState">
+            <view className="StateDot" style={{ backgroundColor: dot }} />
+            <text className="AccountStateText" text-maxline="1">
+              {s.conn === 'online' ? s.instance : STATE_LABEL[s.conn]}
+            </text>
+          </view>
+        </view>
+        <Icon name="chevronUpDown" color={p.text3} size={14} />
+      </view>
+    </view>
+  );
+}
+
+// ---------------------------------------------------------------- messages
+
+const FRESH_MS = 4000;
+
+/** System messages (joins, pins, boosts…) as one sentence. */
+const SYSTEM: Record<number, (name: string, content: string) => string> = {
+  1: (n) => `${n} added someone to the group.`,
+  2: (n) => `${n} removed someone from the group.`,
+  3: (n) => `${n} started a call.`,
+  4: (n, c) => (c ? `${n} renamed the channel to ${c}.` : `${n} renamed the channel.`),
+  5: (n) => `${n} changed the channel icon.`,
+  6: (n) => `${n} pinned a message to this channel.`,
+  7: (n) => `${n} joined the server.`,
+  8: (n) => `${n} boosted the server.`,
+  9: (n) => `${n} boosted the server to level 1.`,
+  10: (n) => `${n} boosted the server to level 2.`,
+  11: (n) => `${n} boosted the server to level 3.`,
+  12: (n, c) => (c ? `${n} followed ${c} in this channel.` : `${n} followed a channel here.`),
+  18: (n, c) => (c ? `${n} started a thread: ${c}` : `${n} started a thread.`),
+};
+
+export const isSystem = (kind?: number) => !!kind && kind in SYSTEM;
+
+/** Quick reactions offered on hover. */
+const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🎉', '👀', '✅'];
+
+/** What a message line needs to act on its channel. */
+interface MsgCtx {
+  /** Phones: the message whose tools a long press opened, and how to change it. */
+  held?: string | null;
+  onHold?: (key: string | null) => void;
+  s: SbState;
+  channelId: string;
+  guild?: SbGuild;
+  /** Add reactions, send, delete others' messages, start threads. */
+  canReact: boolean;
+  canWrite: boolean;
+  canManage: boolean;
+  canThread: boolean;
+  /** Add +1 to an existing reaction (needs only Read Message History). */
+  canReactExisting: boolean;
+  editing: string | null;
+  render: (t: string) => string;
+  onReply: (m: SbMsg) => void;
+  onEdit: (m: SbMsg) => void;
+  onDelete: (m: SbMsg) => void;
+  onReact: (m: SbMsg, emoji: string, emojiId: string | null | undefined, add: boolean) => void;
+  onThread: (m: SbMsg) => void;
+  onOpenThread: (id: string, name: string) => void;
+  onVote: (m: SbMsg, answerIds: string[]) => void;
+  /** Pin or unpin (needs Pin Messages). */
+  canPin: boolean;
+  onPin: (m: SbMsg) => void;
+  /** Show a message: scroll to it, loading the page around it if needed. */
+  onJump: (id: string) => void;
+  /** The message just jumped to (briefly highlighted). */
+  flash: string | null;
+  /** A message that failed to send: send it again, or remove it. */
+  onRetry: (m: SbMsg) => void;
+  onDiscard: (m: SbMsg) => void;
+  media: (key: string, url: string) => void;
+  /** Open the full emoji picker for this message. */
+  onMoreEmoji: (m: SbMsg) => void;
+}
+
+/** A custom emoji's image, fetched from the instance's CDN the first time it shows. */
+function EmojiImg({ s, media, id, name, size }: { s: SbState; media: (key: string, url: string) => void; id: string; name: string; size: number }) {
+  const k = `e:${id}`;
+  const data = s.images[k];
+  const missing = data === undefined;
+  useEffect(() => {
+    if (missing) media(k, `emoji:${id}`);
+  }, [k, missing]);
+  if (data) return <image src={data} mode="aspectFit" accessibility-label={`:${name}:`} style={{ width: `${size}px`, height: `${size}px` }} />;
+  if (data === '') return <text className="SbEmojiAlt">:{name}:</text>;
+  return <view style={{ width: `${size}px`, height: `${size}px` }} />;
+}
+
+/** Every emoji to react with: this server's own, then common ones by group. */
+function EmojiPicker({ s, guild, media, onPick, onClose }: { s: SbState; guild?: SbGuild; media: (key: string, url: string) => void; onPick: (emoji: string, id: string | null) => void; onClose: () => void }) {
+  const p = usePalette();
+  const custom = guild?.emojis ?? [];
+  const tabs = [...(custom.length ? ['Server'] : []), ...EMOJI_GROUPS.map((g) => g.label)];
+  const [tab, setTab] = useState(tabs[0]);
+  // A server can have hundreds: show them a page at a time so they aren't all fetched at once.
+  const [shown, setShown] = useState(96);
+  const group = EMOJI_GROUPS.find((g) => g.label === tab);
+  return (
+    <view className={`SbEmojiPicker ${mo('enter-fade')}`} catchtap={() => {}}>
+      <view className="SbEmojiTabs">
+        <scroll-view className="SbEmojiTabScroll" scroll-orientation="horizontal">
+          <view className="SbEmojiTabRow">
+            {tabs.map((t) => (
+              <view key={t} className={`SbEmojiTab ${tab === t ? 'SbEmojiTab-on' : ''}`} bindtap={() => setTab(t)}>
+                <text className={`SbEmojiTabText ${tab === t ? 'SbEmojiTabText-on' : ''}`}>{t === 'Server' ? guild?.name ?? 'Server' : t}</text>
+              </view>
+            ))}
+          </view>
+        </scroll-view>
+        <IconBtn icon="x" title="Close" size={26} onTap={onClose} />
+      </view>
+      <scroll-view className="SbEmojiGrid" scroll-orientation="vertical">
+        <view className="SbEmojiWrap">
+          {tab === 'Server'
+            ? custom.slice(0, shown).map((e) => (
+                <view key={e.id} className="SbEmojiCell" accessibility-element accessibility-label={`:${e.name}:`} bindtap={() => onPick(e.name, e.id)}>
+                  <EmojiImg s={s} media={media} id={e.id} name={e.name} size={26} />
+                </view>
+              ))
+            : (group?.list ?? []).map((e) => (
+                <view key={e} className="SbEmojiCell" bindtap={() => onPick(e, null)}>
+                  <text className="SbEmojiCellText">{e}</text>
+                </view>
+              ))}
+        </view>
+        {tab === 'Server' && custom.length > shown ? (
+          <view className="SbEmojiMore">
+            <Btn label={`Show ${Math.min(96, custom.length - shown)} more`} kind="plain" onTap={() => setShown(shown + 96)} />
+          </view>
+        ) : null}
+      </scroll-view>
+      {tab === 'Server' ? (
+        <view className="SbEmojiFoot">
+          <Icon name="info" color={p.text3} size={11} />
+          <text className="SbEmojiFootText">{custom.length} custom emoji in {guild?.name ?? 'this server'}</text>
+        </view>
+      ) : null}
+    </view>
+  );
+}
+
+/** An image the backend fetches from the instance (attachment or embed). */
+function MediaImage({ ctx, k, url, w, h, name, open }: { ctx: MsgCtx; k: string; url: string; w?: number | null; h?: number | null; name?: string; open?: string | null }) {
+  const p = usePalette();
+  const data = ctx.s.images[k];
+  // Also asks again if the image was dropped to save memory while this stayed on screen.
+  const missing = data === undefined;
+  useEffect(() => {
+    if (missing) ctx.media(k, url);
+  }, [k, missing]);
+  // Fit within 360×260, keeping the shape when the size is known.
+  const ratio = w && h ? w / h : 16 / 10;
+  // On a phone, no wider than the message column (the avatar takes about 80px).
+  const cap = isCompact() && screenWidth() > 0 ? Math.max(120, Math.min(360, screenWidth() - 92)) : 360;
+  let bw = Math.min(cap, w ?? cap);
+  let bh = bw / ratio;
+  if (bh > 260) {
+    bh = 260;
+    bw = bh * ratio;
+  }
+  bw = Math.max(80, Math.round(bw));
+  bh = Math.max(60, Math.round(bh));
+  return (
+    <view className="SbMedia" style={{ width: `${bw}px`, height: `${bh}px` }} bindtap={open ? () => openUrl(open) : undefined}>
+      {data ? (
+        <image src={data} mode="aspectFill" className={`SbMediaImg ${mo('enter-fade')}`} />
+      ) : data === '' ? (
+        <view className="SbMediaNote">
+          <Icon name="alert" color={p.text3} size={14} />
+          <text className="SbMediaNoteText">{name ? `${name}: no preview` : 'No preview'}</text>
+        </view>
+      ) : (
+        <view className="SbMediaNote">
+          <Spinner size={12} />
+        </view>
+      )}
+    </view>
+  );
+}
+
+function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
+  const p = usePalette();
+  const render = ctx.render;
+  if (imageOnly(e)) {
+    const host = e.url ? e.url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0] : undefined;
+    return <MediaImage ctx={ctx} k={k} url={e.image!} w={e.width} h={e.height} name={host} open={e.url ?? e.image} />;
+  }
+  return (
+    <view className="SbEmbed" style={{ borderLeftColor: e.color ? hex(e.color) : p.text3 }}>
+      {e.author ? (
+        <text className="SbEmbedAuthor" text-maxline="1">
+          {e.author}
+        </text>
+      ) : null}
+      {e.title ? (
+        <text className={`SbEmbedTitle ${e.url ? 'SbEmbedTitle-link' : ''}`} bindtap={e.url ? () => openUrl(e.url!) : undefined}>
+          {render(e.title)}
+        </text>
+      ) : null}
+      {e.url && !e.title && !e.description ? (
+        <text className="SbEmbedUrl" text-maxline="2" bindtap={() => openUrl(e.url!)}>
+          {e.url}
+        </text>
+      ) : null}
+      {e.description ? <text className="SbEmbedText">{render(e.description)}</text> : null}
+      {e.fields.map((f, i) => (
+        <view key={i} className="SbEmbedField">
+          <text className="SbEmbedFieldName">{render(f.name)}</text>
+          <text className="SbEmbedText">{render(f.value)}</text>
+        </view>
+      ))}
+      {e.image ? (
+        <MediaImage ctx={ctx} k={k} url={e.image} w={e.width} h={e.height} open={e.url ?? e.image} />
+      ) : e.media ? (
+        <text className="SbEmbedNote">Image or video from another site (Arkta only loads images from {ctx.s.instance} and GIF services)</text>
+      ) : null}
+      {e.footer ? (
+        <text className="SbEmbedFoot" text-maxline="2">
+          {e.footer}
+        </text>
+      ) : null}
+    </view>
+  );
+}
+
+function FileRow({ a }: { a: SbAttachment }) {
+  const p = usePalette();
+  const { hover, bind } = useHover();
+  return (
+    <view {...bind} className={`SbFile ${a.url ? 'SbFile-link' : ''} ${hover && a.url ? 'SbFile-hover' : ''}`} bindtap={a.url ? () => openUrl(a.url!) : undefined}>
+      <Icon name="clip" color={p.text2} size={13} />
+      <text className="SbFileName" text-maxline="1">
+        {a.filename}
+      </text>
+      <text className="SbFileSize">{sizeLabel(a.size)}</text>
+      {a.url ? <Icon name="external" color={hover ? p.text : p.text3} size={12} /> : null}
+    </view>
+  );
+}
+
+function Poll({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
+  const p = usePalette();
+  const poll = m.poll!;
+  const total = poll.answers.reduce((n, a) => n + a.count, 0);
+  const ended = !!poll.finalized || (!!poll.expires && poll.expires < Date.now());
+  const vote = (id: string) => {
+    if (ended || !m.id) return;
+    const mine = poll.answers.filter((a) => a.me).map((a) => a.id);
+    const next = poll.multi ? (mine.includes(id) ? mine.filter((x) => x !== id) : [...mine, id]) : mine.includes(id) ? [] : [id];
+    ctx.onVote(m, next);
+  };
+  return (
+    <view className="SbPoll">
+      <view className="SbPollHead">
+        <Icon name="poll" color={p.text2} size={13} />
+        <text className="SbPollQ SbPollQ-head">{poll.question || 'Poll'}</text>
+      </view>
+      {poll.answers.map((a) => {
+        const pct = total ? Math.round((a.count / total) * 100) : 0;
+        return (
+          <view key={a.id} className={`SbPollA ${a.me ? 'SbPollA-me' : ''} ${ended ? '' : 'SbPollA-live'}`} bindtap={() => vote(a.id)}>
+            <view className="SbPollBar" style={{ width: `${pct}%` }} />
+            <view className={`SbPollTick ${a.me ? 'SbPollTick-on' : ''}`}>{a.me ? <Icon name="check" color={p.onAccent} size={10} stroke={2.6} /> : null}</view>
+            <text className="SbPollAText">{a.text}</text>
+            <text className="SbPollCount">{total ? `${a.count} · ${pct}%` : ''}</text>
+          </view>
+        );
+      })}
+      <text className="SbEmbedNote">
+        {total} {total === 1 ? 'vote' : 'votes'}
+        {poll.multi ? ' · pick any' : ''}
+        {ended ? ' · voting has ended' : poll.expires ? ` · ends ${new Date(poll.expires).toLocaleString()}` : ''}
+      </text>
+    </view>
+  );
+}
+
+function Reactions({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
+  const list = m.reactions ?? [];
+  if (!list.length) return null;
+  return (
+    <view className="SbReacts">
+      {list.map((r) => (
+        <view
+          key={r.emoji_id ?? r.emoji}
+          className={`SbReact ${r.me ? 'SbReact-me' : ''} ${mo('enter-badge')}`}
+          bindtap={() => (r.me || ctx.canReactExisting) && m.id && ctx.onReact(m, r.emoji, r.emoji_id, !r.me)}
+        >
+          {r.emoji_id ? <EmojiImg s={ctx.s} media={ctx.media} id={r.emoji_id} name={r.emoji} size={16} /> : <text className="SbReactEmoji">{r.emoji}</text>}
+          <text className={`SbReactCount ${r.me ? 'SbReactCount-me' : ''}`}>{r.count}</text>
+        </view>
+      ))}
+    </view>
+  );
+}
+
+function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
+  const p = usePalette();
+  const fresh = useRef(Date.now() - m.ts < FRESH_MS).current;
+  const { hover, bind } = useHover();
+  const [picking, setPicking] = useState(false);
+  const embeds = m.embeds ?? [];
+  // Only custom emoji: shown large, as images.
+  const jumbo = m.content && !m.attachments.length ? emojiOnly(m.content) : null;
+  const text = m.content && !jumbo && !linkShownAsImage(m.content, embeds) ? ctx.render(m.content) : '';
+  const stickers = m.stickers ?? [];
+  const empty = !text && !jumbo && !embeds.length && !stickers.length && !m.poll && !m.attachments.length;
+  const live = m.status === 'sent' && !!m.id;
+  const mineOrManage = m.own || ctx.canManage;
+  const editing = ctx.editing === m.id;
+  return (
+    <view
+      {...bind}
+      bindlongpress={IS_MOBILE && live ? () => ctx.onHold?.(m.key) : undefined}
+      id={m.id ? `sbm-${m.id}` : undefined}
+      className={`SbLine ${m.status === 'pending' ? 'SbLine-pending' : ''} ${hover && live ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
+    >
+      {m.forwarded ? (
+        <view className="SbFwd">
+          <Icon name="chevronRight" color={p.text3} size={11} />
+          <text className="SbFwdText">Forwarded</text>
+        </view>
+      ) : null}
+      {text ? <text className={`SbText ${m.status === 'failed' ? 'SbText-failed' : ''} ${m.forwarded ? 'SbText-fwd' : ''}`}>{text}</text> : null}
+      {jumbo ? (
+        <view className="SbJumbo">
+          {jumbo.map((e, i) => (
+            <view key={i} className="SbJumboCell">
+              <EmojiImg s={ctx.s} media={ctx.media} id={e.id} name={e.name} size={jumbo.length > 9 ? 30 : 44} />
+            </view>
+          ))}
+        </view>
+      ) : null}
+      {m.attachments.map((a, i) =>
+        isImage(a) ? (
+          <MediaImage key={a.id ?? i} ctx={ctx} k={`m:a:${a.id ?? `${m.key}-${i}`}`} url={a.url!} w={a.width} h={a.height} name={a.filename} open={a.url} />
+        ) : (
+          <FileRow key={`${i}-${a.filename}`} a={a} />
+        )
+      )}
+      {embeds.map((e, i) => (
+        <Embed key={i} e={e} ctx={ctx} k={`m:e:${m.id ?? m.key}:${i}`} />
+      ))}
+      {m.poll ? <Poll m={m} ctx={ctx} /> : null}
+      {stickers.map((st, i) => (
+        <view key={i} className="SbSticker">
+          <Icon name="sparkle" color={p.text2} size={12} />
+          <text className="SbStickerText">Sticker: {st}</text>
+        </view>
+      ))}
+      {m.thread ? (
+        <view className="SbThreadChip" bindtap={() => ctx.onOpenThread(m.thread!.id, m.thread!.name)}>
+          <Icon name="thread" color={p.accent} size={13} />
+          <text className="SbThreadName" text-maxline="1">
+            {m.thread.name}
+          </text>
+          <text className="SbThreadOpen">Open thread</text>
+        </view>
+      ) : null}
+      <Reactions m={m} ctx={ctx} />
+      {empty ? <text className="SbMeta">This message has content Arkta can't show yet.</text> : null}
+      {m.status === 'failed' ? (
+        <view className="SbFailedRow">
+          <text className="SbMeta SbMeta-failed">not sent</text>
+          {m.attachments.length ? null : (
+            <text className="SbFailedAct" accessibility-label="Send again" bindtap={() => ctx.onRetry(m)}>
+              Send again
+            </text>
+          )}
+          <text className="SbFailedAct" accessibility-label="Remove this message" bindtap={() => ctx.onDiscard(m)}>
+            Remove
+          </text>
+        </view>
+      ) : m.edited || m.status !== 'sent' ? (
+        <text className="SbMeta">{m.status === 'pending' ? (m.attachments.length ? 'uploading…' : 'sending…') : 'edited'}</text>
+      ) : null}
+      {(hover || picking || ctx.held === m.key) && live ? (
+        <view className={`SbTools ${mo('enter-fade')}`} catchtap={() => ctx.onHold?.(null)}>
+          {picking ? (
+            <>
+              {QUICK.map((e) => (
+                <ToolBtn key={e} emoji={e} label={`React ${e}`} onTap={() => (ctx.onReact(m, e, null, true), setPicking(false))} />
+              ))}
+              <ToolBtn icon="plus" size={14} label="More emoji" onTap={() => (ctx.onMoreEmoji(m), setPicking(false))} />
+              <ToolBtn icon="x" size={14} label="Close" onTap={() => setPicking(false)} />
+            </>
+          ) : (
+            <>
+              {ctx.canReact ? (
+                <ToolBtn icon="smile" label="React" onTap={() => setPicking(true)} />
+              ) : null}
+              {ctx.canWrite ? (
+                <ToolBtn icon="reply" label="Reply" onTap={() => ctx.onReply(m)} />
+              ) : null}
+              {ctx.canThread && !m.thread ? (
+                <ToolBtn icon="thread" label="Start thread" onTap={() => ctx.onThread(m)} />
+              ) : null}
+              {ctx.canPin && (m.kind ?? 0) !== 6 ? (
+                <ToolBtn icon="bookmark" label={m.pinned ? 'Unpin' : 'Pin'} color={m.pinned ? p.accent : undefined} onTap={() => ctx.onPin(m)} />
+              ) : null}
+              {m.own && !m.poll ? (
+                <ToolBtn icon="pencil" label="Edit" onTap={() => ctx.onEdit(m)} />
+              ) : null}
+              {mineOrManage ? (
+                <ToolBtn icon="trash" label="Delete" color={p.danger} onTap={() => ctx.onDelete(m)} />
+              ) : null}
+            </>
+          )}
+        </view>
+      ) : null}
+    </view>
+  );
+}
+
+function SysLine({ m, name, onProfile }: { m: SbMsg; name: string; onProfile: () => void }) {
+  const p = usePalette();
+  const say = SYSTEM[m.kind ?? 0] ?? ((n: string) => `${n} did something Arkta can't show yet.`);
+  return (
+    <view className={`SbSys ${mo('enter-fade')}`}>
+      <view className="SbSysIcon">
+        <Icon name={m.kind === 7 ? 'plus' : m.kind === 6 ? 'bookmark' : m.kind === 18 ? 'thread' : 'info'} color={m.kind === 7 ? p.ok : p.text2} size={13} />
+      </view>
+      <text className="SbSysText" bindtap={onProfile}>
+        {say(name, m.content)}
+      </text>
+      <text className="SbTime">{timeLabel(m.ts)}</text>
+    </view>
+  );
+}
+
+function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUser; msgs: SbMsg[]; onProfile: (userId: string) => void }) {
+  const p = usePalette();
+  const { s, guild } = ctx;
+  const name = memberName(s, guild?.id, author);
+  const first = msgs[0];
+  if (isSystem(first.kind)) return <SysLine m={first} name={name} onProfile={() => onProfile(author.id)} />;
+  const color = roleColor(guild, guild ? s.members[guild.id]?.[author.id] : undefined);
+  const reply = first.reply;
+  const replyName = reply?.author ? memberName(s, guild?.id, reply.author) : null;
+  const replyColor = reply?.author && guild ? roleColor(guild, s.members[guild.id]?.[reply.author.id]) : null;
+  return (
+    <view className="SbGroup">
+      {reply ? (
+        <view className="SbReply" bindtap={reply.id ? () => ctx.onJump(reply.id!) : undefined} accessibility-element accessibility-label="Show the message this replies to">
+          <view className="SbReplyHook" />
+          {reply.author ? (
+            <view catchtap={() => onProfile(reply.author!.id)}>
+              <Avatar id={reply.author.id} label={replyName} src={s.images[`u:${reply.author.id}`]} size={16} />
+            </view>
+          ) : null}
+          <text className="SbReplyName" style={replyColor ? { color: replyColor } : undefined} catchtap={reply.author ? () => onProfile(reply.author!.id) : undefined}>
+            {replyName ?? 'Original message was deleted'}
+          </text>
+          {reply.author ? (
+            <text className="SbReplyText" text-maxline="1">
+              {reply.content ? ctx.render(reply.content) : 'Click to see attachment'}
+            </text>
+          ) : null}
+        </view>
+      ) : null}
+      <view className="SbGroupRow">
+        <view className="SbGroupAvatar" bindtap={() => onProfile(author.id)}>
+          <Avatar id={author.id} label={name} src={s.images[`u:${author.id}`]} size={34} />
+        </view>
+        <view className="SbGroupMain">
+          <view className="SbGroupHead">
+            <text className="SbAuthor" style={{ color: color ?? p.text }} text-maxline="1" bindtap={() => onProfile(author.id)}>
+              {name}
+            </text>
+            <text className="SbTime">{timeLabel(first.ts)}</text>
+          </view>
+          {msgs.map((m) => (
+            <Line key={m.key} m={m} ctx={ctx} />
+          ))}
+        </view>
+      </view>
+    </view>
+  );
+}
+
+const heightOf = (e: any): number => Number(e?.detail?.height ?? e?.params?.height ?? 0) || 0;
+
+/** The channel's pinned messages, newest pin first. */
+function PinsPanel({ s, ctx, pins, onClose, onJump }: { s: SbState; ctx: MsgCtx; pins: NonNullable<SbState['pins']>; onClose: () => void; onJump: (id: string) => void }) {
+  const p = usePalette();
+  const list = pins.messages;
+  return (
+    <view className={`SbPins ${mo('enter-pop')}`}>
+      <view className="SbPinsHead">
+        <Icon name="bookmark" color={p.text2} size={14} />
+        <text className="SbPinsTitle">Pinned messages</text>
+        <IconBtn icon="x" title="Close" onTap={onClose} />
+      </view>
+      {pins.error ? (
+        <text className="SbPinsEmpty SbTopText-err">{pins.error}</text>
+      ) : !list ? (
+        <view className="SbPinsEmptyRow">
+          <Spinner size={12} />
+          <text className="SbPinsEmpty">Loading pins…</text>
+        </view>
+      ) : list.length === 0 ? (
+        <text className="SbPinsEmpty">No pinned messages here yet.{ctx.canPin ? ' Hover a message and choose the bookmark to pin it.' : ''}</text>
+      ) : (
+        <scroll-view className="SbPinsList" scroll-orientation="vertical">
+          {list.map((m) => (
+            <view key={m.key} className="SbPin">
+              <view className="SbPinHead">
+                <Avatar id={m.author.id} label={memberName(s, ctx.guild?.id, m.author)} src={s.images[`u:${m.author.id}`]} size={20} />
+                <text className="SbPinName" text-maxline="1">
+                  {memberName(s, ctx.guild?.id, m.author)}
+                </text>
+                <text className="SbTime">{timeLabel(m.ts)}</text>
+              </view>
+              <text className="SbPinText" text-maxline="3">
+                {m.content ? ctx.render(m.content) : m.attachments.length ? `📎 ${m.attachments[0].filename}` : 'A message Arkta can\'t show here'}
+              </text>
+              <view className="SbPinActs">
+                {m.id ? (
+                  <text className="SbFailedAct SbPinAct" bindtap={() => onJump(m.id!)}>
+                    Jump
+                  </text>
+                ) : null}
+                {ctx.canPin && m.id ? (
+                  <text className="SbFailedAct SbPinAct" bindtap={() => ctx.onPin({ ...m, pinned: true })}>
+                    Unpin
+                  </text>
+                ) : null}
+              </view>
+            </view>
+          ))}
+        </scroll-view>
+      )}
+    </view>
+  );
+}
+
+/** Search this server's messages; a result opens its channel at the message. */
+function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
+  s: SbState;
+  ctx: MsgCtx;
+  guild: SbGuild;
+  channelId: string;
+  onClose: () => void;
+  onSearch: (query: string, offset: number, channel: string | null) => void;
+  onOpen: (channel: string, id: string) => void;
+}) {
+  const p = usePalette();
+  const q = s.search;
+  const typed = useRef(q?.query ?? '');
+  const [here, setHere] = useState(false);
+  const go = (offset = 0) => {
+    const t = typed.current.trim();
+    if (t) onSearch(t, offset, here ? channelId : null);
+  };
+  const list = q?.messages;
+  const chanName = (cid: string) => guild.channels?.find((c) => c.id === cid)?.name ?? 'channel';
+  return (
+    <view className={`SbPins SbSearch ${mo('enter-pop')}`}>
+      <view className="SbPinsHead">
+        <Icon name="search" color={p.text2} size={14} />
+        <text className="SbPinsTitle">Search {guild.name}</text>
+        <IconBtn icon="x" title="Close" onTap={onClose} />
+      </view>
+      <view className="SbSearchBar">
+        <Field id="sb-search" icon="search" placeholder="Words in a message" defaultValue={typed.current} autoFocus onInput={(v) => (typed.current = v)} onConfirm={() => go(0)} />
+        <view className="SbSearchOpts">
+          <Checkbox on={here} onChange={setHere} label={`Only #${chanName(channelId)}`} />
+        </view>
+      </view>
+      {!q ? (
+        <text className="SbPinsEmpty">Press Return to search. Spacebar matches the words anywhere in a message.</text>
+      ) : q.error ? (
+        <text className="SbPinsEmpty SbTopText-err">{q.error}</text>
+      ) : !list ? (
+        <view className="SbPinsEmptyRow">
+          <Spinner size={12} />
+          <text className="SbPinsEmpty">Searching…</text>
+        </view>
+      ) : list.length === 0 ? (
+        <text className="SbPinsEmpty">Nothing matches “{q.query}”.</text>
+      ) : (
+        <scroll-view className="SbSearchList" style={{ height: `${Math.min(340, 34 + list.length * 84 + (q.total > SEARCH_PAGE ? 44 : 0))}px` }} scroll-orientation="vertical">
+          <text className="SbSearchCount">
+            {q.total === 1 ? '1 result' : `${q.total} results`}
+            {q.total > SEARCH_PAGE ? ` · ${q.offset + 1}–${q.offset + list.length}` : ''}
+          </text>
+          {list.map((m) => (
+            <view key={m.key} className="SbPin SbSearchHit" bindtap={() => m.id && onOpen(m.channel ?? channelId, m.id)}>
+              <view className="SbPinHead">
+                <Avatar id={m.author.id} label={memberName(s, guild.id, m.author)} src={s.images[`u:${m.author.id}`]} size={20} />
+                <text className="SbPinName" text-maxline="1">
+                  {memberName(s, guild.id, m.author)}
+                </text>
+                <text className="SbSearchWhere" text-maxline="1">
+                  #{chanName(m.channel ?? channelId)}
+                </text>
+                <text className="SbTime">{dateLabel(m.ts)}</text>
+              </view>
+              <text className="SbPinText" text-maxline="3">
+                {m.content ? ctx.render(m.content) : m.attachments.length ? `📎 ${m.attachments[0].filename}` : "A message Arkta can't show here"}
+              </text>
+            </view>
+          ))}
+          {q.total > SEARCH_PAGE ? (
+            <view className="SbSearchPager">
+              {q.offset > 0 ? <Btn label="Newer" kind="plain" onTap={() => onSearch(q.query, Math.max(0, q.offset - SEARCH_PAGE), here ? channelId : null)} /> : null}
+              <view className="FootGap" />
+              {q.offset + list.length < q.total ? <Btn label="Older" kind="plain" onTap={() => onSearch(q.query, q.offset + SEARCH_PAGE, here ? channelId : null)} /> : null}
+            </view>
+          ) : null}
+        </scroll-view>
+      )}
+    </view>
+  );
+}
+
+/** Bar above the message box: replying to someone, or editing. */
+function SbConvo({
+  s,
+  id,
+  membersOpen,
+  onToggleMembers,
+  onSend,
+  onOlder,
+  onProfile,
+  onE2eeInfo,
+  command,
+  act,
+  preview,
+  onAskDelete,
+  onAskThread,
+  onBack,
+}: {
+  /** Phones: back to the channel list (shows a back button). */
+  onBack?: () => void;
+  s: SbState;
+  id: string;
+  membersOpen: boolean;
+  onToggleMembers: () => void;
+  onSend: (body: string, replyTo?: SbMsg) => void;
+  onOlder: () => void;
+  onProfile: (userId: string) => void;
+  onE2eeInfo: () => void;
+  command: (c: Command) => void;
+  act: (a: SbAction) => void;
+  /** The design preview's flags ('' when live). */
+  preview: string;
+  onAskDelete: (channelId: string, m: SbMsg) => void;
+  onAskThread: (channelId: string, m: SbMsg) => void;
+}) {
+  const p = usePalette();
+  const info = channelTitle(s, id);
+  const guild = info.guild;
+  const ch = s.chans[id];
+  const msgs = ch?.messages ?? [];
+  const items = useMemo(() => sbTimeline(msgs, Date.now(), ch?.newAfter ?? null), [msgs, ch?.newAfter]);
+  const authors = useMemo(() => msgs.map((m) => m.author), [msgs]);
+  const render = (t: string) => readable(t, s, authors);
+  const dm = info.kind === 1 || info.kind === 3;
+  const thread = isThread(info.kind);
+  const title = info.title;
+  const dmChan = dm ? s.dms.find((d) => d.id === id) : undefined;
+  const lastKey = msgs.length ? msgs[msgs.length - 1].key : '';
+  const writable = canSend(s, id);
+  const parent = thread && guild ? guild.channels?.find((c) => c.id === guild.channels?.find((x) => x.id === id)?.parent_id) : undefined;
+
+  const [replyTo, setReplyTo] = useState<SbMsg | null>(preview.includes('sbreply') ? msgs.filter((m) => !m.own && m.content).slice(-1)[0] ?? null : null);
+  // The full emoji picker, for this message.
+  const [emojiFor, setEmojiFor] = useState<SbMsg | null>(preview.includes('sbemoji') ? msgs.filter((m) => m.id).slice(-1)[0] ?? null : null);
+  const emojiChan = useRef(id);
+  useEffect(() => {
+    if (emojiChan.current !== id) setEmojiFor(null);
+    emojiChan.current = id;
+  }, [id]);
+  // Threads: archived, and whether you may archive (its starter, or Manage Threads).
+  const self = guild?.channels?.find((c) => c.id === id);
+  const archived = thread && !!self?.archived;
+  const mayArchive = thread && (self?.owner_id === s.me?.id || canHigh(s, id, MANAGE_THREADS));
+  const setArchived = (v: boolean) => {
+    command({ type: 'sb_archive_thread', channel_id: id, archived: v });
+    if (preview && self) act({ t: 'event', ev: { type: 'sb_channel', channel: { ...self, archived: v } } });
+  };
+  // Search (one server at a time).
+  const searchOpen = !!guild && s.search?.guild === guild.id;
+  const search = (query: string, offset: number, channel: string | null) => {
+    if (!guild) return;
+    act({ t: 'search', guild: guild.id, query, offset });
+    command({ type: 'sb_search', guild_id: guild.id, query, offset, ...(channel ? { channel_id: channel } : {}) });
+  };
+  const openAt = (channel: string, mid: string) => {
+    const have = !!s.chans[channel]?.messages.some((m) => m.id === mid);
+    act({ t: 'search', guild: guild?.id ?? '', query: null });
+    act({ t: 'openAt', channel, id: mid, fetch: !have });
+    if (!have) command({ type: 'sb_history', channel_id: channel, around: mid });
+  };
+  const [editing, setEditing] = useState<SbMsg | null>(preview.includes('sbedit') ? msgs.filter((m) => m.own && m.content).slice(-1)[0] ?? null : null);
+  // Typing notices: at most one every 8 s while writing.
+  const lastTyping = useRef(0);
+  const typed = (v: string) => {
+    if (!v.trim() || editing || preview) return;
+    const now = Date.now();
+    if (now - lastTyping.current < 8000) return;
+    lastTyping.current = now;
+    command({ type: 'sb_typing', channel_id: id });
+  };
+  const [now, setNow] = useState(Date.now());
+  const typingHere = typingNames(s, id, guild?.id, now);
+  useEffect(() => {
+    if (!s.typing[id]) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [!!s.typing[id]]);
+
+  const [flash, setFlash] = useState<string | null>(null);
+  // Phones: the message whose tools a long press opened. A tap that arrives
+  // right after the long press (the finger lifting) doesn't close them.
+  const [held, setHeld] = useState<string | null>(null);
+  const heldAt = useRef(0);
+  function hold(key: string | null) {
+    if (key) heldAt.current = Date.now();
+    else if (Date.now() - heldAt.current < 450) return;
+    setHeld(key);
+  }
+  const ctx: MsgCtx = {
+    held,
+    onHold: hold,
+    s,
+    channelId: id,
+    guild,
+    canReact: dm || canIn(s, id, P.ADD_REACTIONS),
+    canWrite: writable,
+    canManage: !dm && canIn(s, id, P.MANAGE_MESSAGES),
+    // Spacebar checks Create Public Threads (bit 35) for threads started from a message.
+    canThread: !dm && !thread && writable && (info.kind === 0 || info.kind === 5) && canHigh(s, id, CREATE_PUBLIC_THREADS),
+    canReactExisting: dm || canIn(s, id, P.READ_MESSAGE_HISTORY),
+    onRetry: (m) => {
+      act({ t: 'discard', key: m.key });
+      const r = m.reply?.id ? s.chans[id]?.messages.find((x) => x.id === m.reply!.id) : undefined;
+      onSend(
+        m.content,
+        r ?? (m.reply?.id ? { key: m.reply.id, id: m.reply.id, author: m.reply.author ?? m.author, own: false, content: m.reply.content, ts: 0, edited: false, attachments: [], status: 'sent' } : undefined)
+      );
+    },
+    onDiscard: (m) => act({ t: 'discard', key: m.key }),
+    editing: editing?.id ?? null,
+    render,
+    onReply: (m) => {
+      stopEditing();
+      setReplyTo(m);
+    },
+    onEdit: (m) => {
+      setReplyTo(null);
+      setEditing(m);
+    },
+    onDelete: (m) => onAskDelete(id, m),
+    onReact: (m, emoji, emojiId, add) => {
+      if (!m.id) return;
+      const wire = emojiId ? `${emoji}:${emojiId}` : emoji;
+      command({ type: 'sb_react', channel_id: id, message_id: m.id, emoji: wire, add });
+      if (preview) act({ t: 'event', ev: { type: 'sb_reaction', channel_id: id, message_id: m.id, emoji, emoji_id: emojiId ?? null, user_id: s.me?.id ?? '', add, me: true } });
+    },
+    onThread: (m) => onAskThread(id, m),
+    onOpenThread: (tid, name) => {
+      if (guild && !guild.channels?.some((c) => c.id === tid)) {
+        act({ t: 'event', ev: { type: 'sb_channel', channel: { id: tid, guild_id: guild.id, kind: 11, name, parent_id: id, position: 0, recipients: [] } } });
+      }
+      act({ t: 'event', ev: { type: 'sb_thread_opened', channel_id: tid } });
+    },
+    onVote: (m, answerIds) => {
+      if (!m.id) return;
+      command({ type: 'sb_vote', channel_id: id, message_id: m.id, answer_ids: answerIds });
+      if (preview && m.poll) {
+        for (const a of m.poll.answers) {
+          const want = answerIds.includes(a.id);
+          if (want !== a.me) act({ t: 'event', ev: { type: 'sb_poll_vote', channel_id: id, message_id: m.id, answer_id: a.id, user_id: s.me?.id ?? '', add: want, me: true } });
+        }
+      }
+    },
+    media: (key, url) => command({ type: 'sb_media', key, url }),
+    onMoreEmoji: (m) => setEmojiFor(m),
+    // Pin Messages is bit 51, above the 32-bit range.
+    canPin: dm || canHigh(s, id, PIN_MESSAGES),
+    onPin: (m) => {
+      if (!m.id) return;
+      command({ type: 'sb_pin', channel_id: id, message_id: m.id, pin: !m.pinned });
+      if (preview) act({ t: 'event', ev: { type: 'sb_message_updated', message: { ...toWire(m, id), pinned: !m.pinned } } });
+    },
+    onJump: (mid) => {
+      if (msgs.some((m) => m.id === mid)) {
+        scrollToMsg(mid);
+        return;
+      }
+      act({ t: 'loading', id });
+      command({ type: 'sb_history', channel_id: id, around: mid });
+    },
+    flash,
+  };
+
+  // Mark the channel read on the instance (so other devices agree) a moment after new messages show.
+  const newestId = useMemo(() => msgs.reduce<string | null>((a, m) => (m.id && (!a || idCmp(m.id, a) > 0) ? m.id : a), null), [msgs]);
+  const behind = !!newestId && (!ch?.lastRead || idCmp(newestId, ch.lastRead) > 0);
+  useEffect(() => {
+    if (!behind || !newestId || s.hidden || ch?.jumped || s.conn !== 'online') return;
+    const t = setTimeout(() => {
+      command({ type: 'sb_ack', channel_id: id, message_id: newestId });
+      act({ t: 'event', ev: { type: 'sb_ack', channel_id: id, message_id: newestId } });
+    }, 800);
+    return () => clearTimeout(t);
+  }, [id, newestId, behind, s.hidden, !!ch?.jumped, s.conn]);
+
+  // Pinned messages: fetch when the panel opens or the pins change; close it when the channel changes.
+  const pinsOpen = s.pins?.channel === id;
+  const pinsVersion = pinsOpen ? s.pins!.version : 0;
+  useEffect(() => {
+    if (!pinsOpen) return;
+    if (preview) {
+      const pinned = msgs.filter((m) => m.pinned).reverse().map((m) => toWire(m, id));
+      act({ t: 'event', ev: { type: 'sb_pins', channel_id: id, messages: pinned } });
+    } else command({ type: 'sb_pins', channel_id: id });
+  }, [pinsOpen, pinsVersion]);
+  useEffect(() => {
+    if (s.pins && s.pins.channel !== id) act({ t: 'pins', channel: null });
+  }, [id]);
+
+  // Jumping: scroll the target into view once it has rendered, and highlight it briefly.
+  const scrollToMsg = (mid: string) => {
+    setTimeout(() => {
+      lynx.createSelectorQuery().select(`#sbm-${mid}`).invoke({ method: 'scrollIntoView', params: { scrollIntoViewOptions: { block: 'center', behavior: 'smooth' } } }).exec();
+    }, 120);
+    setFlash(mid);
+    setTimeout(() => setFlash((f) => (f === mid ? null : f)), 2200);
+  };
+  const jumpTo = ch?.jumpTo ?? null;
+  const jumpReady = !!jumpTo && msgs.some((m) => m.id === jumpTo);
+  useEffect(() => {
+    if (!jumpTo || !jumpReady) return;
+    scrollToMsg(jumpTo);
+    act({ t: 'jumpDone', channel: id });
+  }, [jumpTo, jumpReady]);
+  const toPresent = () => {
+    act({ t: 'loading', id });
+    command({ type: 'sb_history', channel_id: id });
+  };
+
+  // @mention suggestions: what follows the last "@" being typed, and the names picked so far.
+  const draft = useRef('');
+  const picked = useRef<Record<string, string>>({});
+  const [mentionQ, setMentionQ] = useState<string | null>(preview.includes('sbmention') ? '' : null);
+  const [fill, setFill] = useState<{ key: string; text: string } | null>(null);
+  const suggestions = useMemo(() => (mentionQ === null ? [] : mentionCandidates(s, id, mentionQ, authors)), [mentionQ, id, s.members, s.lists, authors]);
+  const onDraft = (v: string) => {
+    draft.current = v;
+    const m = /(^|\s)@([^\s@<>]{0,32})$/.exec(v);
+    setMentionQ(m ? m[2] : null);
+    typed(v);
+  };
+  const pickMention = (u: SbUser) => {
+    const text = draft.current.replace(/@([^\s@<>]{0,32})$/, `@${u.username} `);
+    picked.current = { ...picked.current, [u.username]: u.id };
+    draft.current = text;
+    setMentionQ(null);
+    setFill({ key: `m${Date.now()}`, text });
+  };
+
+  // Leaving an edit without saving: empty the box, or the old text stays there as a draft.
+  function stopEditing() {
+    if (editing) setFill({ key: `clear-${Date.now()}`, text: '' });
+    setEditing(null);
+  }
+  const send = (raw: string) => {
+    const body = applyMentions(raw, picked.current);
+    picked.current = {};
+    setMentionQ(null);
+    if (editing?.id) {
+      if (body !== editing.content) command({ type: 'sb_edit', channel_id: id, message_id: editing.id, body });
+      if (preview) act({ t: 'event', ev: { type: 'sb_message_edited', channel_id: id, id: editing.id, content: body } });
+      stopEditing();
+      return;
+    }
+    if (ch?.jumped) toPresent();
+    onSend(body, replyTo ?? undefined);
+    setReplyTo(null);
+  };
+
+  const attach = async (body: string) => {
+    if (!s.me) return;
+    const key = `c${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const reply = replyTo;
+    setReplyTo(null);
+    const replyInfo = reply?.id ? { id: reply.id, author: reply.author, content: reply.content.slice(0, 200) } : null;
+    if (preview) {
+      act({ t: 'outgoing', channel: id, msg: { key, author: s.me, own: true, content: body, ts: Date.now(), edited: false, attachments: [{ filename: 'notes.pdf', size: 48213 }], status: 'pending', reply: replyInfo } });
+      return;
+    }
+    const f = await pickSbFile({ channel_id: id, body, client_id: key, ...(reply?.id ? { reply_to: reply.id } : {}) });
+    if (!f) return;
+    if (f.size < 0) {
+      act({ t: 'notice', code: 'sb_send_failed', message: 'Arkta can send files up to 25 MB.' });
+      return;
+    }
+    act({ t: 'outgoing', channel: id, msg: { key, author: s.me, own: true, content: body, ts: Date.now(), edited: false, attachments: [{ filename: f.filename, size: f.size }], status: 'pending', reply: replyInfo } });
+  };
+
+  // Short conversations sit at the bottom, like a chat: a spacer above the
+  // messages fills whatever the messages don't.
+  const [viewH, setViewH] = useState(0);
+  const [contentH, setContentH] = useState(0);
+  const spacer = Math.max(0, viewH - contentH);
+  // Follow new messages and resizes only while the reader is at the bottom.
+  const stick = useStickToBottom('sbtimeline');
+  const lastOwn = msgs.length ? msgs[msgs.length - 1].own : false;
+  useEffect(() => {
+    if (!lastKey) return;
+    if (stick.pinned() || lastOwn) stick.toBottom(true);
+  }, [lastKey]);
+
+  const replyName = replyTo ? memberName(s, guild?.id, replyTo.author) : '';
+  return (
+    <view className={`Convo SbConvo ${mo('enter-swap')}`}>
+      <view className="Header">
+        <DragBar className="DragFill DragFill-r260" />
+        {onBack ? <IconBtn icon="back" onTap={onBack} size={36} title="Back" /> : null}
+        {dm && dmChan ? (
+          <Avatar id={dmAvatar(s, dmChan).id} label={title} src={dmAvatar(s, dmChan).src} size={28} />
+        ) : (
+          <view className="SbHash">
+            <Icon name={thread ? 'thread' : info.kind === 5 ? 'info' : 'hash'} color={p.text2} size={18} />
+          </view>
+        )}
+        <view className="HeaderInfo">
+          <text className="HeaderTitle" text-maxline="1">
+            {title}
+          </text>
+          <text className="HeaderSub" text-maxline="1">
+            {dm ? `direct message · ${s.instance}` : thread ? `thread in #${parent?.name ?? 'channel'}` : info.topic || `${guild?.name ?? ''} · ${s.instance}`}
+          </text>
+        </view>
+        {thread && parent ? <IconBtn icon="hash" title={`Back to #${parent.name}`} onTap={() => act({ t: 'open', id: parent.id })} /> : null}
+        <view className="Transport" bindtap={onE2eeInfo}>
+          <Icon name="lockOpen" color={p.warn} size={12} />
+          <text className="TransportText">{isCompact() ? 'No E2EE' : 'Not end-to-end encrypted'}</text>
+        </view>
+        {mayArchive ? <IconBtn icon="archive" active={archived} onTap={() => setArchived(!archived)} title={archived ? 'Unarchive thread' : 'Archive thread'} /> : null}
+        {guild ? (
+          <IconBtn
+            icon="search"
+            active={searchOpen}
+            onTap={() => {
+              if (searchOpen) act({ t: 'search', guild: guild.id, query: null });
+              else {
+                act({ t: 'pins', channel: null });
+                act({ t: 'search', guild: guild.id, query: '' });
+              }
+            }}
+            title="Search this server"
+          />
+        ) : null}
+        <IconBtn icon="bookmark" active={pinsOpen} onTap={() => (act({ t: 'search', guild: guild?.id ?? '', query: null }), act({ t: 'pins', channel: pinsOpen ? null : id }))} title="Pinned messages" />
+        {guild ? <IconBtn icon="users" active={membersOpen} onTap={onToggleMembers} title="Members" /> : null}
+      </view>
+      {searchOpen && guild ? (
+        <SearchPanel
+          s={s}
+          ctx={ctx}
+          guild={guild}
+          channelId={id}
+          onClose={() => act({ t: 'search', guild: guild.id, query: null })}
+          onSearch={search}
+          onOpen={openAt}
+        />
+      ) : null}
+      {pinsOpen && s.pins ? (
+        <PinsPanel
+          s={s}
+          ctx={ctx}
+          pins={s.pins}
+          onClose={() => act({ t: 'pins', channel: null })}
+          onJump={(mid) => {
+            act({ t: 'pins', channel: null });
+            ctx.onJump(mid);
+          }}
+        />
+      ) : null}
+
+      <scroll-view
+        id="sbtimeline"
+        className="Timeline SbTimeline"
+        scroll-orientation="vertical"
+        bindlayoutchange={(e: any) => {
+          setViewH(heightOf(e));
+          stick.view.bindlayoutchange(e);
+        }}
+        bindscroll={stick.view.bindscroll}
+        bindtap={held ? () => hold(null) : undefined}
+      >
+        <view style={{ height: `${spacer}px` }} />
+        <view
+          className="SbContent"
+          bindlayoutchange={(e: any) => {
+            setContentH(heightOf(e));
+            stick.content.bindlayoutchange(e);
+          }}
+        >
+          <view className="SbTop">
+            {!ch || ch.loading ? (
+              <view className="SbTopRow">
+                <Spinner size={12} />
+                <text className="SbTopText">Loading messages…</text>
+              </view>
+            ) : ch.error ? (
+              <view className="SbTopRow">
+                <Icon name="alert" color={p.danger} size={13} />
+                <text className="SbTopText SbTopText-err">{ch.error}</text>
+                <view className="FootGap" />
+                <Btn label="Try again" kind="plain" onTap={onOlder} />
+              </view>
+            ) : ch.complete ? (
+              <view className={`SbStart ${mo('enter-fade')}`}>
+                <view className="SbStartIcon">
+                  <Icon name={dm ? 'chat' : thread ? 'thread' : 'hash'} color={p.text2} size={22} />
+                </view>
+                <text className="SbStartTitle">{dm ? title : thread ? title : `Welcome to #${title}`}</text>
+                <text className="SbStartBody">
+                  {dm ? `This is the beginning of your messages with ${title}.` : thread ? `The start of this thread in #${parent?.name ?? 'channel'}.` : `This is the start of #${title}.`} Messages are encrypted on the way to the instance (TLS), not end to end.
+                </text>
+              </view>
+            ) : (
+              <view className="SbTopRow">
+                <Btn label="Load earlier messages" kind="secondary" onTap={onOlder} />
+              </view>
+            )}
+          </view>
+          {items.map((it) =>
+            it.t === 'new' ? (
+              <view key={it.key} className="SbNew">
+                <view className="SbNewLine" />
+                <text className="SbNewText">NEW</text>
+              </view>
+            ) : it.t === 'day' ? (
+              <view key={it.key} className="SbDay">
+                <view className="SbDayLine" />
+                <text className="SbDayText">{it.label}</text>
+                <view className="SbDayLine" />
+              </view>
+            ) : (
+              <MsgGroup key={it.key} ctx={ctx} author={it.author} msgs={it.msgs} onProfile={onProfile} />
+            )
+          )}
+          <view className="TimelinePad" />
+        </view>
+      </scroll-view>
+
+      {ch?.jumped ? (
+        <view className={`SbPresent ${mo('enter-fade')}`}>
+          <text className="SbPresentText">You're viewing older messages</text>
+          <Btn label="Jump to present" kind="plain" onTap={toPresent} />
+        </view>
+      ) : null}
+      <view className="SbTyping">
+        {typingHere.length ? (
+          <>
+            <view className="SbTypingDots">
+              <view className="SbTypingDot" />
+              <view className="SbTypingDot SbTypingDot-2" />
+              <view className="SbTypingDot SbTypingDot-3" />
+            </view>
+            <text className="SbTypingText" text-maxline="1">
+              {typingLine(typingHere)}
+            </text>
+          </>
+        ) : null}
+      </view>
+      {writable ? (
+        <Composer
+          enabled={s.conn === 'online'}
+          placeholder={
+            s.conn !== 'online'
+              ? 'Offline. Waiting for the connection to come back.'
+              : editing
+                ? 'Edit your message'
+                : dm
+                  ? `Message ${title}`
+                  : thread
+                    ? `Message the thread ${title}`
+                    : `Message #${title}`
+          }
+          onSend={send}
+          onInput={onDraft}
+          onAttach={editing || !(dm || canIn(s, id, P.ATTACH_FILES)) ? undefined : attach}
+          prefill={editing ? { key: editing.key, text: editing.content } : fill}
+          above={
+            emojiFor ? (
+              <EmojiPicker
+                s={s}
+                guild={guild}
+                media={ctx.media}
+                onClose={() => setEmojiFor(null)}
+                onPick={(emoji, eid) => {
+                  const existing = (emojiFor.reactions ?? []).find((r) => (eid ? r.emoji_id === eid : !r.emoji_id && r.emoji === emoji));
+                  if (!existing?.me) ctx.onReact(emojiFor, emoji, eid, true);
+                  setEmojiFor(null);
+                }}
+              />
+            ) : suggestions.length ? (
+              <view className={`SbMentions ${mo('enter-fade')}`}>
+                <text className="SbMentionsHead">MEMBERS{mentionQ ? ` MATCHING @${mentionQ.toUpperCase()}` : ''}</text>
+                {suggestions.map((u) => (
+                  <view key={u.id} className="SbMention" bindtap={() => pickMention(u)} accessibility-element accessibility-label={`Mention ${userName(u)}`}>
+                    <Avatar id={u.id} label={userName(u)} src={s.images[`u:${u.id}`]} size={22} />
+                    <text className="SbMentionName" text-maxline="1">
+                      {memberName(s, guild?.id, u)}
+                    </text>
+                    <text className="SbMentionUser" text-maxline="1">
+                      @{u.username}
+                    </text>
+                  </view>
+                ))}
+              </view>
+            ) : editing ? (
+              <ComposerBar icon="pencil" label="Editing your message" detail="Enter saves" onCancel={stopEditing} />
+            ) : replyTo ? (
+              <ComposerBar icon="reply" label={`Replying to ${replyName}`} detail={replyTo.content ? render(replyTo.content) : 'an attachment'} onCancel={() => setReplyTo(null)} />
+            ) : null
+          }
+        />
+      ) : (
+        <view className="SbNoSend">
+          <Icon name="shield" color={p.text3} size={14} />
+          <text className="SbNoSendText">You don't have permission to send messages in #{title}.</text>
+        </view>
+      )}
+    </view>
+  );
+}
+
+function SbWelcome({ s }: { s: SbState }) {
+  const guild = s.view === HOME ? null : s.guilds.find((g) => g.id === s.view);
+  return (
+    <view className="Welcome">
+      <view className="WelcomeTop">
+        <DragBar className="DragFill" />
+      </view>
+      <view key={s.view} className={`WelcomeCenter ${mo('enter-swap')}`}>
+        <text className="WelcomeTitle">{guild ? guild.name : 'Spacebar'}</text>
+        <text className="WelcomeBody">{guild ? guild.description || 'Pick a channel on the left.' : 'Pick a conversation, or a server from the rail.'}</text>
+        <view className="WelcomeFacts">
+          <view className="Fact">
+            <text className="FactLabel">ACCOUNT</text>
+            <text className="FactValue">{s.me ? `${s.me.username} on ${s.instance}` : s.instance}</text>
+          </view>
+          <view className="Fact">
+            <text className="FactLabel">LINK</text>
+            <text className="FactValue">{s.conn === 'online' ? 'TLS to the instance, certificate checked' : s.conn}</text>
+          </view>
+          <view className="Fact">
+            <text className="FactLabel">SERVERS</text>
+            <text className="FactValue">
+              {s.guilds.length} {s.guilds.length === 1 ? 'server' : 'servers'}, {s.dms.length} direct {s.dms.length === 1 ? 'message' : 'messages'}
+            </text>
+          </view>
+          <view className="Fact">
+            <text className="FactLabel">E2EE</text>
+            <text className="FactValue FactValue-warn">not available on Spacebar</text>
+          </view>
+        </view>
+      </view>
+    </view>
+  );
+}
+
+// ---------------------------------------------------------------- members
+
+const STATUS_LABEL: Record<string, string> = { online: 'Online', idle: 'Idle', dnd: 'Do not disturb', offline: 'Offline' };
+
+function MemberRow({ s, guild, e, index, onTap }: { s: SbState; guild: SbGuild; e: SbListEntry; index: number; onTap: () => void }) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  const uid = e.member.user.id;
+  const away = e.status === 'offline';
+  const color = roleColor(guild, e.member);
+  const name = e.member.nick || userName(e.member.user);
+  const note = away ? null : s.activity[uid];
+  return (
+    <view
+      {...bind}
+      className={`Member SbMember ${hover ? 'Member-hover' : ''} ${pressed ? 'Pressed-row' : ''} ${mo('enter-row')}`}
+      style={{ animationDelay: `${Math.min(index, 14) * 16}ms`, opacity: away && !hover ? 0.45 : 1 }}
+      bindtap={onTap}
+    >
+      <Avatar id={uid} label={name} src={s.images[`u:${uid}`]} size={34} show={showOf(e.status)} halo />
+      <view className="SbMemberText">
+        <text className="SbMemberName" style={{ color: color ?? p.text }} text-maxline="1">
+          {name}
+        </text>
+        {note ? (
+          <text className="SbMemberNote" text-maxline="1">
+            {note}
+          </text>
+        ) : null}
+      </view>
+    </view>
+  );
+}
+
+function MemberPanel({
+  s,
+  guild,
+  className,
+  onProfile,
+  onMore,
+  onClose,
+}: {
+  /** Phones: close the panel (shows a back button). */
+  onClose?: () => void;
+  s: SbState;
+  guild: SbGuild;
+  className: string;
+  onProfile: (id: string) => void;
+  /** Ask for the next page of members, starting at `start`. */
+  onMore: (start: number) => void;
+}) {
+  const p = usePalette();
+  const list = s.lists[guild.id];
+  const more = !!list && list.entries.length < list.memberCount && list.next < list.memberCount + MEMBER_PAGE;
+  // One request per page: remember which page was asked for.
+  const [asked, setAsked] = useState(-1);
+  const loadMore = () => {
+    if (!list || !more || asked === list.next) return;
+    setAsked(list.next);
+    onMore(list.next);
+  };
+  const groups = useMemo(() => memberGroups(guild, list, s), [guild, list, s.presence, s.members]);
+  const online = useMemo(() => onlineCount(list, s), [list, s.presence]);
+  // Collapsed sections, per server, for this session.
+  const [shut, setShut] = useState<Record<string, boolean>>({});
+  // Some instances never answer the member-list request.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (list) return;
+    const t = setTimeout(() => setLate(true), 9000);
+    return () => clearTimeout(t);
+  }, [guild.id, !!list]);
+  let i = 0;
+  return (
+    <view className={`Members SbMembers ${className}`}>
+      <view className="PanelTop">
+        {onClose ? <IconBtn icon="back" onTap={onClose} size={36} title="Back" /> : null}
+        <text className="PanelTitle">Members</text>
+        <view className="FootGap" />
+        {list ? (
+          <view className="SbOnline">
+            <view className="StateDot" style={{ backgroundColor: p.ok }} />
+            <text className="PanelCount">
+              {online} online · {list.memberCount}
+            </text>
+          </view>
+        ) : null}
+      </view>
+      <scroll-view className="MembersScroll" scroll-orientation="vertical" lower-threshold={240} bindscrolltolower={loadMore}>
+        {!list ? (
+          <view className="SbSideNote">
+            {late ? null : <Spinner size={12} />}
+            <text className="SectionEmpty">{late ? `${s.instance} didn't send a member list.` : 'Loading members…'}</text>
+          </view>
+        ) : (
+          groups.map((g) => {
+            const key = `${guild.id}:${g.id}`;
+            const closed = !!shut[key];
+            return (
+              <view key={g.id} className="MemberSection">
+                <view className="SbMemberHead" bindtap={() => setShut({ ...shut, [key]: !closed })}>
+                  <text className="MemberSectionLabel SbMemberLabel" text-maxline="1">
+                    {g.label.toUpperCase()} — {g.count}
+                  </text>
+                  <view className={`SectionChevron ${closed ? 'SectionChevron-closed' : ''}`}>
+                    <Icon name="chevronDown" color={p.text3} size={11} />
+                  </view>
+                </view>
+                {closed
+                  ? null
+                  : g.entries.map((e) => <MemberRow key={e.member.user.id} s={s} guild={guild} e={e} index={i++} onTap={() => onProfile(e.member.user.id)} />)}
+              </view>
+            );
+          })
+        )}
+        {more ? (
+          <view className="SbMembersMore">
+            <text className="SectionEmpty SbMembersMoreText">
+              Showing {list!.entries.length} of {list!.memberCount} members.
+            </text>
+            {asked === list!.next ? (
+              <Spinner size={12} />
+            ) : (
+              <Btn label="Load more" kind="plain" onTap={loadMore} />
+            )}
+          </view>
+        ) : null}
+        <view className="ListPad" />
+      </scroll-view>
+    </view>
+  );
+}
+
+// ---------------------------------------------------------------- profile card
+
+function ProfileCard({
+  s,
+  exiting,
+  onClose,
+  onMessage,
+  command,
+  onConfirm,
+  onModerate,
+}: {
+  s: SbState;
+  exiting: boolean;
+  onClose: () => void;
+  onMessage: (userId: string) => void;
+  command: (c: Command) => void;
+  onConfirm: (what: 'remove' | 'block', r: SbRelationship) => void;
+  onModerate: (what: 'kick' | 'ban', guildId: string, user: SbUser) => void;
+}) {
+  const p = usePalette();
+  const [picker, setPicker] = useState(false);
+  const pr = s.profile;
+  const last = useRef(pr);
+  if (pr) last.current = pr;
+  const cur = last.current;
+  if (!cur) return null;
+  const d = cur.data;
+  const u = d?.user ?? s.users[cur.userId];
+  const guild = cur.guildId ? s.guilds.find((g) => g.id === cur.guildId) : undefined;
+  const member = d?.member ?? (guild ? s.members[guild.id]?.[cur.userId] : undefined);
+  const roles = memberRoles(guild, member ?? undefined);
+  const color = roleColor(guild, member ?? undefined);
+  const banner = s.images[`ub:${cur.userId}`];
+  const name = u ? memberName(s, guild?.id, u) : 'Unknown';
+  const isMe = s.me?.id === cur.userId;
+  const status = s.presence[cur.userId];
+  const joined = member?.joined_at ? Date.parse(member.joined_at) : 0;
+  const render = (t: string) => readable(t, s);
+  const rel = relationshipWith(s, cur.userId);
+  // Giving roles: Manage Roles, and only roles below your own highest.
+  const manageRoles = !!guild && !!member && can(s, guild, null, P.MANAGE_ROLES);
+  const top = guild ? myTopRole(s, guild) : -1;
+  const givable = guild && member ? (guild.roles ?? []).filter((r) => r.id !== guild.id && !member.roles.includes(r.id) && r.position < top) : [];
+  const relEntry: SbRelationship = { id: cur.userId, kind: rel, user: u ?? null };
+  // Kick and ban: the permission, and a highest role above theirs (the owner can't be removed).
+  const theirTop = guild && member ? Math.max(0, ...(guild.roles ?? []).filter((r) => member.roles.includes(r.id)).map((r) => r.position)) : 0;
+  const outranks = !!guild && !!member && !isMe && guild.owner_id !== cur.userId && top > theirTop;
+  const mayKick = outranks && can(s, guild!, null, P.KICK_MEMBERS);
+  const mayBan = outranks && can(s, guild!, null, P.BAN_MEMBERS);
+  return (
+    <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
+      <view className={`SbProfile ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
+        {banner ? (
+          <image src={banner} mode="aspectFill" className="SbProfileBanner" />
+        ) : (
+          <view className="SbProfileBanner" style={{ backgroundColor: d?.accent_color ? hex(d.accent_color) : color ?? p.accent }} />
+        )}
+        <view className="SbProfileAv">
+          <Avatar id={cur.userId} label={name} src={s.images[`u:${cur.userId}`]} size={80} show={showOf(status)} halo />
+        </view>
+        <view className="SbProfileClose">
+          <IconBtn icon="x" onTap={onClose} size={26} />
+        </view>
+        <view className="SbProfileBody">
+          <text className="SbProfileName" text-maxline="2">
+            {name}
+          </text>
+          <text className="SbProfileUser" text-maxline="1">
+            {u ? userTag(u) : cur.userId}
+            {d?.pronouns ? ` · ${d.pronouns}` : ''}
+            {rel === REL.FRIEND ? ' · Friend' : rel === REL.BLOCKED ? ' · Blocked' : ''}
+          </text>
+          <view className="SbProfileStatus">
+            <view className="StateDot" style={{ backgroundColor: status === 'online' ? p.ok : status === 'idle' ? p.away : status === 'dnd' ? p.dnd : p.text3 }} />
+            <text className="SbProfileStatusText" text-maxline="2">
+              {STATUS_LABEL[status ?? 'offline'] ?? 'Offline'}
+              {status && status !== 'offline' && s.activity[cur.userId] ? ` · ${s.activity[cur.userId]}` : ''}
+            </text>
+          </view>
+          {cur.error ? (
+            <text className="SbProfileErr">{cur.error}</text>
+          ) : !d ? (
+            <view className="SbTopRow SbProfileLoading">
+              <Spinner size={12} />
+              <text className="SbTopText">Loading profile…</text>
+            </view>
+          ) : null}
+          {d?.bio ? (
+            <view className="SbProfileSec">
+              <text className="SbProfileLabel">ABOUT ME</text>
+              <text className="SbProfileText">{render(d.bio)}</text>
+            </view>
+          ) : null}
+          {joined || u ? (
+            <view className="SbProfileSec">
+              <text className="SbProfileLabel">MEMBER SINCE</text>
+              <view className="SbProfileDates">
+                {u ? <text className="SbProfileText">{`${s.instance}: ${dateLabel(snowflakeMs(u.id))}`}</text> : null}
+                {joined && guild ? <text className="SbProfileText">{`${guild.name}: ${dateLabel(joined)}`}</text> : null}
+              </view>
+            </view>
+          ) : null}
+          {roles.length || (manageRoles && givable.length) ? (
+            <view className="SbProfileSec">
+              <text className="SbProfileLabel">{roles.length === 1 ? 'ROLE' : 'ROLES'}</text>
+              <view className="SbRoles">
+                {roles.map((r) => (
+                  <view key={r.id} className="SbRoleChip">
+                    {manageRoles && r.position < top ? (
+                      <view className="SbRoleX" bindtap={() => command({ type: 'sb_member_role', guild_id: guild!.id, user_id: cur.userId, role_id: r.id, add: false })}>
+                        <Icon name="x" color={r.color ? hex(r.color) : p.text2} size={10} stroke={2.4} />
+                      </view>
+                    ) : (
+                      <view className="SbRoleDot" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
+                    )}
+                    <text className="SbRoleName">{r.name}</text>
+                  </view>
+                ))}
+                {manageRoles && givable.length ? (
+                  <view className="SbRoleChip SbRoleAdd" bindtap={() => setPicker((v) => !v)}>
+                    <Icon name="plus" color={p.text2} size={11} />
+                    <text className="SbRoleName">Add role</text>
+                  </view>
+                ) : null}
+              </view>
+              {picker ? (
+                <RolePicker
+                  roles={givable}
+                  onClose={() => setPicker(false)}
+                  onPick={(r) => {
+                    setPicker(false);
+                    command({ type: 'sb_member_role', guild_id: guild!.id, user_id: cur.userId, role_id: r.id, add: true });
+                  }}
+                />
+              ) : null}
+            </view>
+          ) : null}
+          <view className="SbProfileActions">
+            {!isMe && u && rel !== REL.BLOCKED ? (
+              <view className="SbProfileMain">
+                <Btn full label="Message" icon="chat" onTap={() => onMessage(cur.userId)} />
+              </view>
+            ) : null}
+            {!isMe && u ? (
+              <view className={rel === REL.BLOCKED ? 'SbProfileMain' : 'SbProfileAct'}>
+                {rel === REL.FRIEND ? (
+                  <Btn label="Remove" kind="secondary" icon="x" onTap={() => onConfirm('remove', relEntry)} />
+                ) : rel === REL.INCOMING ? (
+                  <Btn label="Accept" kind="secondary" icon="userCheck" onTap={() => command({ type: 'sb_set_relationship', user_id: cur.userId, kind: 'friend' })} />
+                ) : rel === REL.OUTGOING ? (
+                  <Btn label="Pending" kind="secondary" icon="clock" onTap={() => command({ type: 'sb_remove_relationship', user_id: cur.userId })} />
+                ) : rel === REL.BLOCKED ? (
+                  <Btn full label="Unblock" kind="secondary" onTap={() => command({ type: 'sb_remove_relationship', user_id: cur.userId })} />
+                ) : (
+                  <Btn label="Add friend" kind="secondary" icon="userPlus" onTap={() => command({ type: 'sb_set_relationship', user_id: cur.userId, kind: 'friend' })} />
+                )}
+              </view>
+            ) : null}
+            {!isMe && u && rel !== REL.BLOCKED ? (
+              <view className="SbProfileAct">
+                <IconBtn icon="ban" title="Block" onTap={() => onConfirm('block', relEntry)} />
+              </view>
+            ) : null}
+          </view>
+          {rel === REL.OUTGOING ? <text className="SetHint">Friend request sent. Tap "Pending" to cancel it.</text> : null}
+          {u && guild && (mayKick || mayBan) ? (
+            <view className="SbProfileMod">
+              {mayKick ? (
+                <view className="SbProfileMain">
+                  <Btn full label={`Kick from ${guild.name}`} kind="secondary" onTap={() => onModerate('kick', guild.id, u)} />
+                </view>
+              ) : null}
+              {mayBan ? (
+                <view className={mayKick ? 'SbProfileAct' : 'SbProfileMain'}>
+                  <Btn full={!mayKick} label="Ban" kind="danger" icon="ban" onTap={() => onModerate('ban', guild.id, u)} />
+                </view>
+              ) : null}
+            </view>
+          ) : null}
+        </view>
+      </view>
+    </view>
+  );
+}
+
+// ---------------------------------------------------------------- menus and sheets
+
+function SbMenu({
+  s,
+  exiting,
+  left,
+  onSettings,
+  onSwitch,
+  onSignOut,
+  onProfile,
+  onClose,
+  onStatus,
+}: {
+  s: SbState;
+  exiting: boolean;
+  left: number;
+  onSettings: () => void;
+  onSwitch: () => void;
+  onSignOut: () => void;
+  onProfile: () => void;
+  onClose: () => void;
+  onStatus: (st: 'online' | 'idle' | 'dnd' | 'invisible') => void;
+}) {
+  const p = usePalette();
+  const mine = (s.me && s.presence[s.me.id]) || 'online';
+  const dots: { st: 'online' | 'idle' | 'dnd' | 'invisible'; label: string; color: string }[] = [
+    { st: 'online', label: 'Online', color: p.ok },
+    { st: 'idle', label: 'Idle', color: p.away },
+    { st: 'dnd', label: 'Do not disturb', color: p.dnd },
+    { st: 'invisible', label: 'Invisible', color: p.text3 },
+  ];
+  return (
+    <view className="ScrimClear" bindtap={onClose}>
+      <view className={`Popover ${exiting ? mo('exit-drop') : mo('enter-drop')}`} style={{ left: `${left}px` }} catchtap={() => {}}>
+        <view className="PopHead" bindtap={onProfile}>
+          <Avatar id={s.me?.id ?? '?'} label={userName(s.me)} src={s.me ? s.images[`u:${s.me.id}`] : null} size={40} />
+          <view className="PopInfo">
+            <text className="PopName" text-maxline="1">
+              {userName(s.me)}
+            </text>
+            <text className="PopJid" text-maxline="1">
+              {s.me ? `${userTag(s.me)} · ${s.instance}` : s.instance}
+            </text>
+          </view>
+        </view>
+        <view className="MenuSep" />
+        <view className="SbStatusRow">
+          {dots.map((d) => {
+            const on = d.st === mine || (d.st === 'invisible' && mine === 'offline');
+            return (
+              <view key={d.st} className={`SbStatusPick ${on ? 'SbStatusPick-on' : ''}`} bindtap={() => onStatus(d.st)}>
+                <view className="StateDot" style={{ backgroundColor: d.color }} />
+                <text className={`SbStatusText ${on ? 'SbStatusText-on' : ''}`}>{d.label}</text>
+              </view>
+            );
+          })}
+        </view>
+        <view className="MenuSep" />
+        <MenuItem icon="user" label="View my profile" onTap={onProfile} />
+        <MenuItem icon="at" label="Switch to XMPP" onTap={onSwitch} />
+        <MenuItem icon="settings" label="Settings…" onTap={onSettings} />
+        <view className="MenuSep" />
+        <MenuItem icon="logout" label="Sign out of Spacebar" danger onTap={onSignOut} />
+      </view>
+    </view>
+  );
+}
+
+function GuildMenu({
+  s,
+  guild,
+  exiting,
+  left,
+  top,
+  onInvite,
+  onSettings,
+  onLeave,
+  onClose,
+  onCreateChannel,
+}: {
+  s: SbState;
+  guild: SbGuild;
+  exiting: boolean;
+  left: number;
+  top: number;
+  onInvite: (() => void) | null;
+  onSettings: () => void;
+  onLeave: () => void;
+  onClose: () => void;
+  onCreateChannel: () => void;
+}) {
+  const owner = !!s.me && guild.owner_id === s.me.id;
+  const manage = can(s, guild, null, P.MANAGE_CHANNELS);
+  return (
+    <view className="ScrimClear" bindtap={onClose}>
+      <view className={`Popover SbGuildMenu ${exiting ? mo('exit-drop') : mo('enter-drop')}`} style={{ left: `${left}px`, top: `${top}px` }} catchtap={() => {}}>
+        {onInvite ? <MenuItem icon="plus" label="Invite people" onTap={onInvite} /> : null}
+        <MenuItem icon="settings" label="Server settings" onTap={onSettings} />
+        {manage ? <MenuItem icon="hash" label="Create channel" onTap={onCreateChannel} /> : null}
+        {owner ? null : (
+          <>
+            <view className="MenuSep" />
+            <MenuItem icon="door" label="Leave server" danger onTap={onLeave} />
+          </>
+        )}
+      </view>
+    </view>
+  );
+}
+
+function ServerSheet({
+  s,
+  guild,
+  exiting,
+  onClose,
+  onSave,
+  onLeave,
+  onDelete,
+  command,
+  onDeleteRole,
+  startRole,
+}: {
+  s: SbState;
+  guild: SbGuild;
+  exiting: boolean;
+  onClose: () => void;
+  onSave: (name: string, description: string) => void;
+  onLeave: () => void;
+  /** Delete the server (owner only). */
+  onDelete: () => void;
+  command: (c: Command) => void;
+  onDeleteRole: (r: SbRole) => void;
+  /** Design preview: open the Roles tab on this role. */
+  startRole?: string;
+}) {
+  const p = usePalette();
+  const [tab, setTab] = useState<'overview' | 'roles'>(startRole ? 'roles' : 'overview');
+  const manage = can(s, guild, null, P.MANAGE_GUILD);
+  const manageRoles = can(s, guild, null, P.MANAGE_ROLES);
+  const [roleId, setRoleId] = useState<string | null>(startRole ?? null);
+  const editing = roleId ? (guild.roles ?? []).find((r) => r.id === roleId) : undefined;
+  // A role created here opens in the editor when it arrives.
+  const waitNew = useRef<number | null>(null);
+  useEffect(() => {
+    if (waitNew.current === null) return;
+    const roles = guild.roles ?? [];
+    if (roles.length > waitNew.current) {
+      const newest = roles.slice().sort((a, b) => (a.id.length - b.id.length || (a.id < b.id ? -1 : 1)))[roles.length - 1];
+      setRoleId(newest.id);
+      waitNew.current = null;
+    }
+  }, [(guild.roles ?? []).length]);
+  const form = useRef({ name: guild.name, description: guild.description ?? '' });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  // The instance answers a save with a guild update.
+  useEffect(() => setSaving(false), [guild.name, guild.description]);
+  useEffect(() => {
+    if (!saving) return;
+    const t = setTimeout(() => setSaving(false), 8000);
+    return () => clearTimeout(t);
+  }, [saving]);
+  const owner = guild.owner_id ? s.users[guild.owner_id] ?? s.members[guild.id]?.[guild.owner_id]?.user : undefined;
+  const mine = s.me ? s.members[guild.id]?.[s.me.id] : undefined;
+  const list = s.lists[guild.id];
+  const counts = new Map<string, number>();
+  for (const e of list?.entries ?? []) for (const r of e.member.roles) counts.set(r, (counts.get(r) ?? 0) + 1);
+  const banner = s.images[`gb:${guild.id}`];
+  const save = () => {
+    const name = form.current.name.trim();
+    if (!name) return setErr('A server needs a name.');
+    setErr('');
+    setSaving(true);
+    onSave(name, form.current.description.trim());
+  };
+  return (
+    <SheetFrame title="Server settings" exiting={exiting} onClose={onClose} wide>
+      <view className="SbServerHead">
+        {banner ? <image src={banner} mode="aspectFill" className="SbServerBanner" /> : null}
+        <view className="SbServerId">
+          <view className="SbServerIcon">
+            {s.images[`g:${guild.id}`] ? (
+              <image src={s.images[`g:${guild.id}`]} mode="aspectFill" className="SbServerIconImg" />
+            ) : (
+              <text className="RailLetters" style={{ color: nameColor(guild.id, p.dark) }}>
+                {glyphs(guild.name, 2).toUpperCase()}
+              </text>
+            )}
+          </view>
+          <view className="SbServerName">
+            <text className="SbProfileName" text-maxline="1">
+              {guild.name}
+            </text>
+            <text className="SbProfileUser" text-maxline="1">
+              {list?.memberCount ?? guild.member_count ?? '?'} members · created {dateLabel(snowflakeMs(guild.id))}
+            </text>
+          </view>
+        </view>
+      </view>
+      <view className="SheetTabs">
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'overview', label: 'Overview' },
+            { value: 'roles', label: `Roles${guild.roles ? ` · ${guild.roles.length}` : ''}` },
+          ]}
+        />
+      </view>
+      {tab === 'overview' ? (
+        <view key="ov" className={`SheetBody SbServerBody ${mo('enter-fade')}`}>
+          {manage ? (
+            <>
+              <text className="LoginLabel SetLabel-first">Server name</text>
+              <Field id="sb-guild-name" placeholder="Server name" defaultValue={guild.name} onInput={(v) => (form.current.name = v)} onConfirm={save} next="sb-guild-desc" />
+              <text className="LoginLabel">Description</text>
+              <Field
+                id="sb-guild-desc"
+                placeholder="What this server is about"
+                defaultValue={guild.description ?? ''}
+                onInput={(v) => (form.current.description = v)}
+                onConfirm={save}
+                prev="sb-guild-name"
+              />
+              {err ? <text className="LoginError">{err}</text> : null}
+              <view className="LoginActions">
+                <Btn label={saving ? 'Saving…' : 'Save changes'} busy={saving} onTap={save} />
+              </view>
+            </>
+          ) : (
+            <view className="SbProfileSec SbProfileSec-first">
+              <text className="SbProfileLabel">DESCRIPTION</text>
+              <text className="SbProfileText">{guild.description || 'No description.'}</text>
+            </view>
+          )}
+          <view className="WelcomeFacts SbServerFacts">
+            <view className="Fact">
+              <text className="FactLabel">OWNER</text>
+              <text className="FactValue">{owner ? userName(owner) : guild.owner_id ? 'someone not loaded yet' : 'none'}</text>
+            </view>
+            <view className="Fact">
+              <text className="FactLabel">ROLES</text>
+              <text className="FactValue" text-maxline="2">
+                {mine ? memberRoles(guild, mine).map((r) => r.name).join(', ') || 'none' : 'unknown'}
+              </text>
+            </view>
+            <view className="Fact">
+              <text className="FactLabel">ACCESS</text>
+              <text className="FactValue">{manage ? 'you can edit this server' : 'view only'}</text>
+            </view>
+          </view>
+          <text className="SetHint">Icons and banners can't be changed in Arkta yet. Channels: use the server menu. Roles: the Roles tab.</text>
+          {s.me && guild.owner_id !== s.me.id ? (
+            <view className="SbServerLeave">
+              <Btn label="Leave server" kind="danger" icon="door" onTap={onLeave} />
+            </view>
+          ) : s.me ? (
+            <view className="SbServerLeave">
+              <Btn label="Delete server" kind="danger" icon="trash" onTap={onDelete} />
+            </view>
+          ) : null}
+        </view>
+      ) : editing && manageRoles ? (
+        <RoleEditor key={editing.id} s={s} guild={guild} role={editing} command={command} onBack={() => setRoleId(null)} onDelete={(r) => (setRoleId(null), onDeleteRole(r))} />
+      ) : (
+        <scroll-view key="roles" className={`SbRolesList ${mo('enter-fade')}`} scroll-orientation="vertical">
+          {manageRoles ? (
+            <view className="SbRolesBar">
+              <text className="SetHint SbRolesHint">Tap a role to edit it. Higher roles come first.</text>
+              <Btn
+                label="Create role"
+                kind="secondary"
+                icon="plus"
+                onTap={() => {
+                  waitNew.current = (guild.roles ?? []).length;
+                  command({ type: 'sb_create_role', guild_id: guild.id, name: 'new role' });
+                }}
+              />
+            </view>
+          ) : null}
+          {manageRoles ? (
+            <view className="SbRoleRow SbRoleRow-tap" bindtap={() => setRoleId(guild.id)}>
+              <view className="SbRoleDotBig" style={{ backgroundColor: p.text3 }} />
+              <text className="SbRoleRowName" text-maxline="1">
+                @everyone
+              </text>
+              <text className="MemberTag">default permissions</text>
+              <Icon name="chevronRight" color={p.text3} size={13} />
+            </view>
+          ) : null}
+          {(guild.roles ?? [])
+            .filter((r) => r.id !== guild.id)
+            .map((r) => (
+              <view key={r.id} className={`SbRoleRow ${manageRoles ? 'SbRoleRow-tap' : ''}`} bindtap={manageRoles ? () => setRoleId(r.id) : undefined}>
+                <view className="SbRoleDotBig" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
+                <text className="SbRoleRowName" style={r.color ? { color: hex(r.color) } : undefined} text-maxline="1">
+                  {r.name}
+                </text>
+                {r.hoist ? <text className="MemberTag">listed separately</text> : null}
+                {list ? <text className="SbRoleCount">{counts.get(r.id) ?? 0}</text> : null}
+                {manageRoles ? <Icon name="chevronRight" color={p.text3} size={13} /> : null}
+              </view>
+            ))}
+          {!(guild.roles ?? []).some((r) => r.id !== guild.id) ? <text className="SectionEmpty">This server has no roles besides @everyone.</text> : null}
+          <view className="ListPad" />
+        </scroll-view>
+      )}
+    </SheetFrame>
+  );
+}
+
+function InviteSheet({ s, exiting, onClose }: { s: SbState; exiting: boolean; onClose: () => void }) {
+  const p = usePalette();
+  const last = useRef(s.invite);
+  if (s.invite) last.current = s.invite;
+  const inv = last.current;
+  const [copied, setCopied] = useState(false);
+  if (!inv) return null;
+  const guild = guildOf(s, inv.channelId);
+  const chan = guild?.channels?.find((c) => c.id === inv.channelId);
+  return (
+    <SheetFrame title={`Invite people to ${guild?.name ?? 'this server'}`} exiting={exiting} onClose={onClose}>
+      <view className="SheetBody SbInviteBody">
+        {inv.error ? (
+          <view className="SbTopRow SbInviteRow">
+            <Icon name="alert" color={p.danger} size={13} />
+            <text className="SbTopText SbTopText-err">{inv.error}</text>
+          </view>
+        ) : !inv.code ? (
+          <view className="SbTopRow SbInviteRow">
+            <Spinner size={12} />
+            <text className="SbTopText">Creating an invite…</text>
+          </view>
+        ) : (
+          <>
+            <text className="ExplainText">Share this code. People enter it in their Spacebar app to join, landing in #{chan?.name ?? 'channel'}.</text>
+            <view className={`SbInviteCode ${mo('enter-pop')}`}>
+              <text className="SbInviteCodeText" text-maxline="1">
+                {inv.code}
+              </text>
+              <Btn
+                label={copied ? 'Copied' : 'Copy'}
+                kind={copied ? 'secondary' : 'primary'}
+                icon={copied ? 'check' : undefined}
+                onTap={() => copyText(inv.code ?? '').then((ok) => setCopied(ok))}
+              />
+            </view>
+            <text className="SetHint">Works for 24 hours, any number of times. Instance: {s.instance}.</text>
+          </>
+        )}
+      </view>
+    </SheetFrame>
+  );
+}
+
+function LeaveSheet({ guild, exiting, onClose, onLeave }: { guild: SbGuild; exiting: boolean; onClose: () => void; onLeave: () => void }) {
+  return (
+    <SheetFrame title={`Leave ${guild.name}?`} exiting={exiting} onClose={onClose}>
+      <view className="SheetBody SbLeaveBody">
+        <text className="ExplainText">You won't see its channels any more. To come back you'll need a new invite.</text>
+        <view className="SbLeaveActions">
+          <Btn label="Cancel" kind="secondary" onTap={onClose} />
+          <view className="FootGap" />
+          <Btn label="Leave server" kind="danger" icon="door" onTap={onLeave} />
+        </view>
+      </view>
+    </SheetFrame>
+  );
+}
+
+// ---------------------------------------------------------------- shell
+
+export function SbShell({
+  s,
+  width,
+  preview,
+  menu,
+  menuExiting,
+  act,
+  command,
+  onView,
+  onOpen,
+  onSend,
+  onOlder,
+  onMenu,
+  onCloseMenu,
+  onSettings,
+  onSwitch,
+  xmppUnread,
+  onSignOut,
+  onE2eeInfo,
+  onDismiss,
+  collapsed,
+  onToggleCollapsed,
+  backRef,
+  onBackState,
+}: {
+  /** Phones: what the system back button does here (set every render). */
+  backRef?: { current: { can: boolean; go: () => void } };
+  /** Phones: whether back has something to close here (a channel, the friends page, members). */
+  onBackState?: (can: boolean) => void;
+  s: SbState;
+  width: number;
+  /** Unread XMPP conversations: shows a dot on the "XMPP" switch. */
+  xmppUnread: number;
+  /** Saved collapsed sidebar sections: `c:<category id>`, `t:<channel id>`. */
+  collapsed: string[];
+  onToggleCollapsed: (key: string) => void;
+  /** The design preview's flags ('' when live). */
+  preview: string;
+  menu: boolean;
+  menuExiting: boolean;
+  /** Reducer actions (profile card, invite). */
+  act: (a: SbAction) => void;
+  /** Backend commands (never sent in the design preview). */
+  command: (c: Command) => void;
+  onView: (id: string) => void;
+  onOpen: (id: string) => void;
+  onSend: (body: string, replyTo?: SbMsg) => void;
+  onOlder: () => void;
+  onMenu: () => void;
+  onCloseMenu: () => void;
+  onSettings: () => void;
+  onSwitch: () => void;
+  onSignOut: () => void;
+  onE2eeInfo: () => void;
+  onDismiss: (id: number) => void;
+}) {
+  const sideW = Math.round(Math.min(260, Math.max(200, width * 0.2)));
+  const viewGuild = s.view === HOME ? undefined : s.guilds.find((g) => g.id === s.view);
+  const activeGuild = guildOf(s, s.active);
+  const [membersOpen, setMembersOpen] = useState(true);
+  const [guildMenu, setGuildMenu] = useState(preview.includes('sbguildmenu'));
+  const [server, setServer] = useState<string | null>(preview.includes('sbserver') || preview.includes('sbroleedit') ? viewGuild?.id ?? null : null);
+  const [leave, setLeave] = useState<string | null>(null);
+  const guildMenuP = usePresence(guildMenu && !!viewGuild);
+  const serverP = usePresence(!!server);
+  const leaveP = usePresence(!!leave);
+  const profileP = usePresence(!!s.profile);
+  const inviteP = usePresence(!!s.invite);
+  const lastServer = useRef<string | null>(null);
+  if (server) lastServer.current = server;
+  const lastLeave = useRef<string | null>(null);
+  if (leave) lastLeave.current = leave;
+  const serverGuild = s.guilds.find((g) => g.id === lastServer.current);
+  const leaveGuild = s.guilds.find((g) => g.id === lastLeave.current);
+
+  // Add a server (join / create), channel settings, confirmations, thread names.
+  const [join, setJoin] = useState(preview.includes('sbjoin'));
+  const joinP = usePresence(join);
+  type ChanSheet = { guildId: string; channel: SbChannel | null; parentId: string | null };
+  const [chanSheet, setChanSheet] = useState<ChanSheet | null>(
+    preview.includes('sbnewchan') && viewGuild
+      ? { guildId: viewGuild.id, channel: null, parentId: '30' }
+      : preview.includes('sbperms') && viewGuild
+        ? { guildId: viewGuild.id, channel: viewGuild.channels?.find((c) => c.id === '22') ?? null, parentId: null }
+        : null
+  );
+  const chanP = usePresence(!!chanSheet);
+  const lastChan = useRef<ChanSheet | null>(null);
+  if (chanSheet) lastChan.current = chanSheet;
+  type Confirm =
+    | { kind: 'msg'; channelId: string; m: SbMsg }
+    | { kind: 'channel'; c: SbChannel }
+    | { kind: 'role'; guildId: string; r: SbRole }
+    | { kind: 'remove' | 'block'; r: SbRelationship }
+    | { kind: 'kick' | 'ban'; guildId: string; user: SbUser }
+    | { kind: 'guild'; g: SbGuild };
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  // Ban: days of their messages to delete. Deleting a server: its name, typed.
+  const [banDays, setBanDays] = useState<'0' | '1' | '7'>('0');
+  const typedName = useRef('');
+  const [nameOk, setNameOk] = useState(false);
+  useEffect(() => {
+    setBanDays('0');
+    typedName.current = '';
+    setNameOk(false);
+  }, [confirm]);
+  const confirmP = usePresence(!!confirm);
+  const lastConfirm = useRef<Confirm | null>(null);
+  if (confirm) lastConfirm.current = confirm;
+  const [threadAsk, setThreadAsk] = useState<{ channelId: string; m: SbMsg } | null>(null);
+  const threadP = usePresence(!!threadAsk);
+  const lastThread = useRef<{ channelId: string; m: SbMsg } | null>(null);
+  if (threadAsk) lastThread.current = threadAsk;
+
+  // A joined or created server opens: close the sheet then (not on first render).
+  const joinView = useRef(s.view);
+  useEffect(() => {
+    if (joinView.current !== s.view) setJoin(false);
+    joinView.current = s.view;
+  }, [s.view]);
+  // Typing indicators expire after 10 s.
+  const anyTyping = Object.keys(s.typing).length > 0;
+  useEffect(() => {
+    if (!anyTyping) return;
+    const t = setInterval(() => act({ t: 'typingTick', now: Date.now() }), 2000);
+    return () => clearInterval(t);
+  }, [anyTyping]);
+
+  const isPreview = !!preview;
+  const fakeEvent = (ev: import('./xmpp').BackendEvent) => isPreview && setTimeout(() => act({ t: 'event', ev }), 300);
+  const confirmNow = () => {
+    const c = confirm;
+    setConfirm(null);
+    if (!c) return;
+    if (c.kind === 'msg' && c.m.id) {
+      command({ type: 'sb_delete', channel_id: c.channelId, message_id: c.m.id });
+      fakeEvent({ type: 'sb_message_deleted', channel_id: c.channelId, id: c.m.id });
+    } else if (c.kind === 'channel') {
+      command({ type: 'sb_delete_channel', channel_id: c.c.id });
+      setChanSheet(null);
+      fakeEvent({ type: 'sb_channel_removed', channel_id: c.c.id, guild_id: c.c.guild_id });
+    } else if (c.kind === 'role') {
+      command({ type: 'sb_delete_role', guild_id: c.guildId, role_id: c.r.id });
+      fakeEvent({ type: 'sb_role_removed', guild_id: c.guildId, role_id: c.r.id });
+    } else if (c.kind === 'kick' || c.kind === 'ban') {
+      command(c.kind === 'kick' ? { type: 'sb_kick', guild_id: c.guildId, user_id: c.user.id } : { type: 'sb_ban', guild_id: c.guildId, user_id: c.user.id, delete_days: Number(banDays) });
+      act({ t: 'closeProfile' });
+      fakeEvent({ type: 'sb_member_removed', guild_id: c.guildId, user_id: c.user.id });
+    } else if (c.kind === 'guild') {
+      command({ type: 'sb_delete_guild', guild_id: c.g.id });
+      setServer(null);
+      fakeEvent({ type: 'sb_guild_removed', guild_id: c.g.id });
+    } else if (c.kind === 'remove') {
+      command({ type: 'sb_remove_relationship', user_id: c.r.id });
+    } else if (c.kind === 'block') {
+      command({ type: 'sb_set_relationship', user_id: c.r.id, kind: 'block' });
+      act({ t: 'closeProfile' });
+    }
+  };
+  const confirmText = (c: Confirm): { title: string; body: string; action: string; icon: 'trash' | 'ban' | 'x' } => {
+    if (c.kind === 'msg') return { title: 'Delete message?', body: c.m.content ? `“${readable(c.m.content, s).slice(0, 160)}” will be deleted for everyone.` : 'This message will be deleted for everyone.', action: 'Delete', icon: 'trash' };
+    if (c.kind === 'channel') return { title: `Delete ${c.c.kind === 4 ? '' : '#'}${c.c.name ?? 'channel'}?`, body: c.c.kind === 4 ? 'The category goes; its channels stay, without a category.' : 'Its messages go with it, for everyone. This can’t be undone.', action: 'Delete', icon: 'trash' };
+    if (c.kind === 'role') return { title: `Delete the ${c.r.name} role?`, body: 'Everyone who has it loses it, and the permissions it gave.', action: 'Delete role', icon: 'trash' };
+    if (c.kind === 'guild') return { title: `Delete ${c.g.name}?`, body: `${c.g.name} goes for everyone: its channels, messages, roles and invites. This can’t be undone. Type the server’s name to confirm.`, action: 'Delete server', icon: 'trash' };
+    if ('user' in c) {
+      const who = memberName(s, c.guildId, c.user);
+      const where = s.guilds.find((g) => g.id === c.guildId)?.name ?? 'this server';
+      return c.kind === 'kick'
+        ? { title: `Kick ${who}?`, body: `${who} leaves ${where}. They can come back with an invite.`, action: 'Kick', icon: 'x' }
+        : { title: `Ban ${who}?`, body: `${who} is removed from ${where} and can't rejoin, even with an invite, until someone with Ban Members lifts it.`, action: 'Ban', icon: 'ban' };
+    }
+    const name = userName(c.r.user ?? s.users[c.r.id]);
+    if (c.kind === 'remove') return { title: `Remove ${name}?`, body: `You won’t be friends with ${name} any more. You can still message each other if you share a server.`, action: 'Remove friend', icon: 'x' };
+    return { title: `Block ${name}?`, body: `${name} can’t message you or send you friend requests. They aren’t told.`, action: 'Block', icon: 'ban' };
+  };
+  const setStatus = (st: 'online' | 'idle' | 'dnd' | 'invisible') => {
+    command({ type: 'sb_set_status', status: st });
+    if (s.me) act({ t: 'event', ev: { type: 'sb_presence', user_id: s.me.id, status: st === 'invisible' ? 'offline' : st, activity: null } });
+  };
+  const messageUser = (userId: string) => {
+    const existing = s.dms.find((d) => d.kind === 1 && d.recipients.length === 1 && d.recipients[0].id === userId);
+    act({ t: 'closeProfile' });
+    if (existing) {
+      onView(HOME);
+      onOpen(existing.id);
+    } else command({ type: 'sb_open_dm', user_id: userId });
+  };
+
+  // Phones: one screen at a time. Rail + channels, then the channel (or the
+  // friends page), then the member list over it.
+  const compact = isCompact();
+  const [friendsShown, setFriendsShown] = useState(false);
+  const [mobileMembers, setMobileMembers] = useState(false);
+  useEffect(() => setMobileMembers(false), [s.active]);
+  const mainShown = !compact || !!s.active || (friendsShown && s.view === HOME);
+  const showMembers = !!((compact ? mobileMembers : membersOpen) && activeGuild && s.active);
+  const backCan = compact && (mobileMembers || !!s.active || friendsShown);
+  if (backRef)
+    backRef.current = {
+      can: backCan,
+      go: () => {
+        if (mobileMembers) setMobileMembers(false);
+        else if (s.active) act({ t: 'close' });
+        else setFriendsShown(false);
+      },
+    };
+  useEffect(() => onBackState?.(backCan), [backCan]);
+  const membersP = usePresence(showMembers, 280);
+  const lastMembersGuild = useRef<SbGuild | undefined>(undefined);
+  if (showMembers) lastMembersGuild.current = activeGuild;
+  const panelGuild = lastMembersGuild.current;
+  const inline = width >= 1080;
+
+  // Ask for the member list when the panel shows a guild we have no list for.
+  const listKnown = !!(activeGuild && s.lists[activeGuild.id]);
+  useEffect(() => {
+    if (showMembers && activeGuild && s.active && !listKnown && s.conn === 'online') {
+      command({ type: 'sb_members', guild_id: activeGuild.id, channel_id: s.active, start: 0 });
+    }
+  }, [showMembers, activeGuild?.id, listKnown, s.conn]);
+
+  // Close the guild menu when the view changes.
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) {
+      firstView.current = false;
+      return;
+    }
+    setGuildMenu(false);
+  }, [s.view]);
+
+  const profile = (userId: string) => {
+    const g = activeGuild ?? viewGuild;
+    act({ t: 'profile', userId, guildId: g?.id });
+    command({ type: 'sb_profile', user_id: userId, guild_id: g?.id });
+  };
+
+  const inviteChannel = (g: SbGuild): SbChannel | undefined => {
+    const visible = channelGroups(g, s).flatMap((x) => x.channels);
+    const here = visible.find((c) => c.id === s.active);
+    const pick = here ?? visible[0];
+    return pick && can(s, g, pick, P.CREATE_INSTANT_INVITE) ? pick : undefined;
+  };
+  const menuInvite = viewGuild ? inviteChannel(viewGuild) : undefined;
+
+  return (
+    <view className={`Shell ${mo('enter-shell')}`}>
+      {compact && mainShown ? null : (
+        <>
+      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} />
+      <ChannelPane
+        s={s}
+        width={compact ? Math.max(200, width - 72) : sideW}
+        menuOpen={menu}
+        guildMenuOpen={guildMenu}
+        onOpen={onOpen}
+        onMenu={onMenu}
+        onGuildMenu={() => setGuildMenu((v) => !v)}
+        onFriends={() => (act({ t: 'friends' }), setFriendsShown(true))}
+        onChannelSettings={(c) => viewGuild && setChanSheet({ guildId: viewGuild.id, channel: c, parentId: null })}
+        onCreateChannel={(parentId) => viewGuild && setChanSheet({ guildId: viewGuild.id, channel: null, parentId })}
+        collapsed={collapsed}
+        onToggleCollapsed={onToggleCollapsed}
+      />
+        </>
+      )}
+      {compact && !mainShown ? (
+        <view className="MainHidden">
+          <Toasts notices={s.notices} onDismiss={onDismiss} />
+        </view>
+      ) : (
+      <view className={`Main ${compact ? 'Main-compact' : ''}`}>
+        {preview ? (
+          <view className="PreviewBar">
+            <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
+          </view>
+        ) : null}
+        {s.conn !== 'online' ? (
+          <view className={`Banner ${mo('enter-fade')}`}>
+            {s.conn === 'disconnected' ? null : <Spinner size={11} />}
+            <text className="BannerText">{s.conn === 'reconnecting' ? `Lost the connection to ${s.instance}. Reconnecting…` : 'Connecting…'}</text>
+          </view>
+        ) : null}
+        <view className="MainRow">
+          {s.active ? (
+            <SbConvo
+              key={s.active}
+              s={s}
+              id={s.active}
+              membersOpen={showMembers}
+              onToggleMembers={() => (compact ? setMobileMembers((v) => !v) : setMembersOpen((v) => !v))}
+              onBack={compact ? () => act({ t: 'close' }) : undefined}
+              onSend={onSend}
+              onOlder={onOlder}
+              onProfile={profile}
+              onE2eeInfo={onE2eeInfo}
+              command={command}
+              act={act}
+              preview={preview}
+              onAskDelete={(channelId, m) => setConfirm({ kind: 'msg', channelId, m })}
+              onAskThread={(channelId, m) => setThreadAsk({ channelId, m })}
+            />
+          ) : s.view === HOME ? (
+            <FriendsPage
+              s={s}
+              command={command}
+              onProfile={profile}
+              onMessage={messageUser}
+              onConfirm={(what, r) => setConfirm({ kind: what, r })}
+              onBack={compact ? () => setFriendsShown(false) : undefined}
+            />
+          ) : (
+            <SbWelcome s={s} />
+          )}
+          {membersP.mounted && panelGuild ? (
+            inline ? (
+              <Dock open={membersP.state !== 'exit'}>
+                <MemberPanel
+                  s={s}
+                  guild={panelGuild}
+                  className={`Members-inline ${membersP.state === 'exit' ? mo('exit-dock') : mo('enter-dock')}`}
+                  onProfile={profile}
+                  onMore={(start) => activeGuild && s.active && command({ type: 'sb_members', guild_id: activeGuild.id, channel_id: s.active, start })}
+                />
+              </Dock>
+            ) : (
+              <MemberPanel
+                s={s}
+                guild={panelGuild}
+                className={`Members-float ${compact ? 'Members-full' : ''} ${membersP.state === 'exit' ? mo('exit-slide') : mo('enter-slide')}`}
+                onClose={compact ? () => setMobileMembers(false) : undefined}
+                onProfile={profile}
+                onMore={(start) => activeGuild && s.active && command({ type: 'sb_members', guild_id: activeGuild.id, channel_id: s.active, start })}
+              />
+            )
+          ) : null}
+        </view>
+        <Toasts notices={s.notices} onDismiss={onDismiss} />
+      </view>
+      )}
+      {menu ? (
+        <SbMenu
+          s={s}
+          exiting={menuExiting}
+          left={72 + 8}
+          onSettings={onSettings}
+          onSwitch={onSwitch}
+          onSignOut={onSignOut}
+          onProfile={() => {
+            onCloseMenu();
+            if (s.me) profile(s.me.id);
+          }}
+          onClose={onCloseMenu}
+          onStatus={(st) => {
+            onCloseMenu();
+            setStatus(st);
+          }}
+        />
+      ) : null}
+      {guildMenuP.mounted && viewGuild ? (
+        <GuildMenu
+          s={s}
+          guild={viewGuild}
+          exiting={guildMenuP.state === 'exit'}
+          left={72 + 10}
+          top={82}
+          onInvite={
+            menuInvite
+              ? () => {
+                  setGuildMenu(false);
+                  act({ t: 'invite', channelId: menuInvite.id });
+                  command({ type: 'sb_create_invite', channel_id: menuInvite.id });
+                }
+              : null
+          }
+          onSettings={() => {
+            setGuildMenu(false);
+            setServer(viewGuild.id);
+          }}
+          onLeave={() => {
+            setGuildMenu(false);
+            setLeave(viewGuild.id);
+          }}
+          onClose={() => setGuildMenu(false)}
+          onCreateChannel={() => {
+            setGuildMenu(false);
+            setChanSheet({ guildId: viewGuild.id, channel: null, parentId: null });
+          }}
+        />
+      ) : null}
+      {serverP.mounted && serverGuild ? (
+        <ServerSheet
+          s={s}
+          guild={serverGuild}
+          exiting={serverP.state === 'exit'}
+          onClose={() => setServer(null)}
+          onSave={(name, description) => {
+            const body: { name?: string; description?: string } = {};
+            if (name !== serverGuild.name) body.name = name;
+            if (description !== (serverGuild.description ?? '')) body.description = description;
+            if (body.name === undefined && body.description === undefined) return;
+            command({ type: 'sb_update_guild', guild_id: serverGuild.id, ...body });
+          }}
+          onLeave={() => {
+            setServer(null);
+            setLeave(serverGuild.id);
+          }}
+          onDelete={() => setConfirm({ kind: 'guild', g: serverGuild })}
+          command={command}
+          onDeleteRole={(r) => setConfirm({ kind: 'role', guildId: serverGuild.id, r })}
+          startRole={preview.includes('sbroleedit') ? '901' : undefined}
+        />
+      ) : null}
+      {leaveP.mounted && leaveGuild ? (
+        <LeaveSheet
+          guild={leaveGuild}
+          exiting={leaveP.state === 'exit'}
+          onClose={() => setLeave(null)}
+          onLeave={() => {
+            command({ type: 'sb_leave_guild', guild_id: leaveGuild.id });
+            setLeave(null);
+          }}
+        />
+      ) : null}
+      {inviteP.mounted ? <InviteSheet s={s} exiting={inviteP.state === 'exit'} onClose={() => act({ t: 'closeInvite' })} /> : null}
+      {profileP.mounted ? (
+        <ProfileCard
+          s={s}
+          exiting={profileP.state === 'exit'}
+          onClose={() => act({ t: 'closeProfile' })}
+          onMessage={messageUser}
+          command={command}
+          onConfirm={(what, r) => setConfirm({ kind: what, r })}
+          onModerate={(what, guildId, user) => setConfirm({ kind: what, guildId, user })}
+        />
+      ) : null}
+      {joinP.mounted ? <JoinSheet s={s} exiting={joinP.state === 'exit'} onClose={() => setJoin(false)} command={command} /> : null}
+      {chanP.mounted && lastChan.current
+        ? (() => {
+            const g = s.guilds.find((x) => x.id === lastChan.current!.guildId);
+            if (!g) return null;
+            const live = lastChan.current.channel ? g.channels?.find((c) => c.id === lastChan.current!.channel!.id) ?? lastChan.current.channel : null;
+            return (
+              <ChannelSheet
+                key={live?.id ?? 'new'}
+                guild={g}
+                channel={live}
+                parentId={lastChan.current.parentId}
+                exiting={chanP.state === 'exit'}
+                onClose={() => setChanSheet(null)}
+                onDelete={(c) => setConfirm({ kind: 'channel', c })}
+                command={command}
+                canPerms={!!live && can(s, g, live, P.MANAGE_ROLES)}
+                startPerms={preview.includes('sbperms')}
+                nameOf={(o) => overwriteName(s, g, o)}
+              />
+            );
+          })()
+        : null}
+      {threadP.mounted && lastThread.current ? (
+        <NameSheet
+          title="Start a thread"
+          label="Thread name"
+          placeholder="What it's about"
+          initial={(lastThread.current.m.content ? readable(lastThread.current.m.content, s) : 'New thread').replace(/\s+/g, ' ').slice(0, 60)}
+          action="Create thread"
+          hint="The thread opens under this message; people in the channel can join it."
+          exiting={threadP.state === 'exit'}
+          onClose={() => setThreadAsk(null)}
+          onSubmit={(name) => {
+            const t = threadAsk;
+            setThreadAsk(null);
+            if (!t?.m.id) return;
+            command({ type: 'sb_create_thread', channel_id: t.channelId, message_id: t.m.id, name });
+            const g = guildOf(s, t.channelId);
+            if (isPreview && g) {
+              fakeEvent({ type: 'sb_channel', channel: { id: t.m.id, guild_id: g.id, kind: 11, name, parent_id: t.channelId, position: 0, recipients: [] } });
+              setTimeout(() => act({ t: 'event', ev: { type: 'sb_thread_opened', channel_id: t.m.id! } }), 450);
+            }
+          }}
+        />
+      ) : null}
+      {confirmP.mounted && lastConfirm.current
+        ? (() => {
+            const t = confirmText(lastConfirm.current);
+            const c = lastConfirm.current;
+            const extra =
+              c.kind === 'ban' ? (
+                <view className="SbConfirmExtra">
+                  <text className="LoginLabel">Delete their messages</text>
+                  <Tabs
+                    value={banDays}
+                    onChange={setBanDays}
+                    options={[
+                      { value: '0', label: 'Keep them' },
+                      { value: '1', label: 'Last day' },
+                      { value: '7', label: 'Last 7 days' },
+                    ]}
+                  />
+                </view>
+              ) : c.kind === 'guild' ? (
+                <view className="SbConfirmExtra">
+                  <Field
+                    id="sb-del-guild"
+                    placeholder={c.g.name}
+                    autoFocus
+                    onInput={(v) => {
+                      typedName.current = v;
+                      setNameOk(v.trim() === c.g.name.trim());
+                    }}
+                    onConfirm={() => nameOk && confirmNow()}
+                  />
+                </view>
+              ) : null;
+            return (
+              <ConfirmSheet
+                title={t.title}
+                body={t.body}
+                action={t.action}
+                icon={t.icon}
+                extra={extra}
+                disabled={c.kind === 'guild' && !nameOk}
+                exiting={confirmP.state === 'exit'}
+                onClose={() => setConfirm(null)}
+                onConfirm={() => (c.kind !== 'guild' || nameOk) && confirmNow()}
+              />
+            );
+          })()
+        : null}
+    </view>
+  );
+}
+
+// ---------------------------------------------------------------- sign-in form
+
+export interface SbCreds {
+  instance: string;
+  login: string;
+  password: string;
+  remember: boolean;
+  useSaved?: boolean;
+}
+
+/** The Spacebar half of the sign-in page (fields, facts). */
+export function SbLoginForm({
+  busy,
+  error,
+  steps,
+  mfa,
+  saved,
+  onSubmit,
+  onMfa,
+  onCancelMfa,
+  onError,
+  log,
+}: {
+  busy: boolean;
+  error: string;
+  steps: string[];
+  mfa: boolean;
+  saved: SavedSbAccount | null;
+  onSubmit: (c: SbCreds) => void;
+  onMfa: (code: string) => void;
+  onCancelMfa: () => void;
+  onError: (m: string) => void;
+  log: (text: string, tone?: 'err' | 'dim') => void;
+}) {
+  const form = useRef({ instance: saved?.instance ?? '', login: saved?.login ?? '', password: '', code: '' });
+  const [remember, setRemember] = useState(true);
+  const savedFor = (instance: string, login: string) =>
+    !!saved?.remember &&
+    instance.trim().toLowerCase() === saved.instance.toLowerCase() &&
+    login.trim().toLowerCase() === saved.login.toLowerCase();
+  const [hasSaved, setHasSaved] = useState(savedFor(form.current.instance, form.current.login));
+
+  const submit = () => {
+    if (busy) return;
+    const instance = form.current.instance.trim() || 'spacebar.chat';
+    const login = form.current.login.trim();
+    if (!login) return onError('Enter the email or phone number on your account');
+    const useSaved = !form.current.password && savedFor(instance, login);
+    if (!form.current.password && !useSaved) return onError('Enter your password');
+    log(`sign in to ${instance} as ${login}${useSaved ? ' (saved sign-in)' : ''}`);
+    onSubmit({ instance, login, password: form.current.password, remember, useSaved });
+  };
+
+  const verify = () => {
+    if (busy) return;
+    const code = form.current.code.replace(/[\s-]/g, '');
+    if (!code) return onError('Enter the code from your authenticator app');
+    log('sending authenticator code');
+    onMfa(code);
+  };
+
+  if (mfa) {
+    return (
+      <view className={`Col ${mo('enter-fade')}`}>
+        <text className="LoginHead">Two-step sign-in</text>
+        <text className="LoginSub">Enter the 6-digit code from your authenticator app, or one of your backup codes.</text>
+        <text className="LoginLabel">Code</text>
+        <Field id="sb-code" placeholder="123 456" autoFocus onInput={(v) => (form.current.code = v)} onConfirm={verify} />
+        {error ? <text className={`LoginError ${mo('enter-fade')}`}>{error}</text> : null}
+        <view className="LoginActions">
+          <Btn label={busy ? 'Checking…' : 'Verify'} busy={busy} onTap={verify} />
+          <view className="LinkBtn" bindtap={onCancelMfa}>
+            <text className="LinkText">Start over</text>
+          </view>
+        </view>
+      </view>
+    );
+  }
+
+  return (
+    <view className="Col">
+      <text className="LoginHead">Sign in</text>
+      <text className="LoginSub">Any Spacebar instance: spacebar.chat, or one you run yourself.</text>
+
+      <text className="LoginLabel">Instance</text>
+      <Field
+        id="sb-instance"
+        placeholder="spacebar.chat"
+        defaultValue={saved?.instance}
+        autoFocus={!saved}
+        next="sb-login"
+        prev="sb-pw"
+        onInput={(v) => {
+          form.current.instance = v;
+          setHasSaved(savedFor(v, form.current.login));
+        }}
+        onConfirm={submit}
+      />
+      <text className="LoginLabel">Email or phone</text>
+      <Field
+        id="sb-login"
+        placeholder="you@example.org"
+        type="text"
+        defaultValue={saved?.login}
+        next="sb-pw"
+        prev="sb-instance"
+        onInput={(v) => {
+          form.current.login = v;
+          setHasSaved(savedFor(form.current.instance || 'spacebar.chat', v));
+        }}
+        onConfirm={submit}
+      />
+      <text className="LoginLabel">Password</text>
+      <Field
+        id="sb-pw"
+        placeholder={hasSaved ? `Signed in before: saved in your ${VAULT_SHORT}` : 'Password'}
+        type="password"
+        autoFocus={!!saved && !saved.remember}
+        next="sb-instance"
+        prev="sb-login"
+        onInput={(v) => (form.current.password = v)}
+        onConfirm={submit}
+      />
+
+      <Checkbox
+        on={remember}
+        onChange={setRemember}
+        label="Stay signed in"
+        hint={`Keeps the instance's sign-in token in your ${VAULT} (never your password). Signing out removes it.`}
+      />
+
+      {error ? <text className={`LoginError ${mo('enter-fade')}`}>{error}</text> : null}
+      {error && looksLikeUsername(form.current.login) ? (
+        <text className={`LoginHint ${mo('enter-fade')}`}>
+          Spacebar signs in with the email or phone number on your account, not your username. If your account has no email, add one in the instance's web client first.
+        </text>
+      ) : null}
+      {busy && !error && steps.length ? (
+        <text className="LoginStep" text-maxline="1">
+          {steps[steps.length - 1]}
+        </text>
+      ) : null}
+
+      <view className="LoginActions">
+        <Btn label={busy ? 'Signing in…' : 'Sign in'} busy={busy} onTap={submit} />
+      </view>
+
+      <view className="LoginFacts">
+        <view className="Fact">
+          <text className="FactLabel">LINK</text>
+          <text className="FactValue">HTTPS + WSS, certificate checked</text>
+        </view>
+        <view className="Fact">
+          <text className="FactLabel">E2EE</text>
+          <text className="FactValue FactValue-warn">not available on Spacebar</text>
+        </view>
+        <view className="Fact">
+          <text className="FactLabel">SAVED</text>
+          <text className="FactValue">{remember ? `sign-in token in ${VAULT}` : 'memory only, nothing saved'}</text>
+        </view>
+      </view>
+    </view>
+  );
+}
+

@@ -1,0 +1,127 @@
+# Live test checklist
+
+Everything below is built and covered by unit tests and the design preview, but **none of
+it has been checked against a real server or a second client**. Work through it with your
+own accounts. Tick an item only when you've seen it work; note anything that doesn't.
+
+You need:
+
+- **XMPP:** your account, plus a second account on another client (Conversations, Gajim,
+  Dino or Monal) to receive from and send to. A room you can moderate helps.
+- **Spacebar:** your spacebar.chat account, plus a second account or a friend in a server
+  you own or moderate.
+
+After each backend rebuild macOS asks for Keychain access once: choose **Always Allow**.
+
+## Both platforms
+
+- [ ] **Multi-line composer.** Enter sends. Shift+Enter starts a new line (the box grows
+      to 6 lines, then scrolls). Pasting text with several lines keeps the line breaks.
+      Sending doesn't leave a stray empty line, and Enter in an empty box sends nothing.
+- [ ] A sent multi-line message shows its line breaks on the other client.
+
+## XMPP
+
+Files and images (XEP-0363, XEP-0066)
+
+- [ ] Attach a picture in a DM: it uploads, the other client shows it as an image.
+- [ ] Attach a non-image file (a PDF): the other client gets a link it can open.
+- [ ] A file over your server's limit is refused with a clear message, nothing half-sent.
+- [ ] A picture sent from the sender's or your own server (or a room's upload service)
+      shows inline by itself.
+- [ ] A picture from any other site shows "Load from <site>" first, and loads only when
+      you click it.
+
+Reactions (XEP-0444)
+
+- [ ] React to a DM message; the other client shows the reaction. Remove it; it goes.
+- [ ] A reaction from the other client appears under your message.
+- [ ] Same in a room (rooms identify messages by the room's own id).
+
+Delete for everyone (XEP-0424)
+
+- [ ] Delete one of your messages after confirming; it's replaced by "Message deleted"
+      here, and the other client hides it (clients without support show a fallback line).
+- [ ] The other client deleting their message removes it here too.
+
+Saved history
+
+- [ ] With Settings → Appearance → "XMPP history on this Mac" set to Keep, quit and
+      reopen: recent conversations are there before the server's archive loads, with no
+      duplicates once it does.
+- [ ] Set it to "Don't keep": new messages stop being saved (what was saved stays until
+      you delete it).
+- [ ] "Delete saved history" removes it (check that
+      `~/Library/Application Support/Arkta/history` is gone or empty), and after a restart
+      only the server's archive shows.
+
+Rooms
+
+- [ ] A private message from a room occupant opens as its own conversation, and your
+      reply reaches them privately.
+- [ ] Invite a contact to a room; their client shows the invitation.
+- [ ] As a moderator, in the room's member list: Mute, Let speak and Remove an occupant
+      (Remove asks first). As an admin or owner: Ban (only offered when the occupant's real
+      address is visible to you).
+- [ ] Change the room's topic; everyone sees it.
+
+Search
+
+- [ ] The magnifier in a conversation's header searches the messages loaded there (text and
+      file names), counts matches, and the arrows jump between them.
+
+## Spacebar
+
+- [ ] **Custom emoji reactions:** hover a message, open the reaction picker, choose **+**,
+      pick one of the server's own emoji. It shows as an image, and the other account sees
+      it. Unicode emoji from the other tabs work too.
+- [ ] A message made only of custom emoji shows them large; an animated one moves.
+- [ ] **Search:** the magnifier in a server channel's header. Results come from all the
+      channels you can read, "Only #channel" narrows them, Older/Newer pages through more
+      than 25, and choosing a result opens its channel scrolled to the message.
+- [ ] **Channel permissions:** channel settings (gear) → Permissions. Deny Send messages
+      for @everyone in a test channel and save; the second account can no longer send
+      there. Set it back to inherit (or Remove) and it can again. Add a role and allow it.
+- [ ] **Archive a thread:** in a thread you started (or with Manage Threads), the archive
+      button in the header archives it; press again to unarchive.
+- [ ] **Ban with message deletion:** from a profile, Ban → "Last day" removes their
+      messages from the past day.
+- [ ] **Delete a server** you own (make a throwaway one first): Server settings → Delete
+      server, type its name, confirm. It disappears for you and for members.
+
+If something fails, the app's log is the quickest clue: run the app from a terminal with
+`npm start` in `app/` and copy the lines around the error. Logs never contain passwords or
+tokens.
+
+## Android (a phone or the emulator; build with `scripts/build-android.sh`)
+
+Sign-in and storage
+- [ ] Arkta opens on the sign-in page; the backend status shows it's ready.
+- [ ] Sign in to XMPP with "Remember password" ticked. Force-stop Arkta, reopen: it signs
+      in by itself. Untick/sign out: reopening asks for the password again.
+- [ ] Same for Spacebar ("Stay signed in"): the token is reused after a restart.
+- [ ] `adb logcat` shows no password, token or message text from Arkta at any point.
+- [ ] A server with a bad or self-signed certificate is refused (the same error as on
+      desktop), and a normal server connects (the Android system certificates are used).
+
+Phone layout
+- [ ] XMPP: list → chat (back button and the back gesture return to the list) →
+      details (back closes it). Opening another chat starts without details.
+- [ ] Spacebar: tapping a server shows its channels; a channel opens full screen; the
+      member list opens over it; Friends opens from the direct messages list.
+- [ ] The back gesture closes, in order: a confirmation, Settings, a sheet, a menu,
+      the details/members panel, the chat. At the lists it leaves the app.
+- [ ] The message box stays above the keyboard while typing; Enter adds a line; the
+      send button sends.
+- [ ] Long-press a message: its tools appear (above the bubble on XMPP); a tap
+      elsewhere hides them; each tool works (react, reply, edit, delete).
+- [ ] Light/dark follows the phone's setting on Auto; the status and navigation bars
+      match the screen behind them.
+- [ ] Attach a file and a picture (both platforms) and change your profile picture:
+      the system picker opens, and the file arrives on another client.
+
+Background
+- [ ] With Arkta in the background, a direct message or mention shows a notification
+      (after allowing notifications); tapping it opens that conversation.
+- [ ] Note how long Arkta keeps receiving in the background before Android stops it
+      (there is no push service yet).

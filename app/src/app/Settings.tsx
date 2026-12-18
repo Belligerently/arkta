@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+import { useState } from '@lynx-js/react';
+import type { IconName } from './icons';
+import { Avatar, Btn, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, IS_MOBILE } from './ui';
+import type { ConnState, SbUser, Settings } from './xmpp';
+
+export type SettingsPage = 'appearance' | 'account' | 'privacy' | 'about';
+
+const PAGES: { id: SettingsPage; label: string; icon: IconName }[] = [
+  { id: 'appearance', label: 'Appearance', icon: 'palette' },
+  { id: 'account', label: 'Account', icon: 'user' },
+  { id: 'privacy', label: 'Privacy & security', icon: 'shield' },
+  { id: 'about', label: 'About', icon: 'info' },
+];
+
+/** Height of one nav row including its gap; the highlight moves in these steps. */
+const NAV_STEP = 38;
+
+function NavItem({ label, icon, on, onTap }: { label: string; icon: IconName; on: boolean; onTap: () => void }) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  return (
+    <view {...bind} className={`SetNavItem ${isCompact() ? 'SetNavItem-big' : ''} ${hover && !on ? 'SetNavItem-hover' : ''} ${pressed ? 'Pressed' : ''}`} bindtap={onTap}>
+      <Icon name={icon} color={on ? p.text : p.text2} size={isCompact() ? 18 : 15} />
+      <text className={`SetNavText ${on ? 'SetNavText-on' : ''}`}>{label}</text>
+    </view>
+  );
+}
+
+/** A miniature of the app drawn in one theme's real colours and shapes. */
+function StylePreview({ look, mode }: { look: Look; mode: Mode }) {
+  const t = PALETTE[themeKey(look, mode)];
+  const m3 = look === 'm3';
+  const r = (n: number) => `${n}px`;
+  return (
+    <view className="StylePreview" style={{ backgroundColor: t.art.bg, borderRadius: r(m3 ? 16 : 9) }}>
+      <view className="PvSide">
+        {[0, 1, 2].map((i) => (
+          <view
+            key={i}
+            className="PvRow"
+            style={{ backgroundColor: i === 0 ? t.rowActive : 'transparent', borderRadius: r(m3 ? 8 : 4) }}
+          >
+            <view
+              className="PvDot"
+              style={{ backgroundColor: i === 0 ? t.accent : t.art.edge, borderRadius: r(m3 ? 4 : 2) }}
+            />
+            <view className="PvLine" style={{ backgroundColor: t.art.edge }} />
+          </view>
+        ))}
+      </view>
+      <view className="PvCanvas" style={{ backgroundColor: t.canvas, borderRadius: r(m3 ? 12 : 6) }}>
+        <view
+          className="PvBubble"
+          style={{ backgroundColor: t.art.card, borderColor: t.art.edge, borderRadius: r(m3 ? 10 : 7), width: '62%' }}
+        />
+        <view className="PvBubble PvBubble-own" style={{ backgroundColor: t.ink, borderRadius: r(m3 ? 10 : 7), width: '48%' }} />
+        <view className="PvBtn" style={{ backgroundColor: t.accent, borderRadius: r(m3 ? 8 : 3) }} />
+      </view>
+    </view>
+  );
+}
+
+function StyleCard({
+  look,
+  mode,
+  name,
+  desc,
+  on,
+  onTap,
+}: {
+  look: Look;
+  mode: Mode;
+  name: string;
+  desc: string;
+  on: boolean;
+  onTap: () => void;
+}) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  return (
+    <view
+      {...bind}
+      className={`StyleCard ${on ? 'StyleCard-on' : hover ? 'StyleCard-hover' : ''} ${pressed ? 'Pressed' : ''}`}
+      bindtap={onTap}
+    >
+      <StylePreview look={look} mode={mode} />
+      <view className="StyleMeta">
+        <view className="StyleCopy">
+          <text className="StyleName">{name}</text>
+          <text className="StyleDesc">{desc}</text>
+        </view>
+        <view className={`StyleCheck ${on ? 'StyleCheck-on' : ''}`}>
+          {on ? (
+            <view className={mo('enter-badge')}>
+              <Icon name="check" color={p.onAccent} size={11} stroke={3} />
+            </view>
+          ) : null}
+        </view>
+      </view>
+    </view>
+  );
+}
+
+/** A soft background for a status colour (hex or rgb). */
+function tint(c: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(c);
+  if (!m) return c;
+  const n = parseInt(m[1], 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, 0.16)`;
+}
+
+function Fact({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+  return (
+    <view className="SetFact">
+      <text className="SetFactLabel">{label}</text>
+      <text className={`SetFactValue ${warn ? 'SetFactValue-warn' : ''}`}>{value}</text>
+    </view>
+  );
+}
+
+export function SettingsSheet({
+  exiting,
+  initialPage = 'appearance',
+  settings,
+  mode,
+  onChange,
+  onClose,
+  me,
+  avatar,
+  conn,
+  backendVersion,
+  onPhoto,
+  onSignOut,
+  passwordSaved,
+  onForgetPassword,
+  sb,
+  xmppSignedIn,
+  onClearHistory,
+}: {
+  exiting: boolean;
+  initialPage?: SettingsPage;
+  settings: Settings;
+  /** The light/dark mode in effect (Auto resolved), for the previews. */
+  mode: Mode;
+  onChange: (s: Settings) => void;
+  onClose: () => void;
+  me: string;
+  avatar?: string | null;
+  conn: ConnState;
+  backendVersion: string;
+  onPhoto: () => void;
+  onSignOut: () => void;
+  /** Delete the XMPP history saved on this computer (shows when given). */
+  onClearHistory?: () => void;
+  /** This account's password is saved in the macOS Keychain. */
+  passwordSaved: boolean;
+  onForgetPassword: () => void;
+  /** The Spacebar session, when signed in. */
+  sb: {
+    user: SbUser | null;
+    avatar?: string | null;
+    instance: string;
+    conn: ConnState;
+    tokenSaved: boolean;
+    onForget: () => void;
+    onSignOut: () => void;
+  } | null;
+  xmppSignedIn: boolean;
+}) {
+  const p = usePalette();
+  const [page, setPage] = useState<SettingsPage>(initialPage);
+  // Phones: the page list first, then one page with a back button.
+  const compact = isCompact();
+  const [navShown, setNavShown] = useState(true);
+  const index = PAGES.findIndex((x) => x.id === page);
+  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...settings, [k]: v });
+
+  return (
+    <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
+      <view className={`Settings ${compact ? 'Settings-full' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
+        {compact && !navShown ? null : (
+        <view className={`SetNav ${compact ? 'SetNav-full' : ''}`}>
+          {compact ? (
+            <view className="SetTop SetTop-nav">
+              <text className="SetTitle">Settings</text>
+              <IconBtn icon="x" onTap={onClose} size={36} title="Close" />
+            </view>
+          ) : (
+            <text className="SetNavTitle">Settings</text>
+          )}
+          <view className="SetNavList">
+            {compact ? null : <view className="SetNavThumb" style={{ transform: `translateY(${index * NAV_STEP}px)` }} />}
+            {PAGES.map((x) => (
+              <NavItem
+                key={x.id}
+                label={x.label}
+                icon={x.icon}
+                on={!compact && x.id === page}
+                onTap={() => {
+                  setPage(x.id);
+                  setNavShown(false);
+                }}
+              />
+            ))}
+          </view>
+        </view>
+        )}
+
+        {compact && navShown ? null : (
+        <view className="SetBody">
+          <view className="SetTop">
+            {compact ? <IconBtn icon="back" onTap={() => setNavShown(true)} size={36} title="Back" /> : null}
+            <text className="SetTitle">{PAGES[index].label}</text>
+            <IconBtn icon="x" onTap={onClose} size={compact ? 36 : 28} title="Close" />
+          </view>
+          <scroll-view className="SetScroll" scroll-orientation="vertical">
+            <view key={page} className={`SetPage ${mo('enter-swap')}`}>
+              {page === 'appearance' ? (
+                <>
+                  <text className="SetLabel">Style</text>
+                  <view className="StyleCards">
+                    <StyleCard
+                      look="arkta"
+                      mode={mode}
+                      name="Arkta"
+                      desc="Warm paper and ink, one signal colour."
+                      on={settings.look === 'arkta'}
+                      onTap={() => set('look', 'arkta')}
+                    />
+                    <view className="StyleGap" />
+                    <StyleCard
+                      look="m3"
+                      mode={mode}
+                      name="Material 3 Expressive"
+                      desc="Tonal colour, big rounded shapes."
+                      on={settings.look === 'm3'}
+                      onTap={() => set('look', 'm3')}
+                    />
+                  </view>
+
+                  <text className="SetLabel">Light or dark</text>
+                  <Tabs
+                    value={settings.mode}
+                    onChange={(v) => set('mode', v)}
+                    options={[
+                      { value: 'system', label: 'Auto' },
+                      { value: 'light', label: 'Light' },
+                      { value: 'dark', label: 'Dark' },
+                    ]}
+                  />
+                  <text className="SetHint">{IS_MOBILE ? "Auto follows your phone's dark theme setting." : 'Auto follows your macOS appearance.'}</text>
+
+                  <text className="SetLabel">Motion</text>
+                  <Tabs
+                    value={settings.motion}
+                    onChange={(v) => set('motion', v)}
+                    options={[
+                      { value: 'full', label: 'Full' },
+                      { value: 'reduced', label: 'Reduced' },
+                    ]}
+                  />
+                  <text className="SetHint">
+                    Reduced replaces sliding, scaling and bouncing with short fades.
+                  </text>
+
+                  <text className="SetLabel">Notifications</text>
+                  <Tabs
+                    value={settings.notify ?? 'text'}
+                    onChange={(v) => set('notify', v)}
+                    options={[
+                      { value: 'text', label: 'With text' },
+                      { value: 'names', label: 'Names only' },
+                      { value: 'off', label: 'Off' },
+                    ]}
+                  />
+                  <text className="SetHint">
+                    {IS_MOBILE ? 'For direct messages and mentions, while Arkta is in the background and still connected. Android may stop it after a while in the background; there is no push service yet.' : "For direct messages and mentions, while Arkta isn't the front window. The dock icon counts them either way."}
+                  </text>
+
+                  <text className="SetLabel">XMPP history on {DEVICE}</text>
+                  <Tabs
+                    value={settings.history ?? 'keep'}
+                    onChange={(v) => set('history', v)}
+                    options={[
+                      { value: 'keep', label: 'Keep' },
+                      { value: 'off', label: "Don't keep" },
+                    ]}
+                  />
+                  <text className="SetHint">
+                    Keeps the last 500 messages of each XMPP conversation between sessions, in files only {IS_MOBILE ? 'Arkta' : 'your user account'} can read. They aren't encrypted on disk. Choosing Don't keep stops saving but leaves what's already saved: delete it below. Spacebar history always comes from the server.
+                  </text>
+                  {onClearHistory ? (
+                    <view className="SetRow">
+                      <Btn label="Delete saved history" kind="danger" onTap={onClearHistory} />
+                    </view>
+                  ) : null}
+                </>
+              ) : null}
+
+              {page === 'account' ? (
+                <>
+                  <text className="SetLabel SetLabel-first">XMPP</text>
+                  {xmppSignedIn ? (
+                    <>
+                      <view className="SetAccount">
+                        <view className="SetAvatar" bindtap={onPhoto}>
+                          <Avatar id={me} src={avatar} size={56} />
+                        </view>
+                        <view className="SetAccountInfo">
+                          <text className="SetAccountName">{me.split('@')[0]}</text>
+                          <text className="SetAccountJid">{me}</text>
+                          <text className="SetAccountState">{conn === 'online' ? 'online' : conn}</text>
+                        </view>
+                      </view>
+                      <view className="SetPwRow">
+                        <view className="SetPwIcon" style={passwordSaved ? { backgroundColor: tint(p.ok) } : undefined}>
+                          <Icon name="key" color={passwordSaved ? p.ok : p.text2} size={15} />
+                        </view>
+                        <text className="SetPwText">
+                          {passwordSaved
+                            ? `Password saved in your ${VAULT}. Arkta signs in with it when it opens.`
+                            : 'Password not saved. You type it each time Arkta opens.'}
+                        </text>
+                        {passwordSaved ? <Btn label="Forget" kind="secondary" onTap={onForgetPassword} /> : null}
+                      </view>
+                      <view className="SetActions">
+                        <Btn label="Change picture…" kind="secondary" icon="camera" onTap={onPhoto} />
+                        <view className="FootGap" />
+                        <Btn label="Sign out" kind="danger" icon="logout" onTap={onSignOut} />
+                      </view>
+                      <text className="SetHint">
+                        Your picture is published to your server (XEP-0084) so contacts can see it. Signing out also
+                        removes the saved password.
+                      </text>
+                    </>
+                  ) : (
+                    <text className="SetHint">Not signed in. Switch to XMPP from the profile menu to sign in.</text>
+                  )}
+
+                  <text className="SetLabel">Spacebar</text>
+                  {sb ? (
+                    <>
+                      <view className="SetAccount">
+                        <Avatar id={sb.user?.id ?? '?'} label={sb.user?.display_name || sb.user?.username} src={sb.avatar} size={56} />
+                        <view className="SetAccountInfo">
+                          <text className="SetAccountName">{sb.user?.display_name || sb.user?.username || 'Spacebar'}</text>
+                          <text className="SetAccountJid">{sb.user ? `${sb.user.username} on ${sb.instance}` : sb.instance}</text>
+                          <text className="SetAccountState">{sb.conn === 'online' ? 'online' : sb.conn}</text>
+                        </view>
+                      </view>
+                      <view className="SetPwRow">
+                        <view className="SetPwIcon" style={sb.tokenSaved ? { backgroundColor: tint(p.ok) } : undefined}>
+                          <Icon name="key" color={sb.tokenSaved ? p.ok : p.text2} size={15} />
+                        </view>
+                        <text className="SetPwText">
+                          {sb.tokenSaved
+                            ? `Sign-in token saved in your ${VAULT} (not your password). Arkta signs in with it when it opens.`
+                            : 'Nothing saved. You type your password each time Arkta opens.'}
+                        </text>
+                        {sb.tokenSaved ? <Btn label="Forget" kind="secondary" onTap={sb.onForget} /> : null}
+                      </view>
+                      <view className="SetActions">
+                        <Btn label="Sign out of Spacebar" kind="danger" icon="logout" onTap={sb.onSignOut} />
+                      </view>
+                      <text className="SetHint">Signing out ends the session on the instance and removes the saved token.</text>
+                    </>
+                  ) : (
+                    <text className="SetHint">Not signed in. Switch to Spacebar from the profile menu to sign in.</text>
+                  )}
+                </>
+              ) : null}
+
+              {page === 'privacy' ? (
+                <>
+                  <view className="SetFacts">
+                    <Fact label="LINK" value="TLS to your server, certificate checked" />
+                    <Fact label="E2EE" value="not supported yet (no OMEMO)" warn />
+                    <Fact
+                      label="PASSWORD"
+                      value={
+                        passwordSaved
+                          ? IS_MOBILE ? 'encrypted on this phone with a key held in the Android Keystore; nowhere else' : 'saved in your macOS Keychain (encrypted, tied to your Mac login); nowhere else'
+                          : 'kept in memory only, not saved'
+                      }
+                    />
+                    <Fact label="ROOMS" value="room passwords are never saved in bookmarks" />
+                  </view>
+                  <text className="SetLabel">Spacebar</text>
+                  <view className="SetFacts">
+                    <Fact label="LINK" value="HTTPS and WSS to the instance, certificate checked" />
+                    <Fact label="E2EE" value="none: Spacebar has no end-to-end encryption" warn />
+                    <Fact
+                      label="SAVED"
+                      value={sb?.tokenSaved ? `the instance's sign-in token, in your ${VAULT}; never the password` : 'nothing; the password is used once and dropped'}
+                    />
+                  </view>
+                  <text className="SetHint">
+                    Messages are protected between Arkta and your server, and between servers, but the servers involved can
+                    read them. End-to-end encryption (OMEMO) is planned and not available in this prototype.
+                  </text>
+                  <text className="SetHint">
+                    Arkta's Application Support folder holds your appearance settings, the last XMPP address you
+                    signed in with (and its server, if you set one), and the last Spacebar instance and email or phone. Never a
+                    password or token: those are only ever in the {VAULT_SHORT}, and only if you asked Arkta to remember them.
+                  </text>
+                </>
+              ) : null}
+
+              {page === 'about' ? (
+                <view className="SetFacts">
+                  <Fact label="APP" value="Arkta (prototype)" />
+                  <Fact label="UI" value="Lynx (ReactLynx) in Lynxtron" />
+                  <Fact label="BACKEND" value={backendVersion ? `xmpp-core ${backendVersion} (Rust, tokio-xmpp)` : 'not running'} />
+                  <Fact label="XEPS" value="0030 0045 0059 0084 0115 0153 0249 0402" />
+                  <Fact label="SPACEBAR" value="REST API v9 + JSON gateway (Rust: reqwest, tokio-tungstenite)" />
+                </view>
+              ) : null}
+            </view>
+          </scroll-view>
+        </view>
+        )}
+      </view>
+    </view>
+  );
+}

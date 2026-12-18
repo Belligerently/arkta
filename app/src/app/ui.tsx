@@ -1,0 +1,739 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+import { createContext, useContext, useEffect, useRef, useState } from '@lynx-js/react';
+import { iconSvg, type IconName } from './icons';
+import { glyphs, hue, initials, type Show } from './xmpp';
+
+export type Mode = 'light' | 'dark';
+export type Look = 'arkta' | 'm3';
+/** Palette key: Arkta light/dark, or Material 3 Expressive light/dark. */
+export type Theme = Mode | 'm3-light' | 'm3-dark';
+export const themeKey = (look: Look, mode: Mode): Theme => (look === 'm3' ? (`m3-${mode}` as Theme) : mode);
+
+/**
+ * Colours and shapes that must be computed in JS (SVG strokes, avatar tones,
+ * bubble corners, the sign-in art). Mirrors the CSS variables in App.css.
+ */
+const ARKTA_LIGHT = {
+  look: 'arkta' as Look,
+  dark: false,
+  text: '#1e1c19',
+  text2: '#6b665e',
+  text3: '#a39d93',
+  accent: '#d9481f',
+  onAccent: '#ffffff',
+  ink: '#24221f',
+  onInk: '#f7f4ee',
+  danger: '#c9362a',
+  warn: '#9a5b00',
+  ok: '#3a9a5b',
+  away: '#d4932a',
+  dnd: '#d4473b',
+  ring: '#ebe8e2',
+  canvas: '#fbfaf7',
+  rowActive: '#fbfaf7',
+  menuHoverFg: '#ffffff',
+  bubbleR: 17,
+  bubbler: 5,
+  art: { bg: '#ebe8e2', card: '#ffffff', edge: '#ddd8cf', route: '#d3cdc2', dot: '#d9d4ca', bar: '#e4dfd6', inkBar: '#6f6a62' },
+};
+type PaletteShape = typeof ARKTA_LIGHT;
+
+export const PALETTE: Record<Theme, PaletteShape> = {
+  light: ARKTA_LIGHT,
+  dark: {
+    look: 'arkta',
+    dark: true,
+    text: '#f1ece4',
+    text2: '#a8a197',
+    text3: '#6f6a62',
+    accent: '#ff6a3d',
+    onAccent: '#ffffff',
+    ink: '#ece6db',
+    onInk: '#1c1b19',
+    danger: '#ff7466',
+    warn: '#f0b45a',
+    ok: '#55c27a',
+    away: '#f0b45a',
+    dnd: '#ff7466',
+    ring: '#121110',
+    canvas: '#1c1b19',
+    rowActive: '#1c1b19',
+    menuHoverFg: '#ffffff',
+    bubbleR: 17,
+    bubbler: 5,
+    art: { bg: '#121110', card: '#262421', edge: '#34312d', route: '#3a3632', dot: '#2a2825', bar: '#4a4640', inkBar: '#8f877b' },
+  },
+  // Material 3 baseline scheme (seed #6750A4), Expressive shapes.
+  'm3-light': {
+    look: 'm3',
+    dark: false,
+    text: '#1d1b20',
+    text2: '#49454f',
+    text3: '#79747e',
+    accent: '#6750a4',
+    onAccent: '#ffffff',
+    ink: '#6750a4',
+    onInk: '#ffffff',
+    danger: '#b3261e',
+    warn: '#7d5700',
+    ok: '#2e7d4f',
+    away: '#b8860b',
+    dnd: '#b3261e',
+    ring: '#f3edf7',
+    canvas: '#fef7ff',
+    rowActive: '#e8def8',
+    menuHoverFg: '#1d1b20',
+    bubbleR: 22,
+    bubbler: 6,
+    art: { bg: '#f3edf7', card: '#ffffff', edge: '#cac4d0', route: '#d7cfe0', dot: '#e3dbea', bar: '#e6e0e9', inkBar: '#c9b9f0' },
+  },
+  'm3-dark': {
+    look: 'm3',
+    dark: true,
+    text: '#e6e0e9',
+    text2: '#cac4d0',
+    text3: '#938f99',
+    accent: '#d0bcff',
+    onAccent: '#381e72',
+    ink: '#4f378b',
+    onInk: '#eaddff',
+    danger: '#f2b8b5',
+    warn: '#f5c26b',
+    ok: '#7fd8a1',
+    away: '#f5c26b',
+    dnd: '#f2b8b5',
+    ring: '#211f26',
+    canvas: '#141218',
+    rowActive: '#4a4458',
+    menuHoverFg: '#e6e0e9',
+    bubbleR: 22,
+    bubbler: 6,
+    art: { bg: '#211f26', card: '#2b2930', edge: '#49454f', route: '#4a4458', dot: '#2e2b33', bar: '#49454f', inkBar: '#9d86d9' },
+  },
+};
+export type Palette = PaletteShape;
+
+export const ThemeCtx = createContext<Theme>('light');
+export const usePalette = (): Palette => PALETTE[useContext(ThemeCtx)];
+
+/**
+ * Motion tokens. Spatial motion uses spring-like keyframes (a small
+ * overshoot, then settle) in App.css; colour and opacity use plain easing.
+ *   fast  140 ms  exits, hover
+ *   base  280 ms  popovers, sheets, toasts, messages
+ *   slow  340 ms  panels
+ */
+export const MOTION = { fast: 140, base: 280, slow: 340 };
+
+/** Running on a phone (the Android or iOS Lynx host), not Lynxtron on a desktop. */
+export const IS_MOBILE = typeof SystemInfo !== 'undefined' && (SystemInfo.platform === 'Android' || SystemInfo.platform === 'iOS');
+
+/** Where saved passwords and sign-in tokens are kept, in the words the user sees. */
+export const VAULT = IS_MOBILE ? 'Android Keystore' : 'macOS Keychain';
+/** The same, briefly. */
+export const VAULT_SHORT = IS_MOBILE ? 'Keystore' : 'Keychain';
+/** This device, in the words the user sees. */
+export const DEVICE = IS_MOBILE ? 'this phone' : 'this Mac';
+
+let compactMode = false;
+/**
+ * Phone-sized layout: one screen at a time (list, then chat, then details).
+ * Set by App from the root's width before each render.
+ */
+let screenW = 0;
+/** The window's width in px, as the root last measured it. */
+export function screenWidth() {
+  return screenW;
+}
+export function setCompact(v: boolean, width = 0) {
+  compactMode = v;
+  screenW = width;
+}
+export function isCompact(): boolean {
+  return compactMode;
+}
+
+/**
+ * The draggable title-bar area of a desktop window. Lynxtron's own element;
+ * the phone hosts have no window to drag, so nothing renders there.
+ */
+export function DragBar({ className }: { className: string }) {
+  if (IS_MOBILE) return null;
+  return <title-bar-view moveable className={className} />;
+}
+
+let reducedMotion = false;
+/** Set from the Motion setting. Read by `mo` during render. */
+export function setReducedMotion(v: boolean) {
+  reducedMotion = v;
+}
+/**
+ * The animation class to use. With reduced motion, anything that moves
+ * becomes a short fade instead.
+ */
+export function mo(cls: string): string {
+  if (!reducedMotion) return cls;
+  return cls.startsWith('exit') ? 'exit-fade' : 'enter-fade-q';
+}
+
+/**
+ * Keep an element mounted long enough to play its exit animation.
+ * `state` is 'enter' while shown and 'exit' while leaving.
+ */
+export function usePresence(open: boolean, exitMs = MOTION.fast) {
+  const [mounted, setMounted] = useState(open);
+  const [state, setState] = useState<'enter' | 'exit'>('enter');
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      setState('enter');
+      return;
+    }
+    if (!mounted) return;
+    setState('exit');
+    const t = setTimeout(() => setMounted(false), exitMs);
+    return () => clearTimeout(t);
+  }, [open]);
+  return { mounted, state };
+}
+
+const nextFrame: (cb: () => void) => void =
+  typeof requestAnimationFrame === 'function' ? (cb) => requestAnimationFrame(() => cb()) : (cb) => setTimeout(cb, 16);
+
+/** Ease out (opening) and ease in-out (closing), close to the CSS curves used elsewhere. */
+const easeOut = (t: number) => 1 - Math.pow(1 - t, 4);
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/**
+ * An inline side panel that opens and closes by changing its real width every frame.
+ * A CSS width animation only repaints the panel, so the chat beside it jumped to its
+ * final width and its text was clipped; here the layout runs each frame and the
+ * chat's text rewraps as the panel moves. Close within `MOTION.base` (the exit time
+ * callers give `usePresence`).
+ */
+export function Dock({ open, width = 260, children }: { open: boolean; width?: number; children: any }) {
+  const [w, setW] = useState(reducedMotion || !open ? (open ? width : 0) : 0);
+  const cur = useRef(w);
+  useEffect(() => {
+    const target = open ? width : 0;
+    if (reducedMotion) {
+      cur.current = target;
+      setW(target);
+      return;
+    }
+    const from = cur.current;
+    if (from === target) return;
+    const ms = open ? MOTION.slow - 20 : MOTION.base - 30;
+    const ease = open ? easeOut : easeInOut;
+    const start = Date.now();
+    let live = true;
+    const step = () => {
+      if (!live) return;
+      const t = Math.min(1, (Date.now() - start) / ms);
+      const v = Math.round(from + (target - from) * ease(t));
+      if (v !== cur.current) {
+        cur.current = v;
+        setW(v);
+      }
+      if (t < 1) nextFrame(step);
+    };
+    nextFrame(step);
+    return () => {
+      live = false;
+    };
+  }, [open, width]);
+  return (
+    <view className="MembersDock" style={{ width: `${w}px` }}>
+      {children}
+    </view>
+  );
+}
+
+const layoutHeight = (e: any): number => Number(e?.detail?.height ?? e?.params?.height ?? 0) || 0;
+
+/**
+ * Keeps a chat's scroll-view at the bottom while the reader is there: when new
+ * messages arrive, and on every layout change of the content or the view (a side
+ * panel opening narrows the chat, text rewraps and the content grows; without this
+ * the newest messages slid down out of view). Spread `view` on the scroll-view
+ * (with the given id) and `content` on its one content wrapper.
+ */
+export function useStickToBottom(id: string) {
+  const viewH = useRef(0);
+  const contentH = useRef(0);
+  const atBottom = useRef(true);
+  // While Arkta's own scroll runs, scroll events don't count as the reader leaving.
+  const pinUntil = useRef(0);
+  const pinned = () => atBottom.current || Date.now() < pinUntil.current;
+  const toBottom = (smooth: boolean) => {
+    atBottom.current = true;
+    pinUntil.current = Date.now() + (smooth ? 600 : 150);
+    lynx
+      .createSelectorQuery()
+      .select(`#${id}`)
+      .invoke({ method: 'scrollTo', params: { index: 0, offset: contentH.current + viewH.current + 1000, smooth } })
+      .exec();
+  };
+  return {
+    pinned,
+    toBottom,
+    view: {
+      bindlayoutchange: (e: any) => {
+        viewH.current = layoutHeight(e);
+        if (pinned()) toBottom(false);
+      },
+      bindscroll: (e: any) => {
+        const d = e?.detail ?? {};
+        if (Date.now() < pinUntil.current || typeof d.scrollTop !== 'number' || typeof d.scrollHeight !== 'number') return;
+        atBottom.current = d.scrollTop + viewH.current >= d.scrollHeight - 48;
+      },
+    },
+    content: {
+      bindlayoutchange: (e: any) => {
+        const h = layoutHeight(e);
+        if (h === contentH.current) return;
+        contentH.current = h;
+        if (pinned()) toBottom(false);
+      },
+    },
+  };
+}
+
+/** Hover and press state for a tappable view (desktop mouse events). */
+export function useHover() {
+  const [hover, setHover] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  return {
+    hover,
+    pressed,
+    bind: {
+      bindmouseenter: () => setHover(true),
+      bindmouseleave: () => {
+        setHover(false);
+        setPressed(false);
+      },
+      bindmousedown: () => setPressed(true),
+      bindmouseup: () => setPressed(false),
+    },
+  };
+}
+
+/** Material 3 Expressive "cookie" shape (a scalloped circle) as SVG. */
+export function cookieSvg(color: string, lobes = 9, depth = 0.075): string {
+  const pts: string[] = [];
+  const n = 144;
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2;
+    const r = 50 * (1 - depth + depth * Math.cos(lobes * t));
+    pts.push(`${(50 + r * Math.cos(t)).toFixed(2)},${(50 + r * Math.sin(t)).toFixed(2)}`);
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><polygon points="${pts.join(' ')}" fill="${color}"/></svg>`;
+}
+
+export function Icon({ name, color, size = 16, stroke }: { name: IconName; color?: string; size?: number; stroke?: number }) {
+  const p = usePalette();
+  return (
+    <svg
+      content={iconSvg(name, color ?? p.text2, stroke)}
+      style={{ width: `${size}px`, height: `${size}px`, flexShrink: 0 }}
+    />
+  );
+}
+
+export function Spinner({ size = 14, color }: { size?: number; color?: string }) {
+  const p = usePalette();
+  return (
+    <view
+      className="Spinner"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        borderRadius: `${size / 2}px`,
+        borderColor: p.dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.12)',
+        borderTopColor: color ?? p.text2,
+      }}
+    />
+  );
+}
+
+const SHOW_COLOR = (p: Palette, s?: Show) =>
+  s === 'online' || s === 'chat' ? p.ok : s === 'away' || s === 'xa' ? p.away : s === 'dnd' ? p.dnd : null;
+
+/** Flat monogram tone, low saturation so lists stay calm. */
+export function tone(id: string, dark: boolean) {
+  const h = hue(id);
+  return dark
+    ? { bg: `hsl(${h}, 18%, 26%)`, fg: `hsl(${h}, 40%, 80%)` }
+    : { bg: `hsl(${h}, 30%, 87%)`, fg: `hsl(${h}, 38%, 30%)` };
+}
+
+export function Avatar({
+  id,
+  label,
+  src,
+  size = 32,
+  room,
+  show,
+  ring,
+  halo,
+}: {
+  id: string;
+  label?: string | null;
+  src?: string | null;
+  size?: number;
+  room?: boolean;
+  show?: Show;
+  /** Colour behind the presence dot (the surface the avatar sits on). */
+  ring?: string;
+  /**
+   * Show presence as a coloured ring around the picture instead of a dot. The
+   * picture shrinks to leave room for it, with or without a ring, so rows line up.
+   */
+  halo?: boolean;
+}) {
+  const p = usePalette();
+  if (halo) {
+    const c = SHOW_COLOR(p, show);
+    const inner = size - 6;
+    return (
+      <view className="Avatar AvatarHaloBox" style={{ width: `${size}px`, height: `${size}px` }}>
+        <view
+          className="AvatarHalo"
+          style={{ width: `${size}px`, height: `${size}px`, borderRadius: `${size / 2}px`, borderColor: c ?? 'transparent' }}
+        />
+        <Avatar id={id} label={label} src={src} size={inner} />
+      </view>
+    );
+  }
+  const cookie = room && p.look === 'm3';
+  const radius = room ? Math.round(size * 0.3) : size / 2;
+  const dot = SHOW_COLOR(p, show);
+  const dotSize = Math.max(8, Math.round(size * 0.3));
+  const t = tone(id, p.dark);
+  const letters = room ? glyphs((label || id).replace(/^[#\s]+/, ''), 1).toUpperCase() : initials(id, label);
+  return (
+    <view className="Avatar" style={{ width: `${size}px`, height: `${size}px` }}>
+      {src ? (
+        <image src={src} mode="aspectFill" style={{ width: `${size}px`, height: `${size}px`, borderRadius: `${radius}px` }} />
+      ) : (
+        <view
+          className="AvatarFill"
+          style={{ width: `${size}px`, height: `${size}px`, borderRadius: cookie ? '0px' : `${radius}px`, backgroundColor: cookie ? 'transparent' : t.bg }}
+        >
+          {cookie ? <svg className="AvatarShape" content={cookieSvg(t.bg)} style={{ width: `${size}px`, height: `${size}px` }} /> : null}
+          <text className="AvatarText" style={{ fontSize: `${Math.round(size * (room ? 0.46 : 0.4))}px`, color: t.fg }}>
+            {letters}
+          </text>
+        </view>
+      )}
+      {dot ? (
+        <view
+          className="PresenceDot"
+          style={{
+            width: `${dotSize}px`,
+            height: `${dotSize}px`,
+            borderRadius: `${dotSize / 2}px`,
+            backgroundColor: dot,
+            borderColor: ring ?? p.ring,
+          }}
+        />
+      ) : null}
+    </view>
+  );
+}
+
+export type BtnKind = 'primary' | 'secondary' | 'plain' | 'danger';
+
+export function Btn({
+  label,
+  kind = 'primary',
+  icon,
+  disabled,
+  busy,
+  full,
+  onTap,
+}: {
+  label: string;
+  kind?: BtnKind;
+  icon?: IconName;
+  disabled?: boolean;
+  busy?: boolean;
+  full?: boolean;
+  onTap: () => void;
+}) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  const fg = kind === 'primary' ? p.onAccent : kind === 'danger' ? p.danger : kind === 'plain' ? p.accent : p.text;
+  const off = disabled || busy;
+  return (
+    <view
+      {...bind}
+      className={`Btn Btn-${kind} ${hover && !off ? `Btn-${kind}-hover` : ''} ${pressed && !off ? 'Pressed' : ''} ${disabled ? 'Btn-disabled' : ''} ${full ? 'Btn-full' : ''}`}
+      bindtap={off ? undefined : onTap}
+    >
+      {busy ? <Spinner size={12} color={fg} /> : icon ? <Icon name={icon} color={fg} size={14} /> : null}
+      <text className={`BtnText ${icon || busy ? 'BtnText-icon' : ''}`} style={{ color: fg }}>
+        {label}
+      </text>
+    </view>
+  );
+}
+
+export function IconBtn({
+  icon,
+  onTap,
+  active,
+  size = 28,
+  color,
+  title,
+}: {
+  icon: IconName;
+  onTap: () => void;
+  active?: boolean;
+  size?: number;
+  color?: string;
+  title?: string;
+}) {
+  const p = usePalette();
+  const { hover, pressed, bind } = useHover();
+  return (
+    <view
+      {...bind}
+      className={`IconBtn ${hover ? 'IconBtn-hover' : ''} ${active ? 'IconBtn-active' : ''} ${pressed ? 'Pressed-icon' : ''}`}
+      style={{ width: `${size}px`, height: `${size}px` }}
+      bindtap={onTap}
+      accessibility-label={title}
+    >
+      <Icon name={icon} color={active ? p.accent : color ?? p.text2} size={Math.round(size * 0.57)} />
+    </view>
+  );
+}
+
+/** Design preview only (`toolhover`): draw toolbar buttons with this label as hovered. */
+let previewHoverLabel = '';
+export function setPreviewHover(label: string) {
+  previewHoverLabel = label;
+}
+
+/**
+ * A button in a message's hover toolbar (react, reply, edit…). Highlights and brightens
+ * on hover, presses in on click, and names its action in a small label above it.
+ */
+export function ToolBtn({
+  icon,
+  label,
+  onTap,
+  color,
+  size = 15,
+  emoji,
+}: {
+  icon?: IconName;
+  label: string;
+  onTap: () => void;
+  color?: string;
+  size?: number;
+  /** An emoji instead of an icon (quick reactions). */
+  emoji?: string;
+}) {
+  const p = usePalette();
+  const h = useHover();
+  const { pressed, bind } = h;
+  const hover = h.hover || (!!previewHoverLabel && previewHoverLabel === label);
+  // Lynx needs a definite width for a box placed outside its parent.
+  const tipW = Math.round(label.length * 6.4 + 18);
+  return (
+    <view
+      {...bind}
+      className={`SbTool ${emoji ? 'SbToolEmoji' : ''} ${hover ? 'SbTool-hover' : ''} ${pressed ? 'Pressed-icon' : ''}`}
+      accessibility-element
+      accessibility-label={label}
+      bindtap={onTap}
+    >
+      {emoji ? <text className="SbToolEmojiText">{emoji}</text> : icon ? <Icon name={icon} color={hover && !color ? p.accent : color ?? p.text2} size={size} /> : null}
+      {hover ? (
+        <view className={`ToolTip ${mo('enter-fade')}`} style={{ width: `${tipW}px`, left: `${Math.round((emoji ? 30 : 28) / 2 - tipW / 2)}px` }}>
+          <text className="ToolTipText">{label}</text>
+        </view>
+      ) : null}
+    </view>
+  );
+}
+
+let fieldSeq = 0;
+
+/** Focus an input by id with the documented `focus` method. */
+export function focusField(id: string) {
+  lynx.createSelectorQuery().select(`#${id}`).invoke({ method: 'focus' }).exec();
+}
+
+/**
+ * Single-line behaviour for a Lynx <input>.
+ *
+ * Lynx documents <input> as single-line, with Enter firing `confirm`. This
+ * desktop host instead inserts a line break on Enter and does not move focus
+ * on Tab. So: Enter and Tab are read from the documented PC `keydown` event,
+ * and as a fallback any line break or tab character that still reaches the
+ * value is stripped (through `setValue`) and treated as that key. One key
+ * press can arrive by both routes; the second is ignored.
+ */
+export function useLineInput(
+  id: string,
+  opts: { onInput: (v: string) => void; onConfirm?: () => void; onTab?: (back: boolean) => void },
+) {
+  const o = useRef(opts);
+  o.current = opts;
+  const last = useRef({ key: '', at: 0 });
+  const once = (key: string, f: () => void) => {
+    const now = Date.now();
+    if (last.current.key === key && now - last.current.at < 150) return;
+    last.current = { key, at: now };
+    f();
+  };
+  const confirm = () => once('Enter', () => o.current.onConfirm?.());
+  const tab = (back: boolean) => once('Tab', () => o.current.onTab?.(back));
+  return {
+    bindinput: (e: any) => {
+      const raw = String(e?.detail?.value ?? '');
+      if (!/[\r\n\t]/.test(raw)) return o.current.onInput(raw);
+      const clean = raw.replace(/[\r\n\t]/g, '');
+      lynx.createSelectorQuery().select(`#${id}`).invoke({ method: 'setValue', params: { value: clean } }).exec();
+      o.current.onInput(clean);
+      if (/\t/.test(raw)) tab(false);
+      else confirm();
+    },
+    bindconfirm: confirm,
+    bindkeydown: (e: any) => {
+      const key = e?.key ?? e?.detail?.key;
+      if (key === 'Enter') confirm();
+      else if (key === 'Tab') tab(!!(e?.shiftKey ?? e?.detail?.shiftKey));
+    },
+  };
+}
+
+export function Field({
+  id,
+  icon,
+  placeholder,
+  type,
+  defaultValue,
+  autoFocus,
+  quiet,
+  invalid,
+  onInput,
+  onConfirm,
+  next,
+  prev,
+}: {
+  id?: string;
+  icon?: IconName;
+  placeholder: string;
+  type?: 'text' | 'password' | 'email';
+  defaultValue?: string;
+  /** Focus once after mount (via the input's documented `focus` method). */
+  autoFocus?: boolean;
+  /** Filled, borderless variant used in the sidebar. */
+  quiet?: boolean;
+  invalid?: boolean;
+  onInput: (v: string) => void;
+  onConfirm?: () => void;
+  /** Ids of the fields Tab and Shift-Tab move to. */
+  next?: string;
+  prev?: string;
+}) {
+  const p = usePalette();
+  const [focus, setFocus] = useState(false);
+  const ref = useRef(id ?? `field-${++fieldSeq}`);
+  const line = useLineInput(ref.current, {
+    onInput,
+    onConfirm,
+    onTab: (back) => {
+      const to = back ? prev : next;
+      if (to) focusField(to);
+    },
+  });
+  useEffect(() => {
+    // `default-value` is not applied by every Lynx host, so seed the value
+    // through the input's documented setValue method once it exists.
+    const q = () => lynx.createSelectorQuery().select(`#${ref.current}`);
+    const t1 = defaultValue ? setTimeout(() => q().invoke({ method: 'setValue', params: { value: defaultValue } }).exec(), 30) : null;
+    const t2 = autoFocus ? setTimeout(() => q().invoke({ method: 'focus' }).exec(), MOTION.base) : null;
+    return () => {
+      if (t1) clearTimeout(t1);
+      if (t2) clearTimeout(t2);
+    };
+  }, []);
+  return (
+    <view className={`Field ${quiet ? 'Field-quiet' : ''} ${focus ? 'Field-focus' : ''} ${invalid ? 'Field-invalid' : ''}`}>
+      {icon ? <Icon name={icon} color={focus ? p.text : p.text3} size={14} /> : null}
+      <input
+        id={ref.current}
+        className={`FieldInput ${icon ? 'FieldInput-icon' : ''}`}
+        placeholder={placeholder}
+        type={type ?? 'text'}
+        default-value={defaultValue}
+        {...line}
+        bindfocus={() => setFocus(true)}
+        bindblur={() => setFocus(false)}
+      />
+    </view>
+  );
+}
+
+export function Checkbox({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  const p = usePalette();
+  return (
+    <view className="Check" bindtap={() => onChange(!on)}>
+      <view className={`CheckBox ${on ? 'CheckBox-on' : ''}`}>
+        {on ? (
+          <view className={mo('enter-badge')}>
+            <Icon name="check" color={p.onAccent} size={11} stroke={3} />
+          </view>
+        ) : null}
+      </view>
+      <view className="CheckCopy">
+        <text className="CheckLabel">{label}</text>
+        {hint ? (
+          <text className="CheckHint" style={{ color: p.text2 }}>
+            {hint}
+          </text>
+        ) : null}
+      </view>
+    </view>
+  );
+}
+
+export function Tabs<T extends string>({
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  /** Extra class for the strip (e.g. a fixed width). */
+  className?: string;
+}) {
+  // Each option draws its own highlight, so the highlight and its label share
+  // one box and stay centred together. The highlight cross-fades between options.
+  return (
+    <view className={className ? `Tabs ${className}` : 'Tabs'}>
+      {options.map((o) => (
+        <view key={o.value} className={`Tab ${value === o.value ? 'Tab-on' : ''}`} bindtap={() => onChange(o.value)}>
+          <text className={`TabText ${value === o.value ? 'TabText-on' : ''}`}>{o.label}</text>
+        </view>
+      ))}
+    </view>
+  );
+}
+
+/** Small attribute label, e.g. "Members only". */
+export function Chip({ label, tone: t = 'neutral' }: { label: string; tone?: 'neutral' | 'warn' }) {
+  return (
+    <view className={`Chip Chip-${t}`}>
+      <text className={`ChipText ChipText-${t}`}>{label}</text>
+    </view>
+  );
+}

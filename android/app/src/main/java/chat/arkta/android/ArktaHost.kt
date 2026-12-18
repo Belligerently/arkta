@@ -1,0 +1,519 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+package chat.arkta.android
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import com.lynx.react.bridge.JavaOnlyArray
+import com.lynx.react.bridge.JavaOnlyMap
+import com.lynx.tasm.LynxView
+import org.json.JSONObject
+import java.io.File
+import java.lang.ref.WeakReference
+import java.net.URI
+import java.util.concurrent.Executors
+
+/**
+ * The Android host: a Kotlin port of app/src/main/desktop/main.ts. It relays
+ * newline-delimited JSON between the Lynx UI and the `xmpp-core` process and
+ * answers the UI's `NativeModules.bridge.call(name, params, cb)` requests.
+ * It contains no XMPP logic and never logs command or event payloads.
+ *
+ * Lives in [ArktaApp], so the backend survives Activity recreation.
+ */
+class ArktaHost(private val app: Context) {
+    companion object {
+        const val UI_EVENT = "xmpp:event"
+
+        // Commands the UI may send: the desktop list, verbatim. `set_avatar`,
+        // `sb_send_file` and `send_file` are absent (only the host sends them,
+        // with a file the user picked), and so is `host_secrets`.
+        val ALLOWED: Set<String> = setOf(
+            "connect",
+            "forget_password",
+            "disconnect",
+            "send_message",
+            "get_contacts",
+            "ping",
+            "join_room",
+            "leave_room",
+            "send_room_message",
+            "get_avatar",
+            "resolve_address",
+            "discover_rooms",
+            "answer_subscription",
+            "set_presence",
+            "add_contact",
+            "rename_contact",
+            "remove_contact",
+            "chat_state",
+            "load_history",
+            // Spacebar: a second, independent session in the same backend.
+            "sb_connect",
+            "sb_mfa",
+            "sb_disconnect",
+            "sb_forget_token",
+            "sb_send",
+            "sb_history",
+            "sb_ack",
+            "sb_pins",
+            "sb_pin",
+            "sb_kick",
+            "sb_ban",
+            "sb_search",
+            "sb_delete_guild",
+            "sb_archive_thread",
+            "sb_set_overwrite",
+            "sb_delete_overwrite",
+            "get_media",
+            "send_reaction",
+            "retract",
+            "invite_to_room",
+            "moderate",
+            "set_subject",
+            "history_settings",
+            "clear_history",
+            "sb_members",
+            "sb_profile",
+            "sb_create_invite",
+            "sb_leave_guild",
+            "sb_update_guild",
+            "sb_open_dm",
+            "sb_edit",
+            "sb_delete",
+            "sb_react",
+            "sb_typing",
+            "sb_media",
+            "sb_friend_request",
+            "sb_set_relationship",
+            "sb_remove_relationship",
+            "sb_join_invite",
+            "sb_create_guild",
+            "sb_create_channel",
+            "sb_update_channel",
+            "sb_delete_channel",
+            "sb_create_role",
+            "sb_update_role",
+            "sb_delete_role",
+            "sb_member_role",
+            "sb_create_thread",
+            "sb_vote",
+            "sb_set_status",
+            "sb_group_dm",
+        )
+
+        private const val DISCONNECTED = """{"type":"connection_state","state":"disconnected"}"""
+        private const val SB_DISCONNECTED = """{"type":"sb_state","state":"disconnected"}"""
+        private val DIGITS_20 = Regex("^[0-9]{1,20}$")
+        private val BAD_TO = Regex("[${Prefs.JS_SPACE}<>\"']")
+        private val COLOR = Regex("^#[0-9a-fA-F]{6}$")
+        private val CONTROL = Regex("[\\u0000-\\u001f]")
+        private const val SB_FILE_LIMIT = 25L * 1024 * 1024
+        private const val XMPP_FILE_LIMIT = 100L * 1024 * 1024
+        // The backend's own avatar limit (avatar.rs MAX_FILE_BYTES).
+        private const val AVATAR_LIMIT = 10L * 1024 * 1024
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "arkta-files") }
+    private val secrets = SecretStore(File(app.filesDir, "secrets.json"))
+    val prefs = Prefs(app.filesDir) { preview.isNotEmpty() }
+    val notifier = Notifier(app)
+    private val files = OutgoingFiles(app)
+
+    /** Dev-only design preview (debug builds; set by MainActivity from an intent extra). */
+    @Volatile
+    var preview: String = ""
+
+    @Volatile
+    private var lastState: String = DISCONNECTED
+
+    @Volatile
+    private var lastSbState: String = SB_DISCONNECTED
+
+    @Volatile
+    var appearance: String = appearanceOf(app.resources.configuration)
+
+    /** Set on the main thread by MainActivity. */
+    var view: LynxView? = null
+    private var activityRef: WeakReference<MainActivity>? = null
+    val activity: MainActivity? get() = activityRef?.get()
+
+    @Volatile
+    var foreground = false
+
+    @Volatile
+    var canGoBack = false
+
+    /** Last `app:systemBars` request (dark, colour), re-applied to a new activity. */
+    @Volatile
+    var systemBars: Pair<Boolean, Int>? = null
+
+    private var pendingPick: Pick? = null
+    private var pendingClick: Pair<String, String>? = null
+
+    private val backend = Backend(
+        app,
+        secrets,
+        onLine = ::onBackendLine,
+        onExit = { code ->
+            lastState = DISCONNECTED
+            lastSbState = SB_DISCONNECTED
+            toUI(JSONObject().put("type", "error").put("code", "backend").put("message", "Backend stopped unexpectedly ($code). Restarting…").toString())
+            toUI(lastState)
+            toUI(lastSbState)
+        },
+        onMissing = {
+            toUI(JSONObject().put("type", "error").put("code", "backend").put("message", "Backend binary not found. Rebuild the app with scripts/build-android.sh.").toString())
+        },
+    )
+
+    fun start() {
+        notifier.ensureChannel()
+        io.execute { files.cleanOld() }
+        backend.start()
+    }
+
+    fun stop() = backend.stop()
+
+    fun appearanceOf(c: Configuration): String =
+        if ((c.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+
+    // ---- backend -> UI -------------------------------------------------------
+
+    /** The event's `type`, read without parsing the whole line (it can be megabytes of media). */
+    private fun typeOf(line: String): String? {
+        val prefix = "{\"type\":\""
+        if (line.startsWith(prefix)) {
+            val end = line.indexOf('"', prefix.length)
+            if (end > prefix.length) {
+                val t = line.substring(prefix.length, end)
+                if (t.all { it == '_' || it in 'a'..'z' || it in '0'..'9' }) return t
+            }
+        }
+        // serde writes the tag first; anything else gets a full parse.
+        return try {
+            JSONObject(line).opt("type") as? String
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun onBackendLine(line: String) {
+        if (line.isEmpty() || line[0] != '{') return
+        val type = typeOf(line) ?: return
+        when (type) {
+            // Secrets for the Keystore-backed store: never forwarded, never logged.
+            "host_secret" -> {
+                handleHostSecret(line)
+                return
+            }
+            "connection_state" -> {
+                lastState = line
+                if (line.contains("\"state\":\"online\"")) main.post { activity?.maybeAskForNotifications() }
+            }
+            "sb_state" -> {
+                lastSbState = line
+                if (line.contains("\"state\":\"online\"")) main.post { activity?.maybeAskForNotifications() }
+            }
+            "ready" -> backend.resetRestarts()
+        }
+        toUI(line)
+    }
+
+    private fun handleHostSecret(line: String) {
+        try {
+            val o = JSONObject(line)
+            val service = o.opt("service") as? String
+            val account = o.opt("account") as? String
+            if (!SecretStore.valid(service, account)) return
+            when (o.opt("op")) {
+                "set" -> {
+                    val secret = o.opt("secret") as? String ?: return
+                    secrets.set(service!!, account!!, secret)
+                }
+                "delete" -> secrets.delete(service!!, account!!)
+            }
+        } catch (_: Exception) {
+            // Never log: the line holds a secret.
+        }
+    }
+
+    /** One `xmpp:event` (a JSON object string; the UI JSON.parses strings). Dropped if there is no UI yet. */
+    fun toUI(json: String) {
+        main.post { view?.sendGlobalEvent(UI_EVENT, JavaOnlyArray.of(json)) }
+    }
+
+    fun emitGlobal(name: String, data: JavaOnlyMap) {
+        main.post { view?.sendGlobalEvent(name, JavaOnlyArray.of(data)) }
+    }
+
+    // ---- activity hooks ------------------------------------------------------
+
+    fun attach(a: MainActivity, v: LynxView) {
+        activityRef = WeakReference(a)
+        view = v
+    }
+
+    fun detach(a: MainActivity) {
+        if (activity === a) {
+            activityRef = null
+            view = null
+            foreground = false
+        }
+        // The activity died with a picker open: answer the UI now.
+        pendingPick?.let {
+            pendingPick = null
+            it.callback(Json.reply(false))
+        }
+    }
+
+    fun onAppearance(next: String) {
+        if (next == appearance) return
+        appearance = next
+        val m = JavaOnlyMap()
+        m["appearance"] = next
+        emitGlobal("app:appearance", m)
+    }
+
+    /** A tap on one of our notifications (the intent carries only a random token). */
+    fun onNotificationTap(token: String?) {
+        val hit = notifier.take(token ?: return) ?: return
+        pendingClick = hit
+        flushClick()
+    }
+
+    private var uiReady = false
+
+    private fun flushClick() {
+        val c = pendingClick ?: return
+        if (!uiReady || view == null) return
+        pendingClick = null
+        toUI(JSONObject().put("type", "notification_click").put("platform", c.first).put("target", c.second).toString())
+    }
+
+    /** A fresh LynxView: wait for its xmpp:snapshot before sending a pending click. */
+    fun onNewView() {
+        uiReady = false
+    }
+
+    // ---- UI -> host (NativeModules.bridge.call) -------------------------------
+
+    /** Dispatches one bridge call. [reply] may be called on any thread, exactly once. */
+    fun call(name: String, args: JSONObject, reply: (JavaOnlyMap) -> Unit) {
+        when (name) {
+            // UI -> backend. Returns {ok} at once; results arrive as events.
+            "xmpp:command" -> {
+                val type = args.opt("type")
+                if (type !is String || type !in ALLOWED) {
+                    reply(Json.reply(false, "error" to "unknown command"))
+                } else {
+                    reply(Json.reply(backend.send(args.toString())))
+                }
+            }
+            // Lets a freshly loaded UI catch up with the current state.
+            "xmpp:snapshot" -> {
+                val m = JavaOnlyMap()
+                m["backend"] = backend.running
+                m["state"] = parseOr(lastState, DISCONNECTED)
+                m["appearance"] = appearance
+                m["preview"] = preview
+                m["settings"] = Json.toBridgeMap(prefs.loadSettings())
+                m["account"] = prefs.loadAccount()?.let { Json.toBridgeMap(it) }
+                m["sbState"] = parseOr(lastSbState, SB_DISCONNECTED)
+                m["sbAccount"] = prefs.loadSbAccount()?.let { Json.toBridgeMap(it) }
+                m["collapsed"] = Json.toBridge(prefs.loadCollapsed())
+                reply(m)
+                main.postDelayed({
+                    uiReady = true
+                    flushClick()
+                }, 300)
+            }
+            "app:saveSettings" -> reply(Json.reply(prefs.saveSettings(args)))
+            "app:saveCollapsed" -> reply(Json.reply(prefs.saveCollapsed(args)))
+            "app:saveAccount" -> reply(Json.reply(prefs.saveAccount(args)))
+            "app:saveSbAccount" -> reply(Json.reply(prefs.saveSbAccount(args)))
+            "app:notify" -> reply(Json.reply(notify(args)))
+            "app:badge" -> reply(Json.reply(true))
+            "app:copyText" -> reply(Json.reply(copyText(args)))
+            "app:openUrl" -> reply(Json.reply(openUrl(args)))
+            "app:pickAvatar" -> pick(Pick(Pick.Kind.AVATAR, args, reply))
+            "app:pickSbFile" -> {
+                val channel = args.opt("channel_id") as? String
+                if (channel == null || !DIGITS_20.matches(channel)) reply(Json.reply(false))
+                else pick(Pick(Pick.Kind.SB_FILE, args, reply))
+            }
+            "app:pickXmppFile" -> {
+                val to = args.opt("to") as? String
+                if (to.isNullOrEmpty() || to.length > 3071 || BAD_TO.containsMatchIn(to) || (!to.contains('@') && !to.contains('.'))) {
+                    reply(Json.reply(false))
+                } else {
+                    pick(Pick(Pick.Kind.XMPP_FILE, args, reply))
+                }
+            }
+            // Mobile only.
+            "app:backState" -> {
+                canGoBack = args.opt("canGoBack") == true
+                reply(Json.reply(true))
+            }
+            "app:systemBars" -> {
+                val color = args.opt("color") as? String
+                val dark = args.opt("dark")
+                if (color == null || !COLOR.matches(color) || dark !is Boolean) {
+                    reply(Json.reply(false))
+                } else {
+                    val c = 0xFF000000.toInt() or color.substring(1).toInt(16)
+                    systemBars = dark to c
+                    main.post { activity?.applySystemBars() }
+                    reply(Json.reply(true))
+                }
+            }
+            else -> reply(Json.reply(false))
+        }
+    }
+
+    private fun parseOr(json: String, fallback: String): JavaOnlyMap = try {
+        Json.toBridgeMap(JSONObject(json))
+    } catch (_: Exception) {
+        Json.toBridgeMap(JSONObject(fallback))
+    }
+
+    private fun clip(v: Any?, n: Int): String =
+        if (v is String) CONTROL.replace(v, " ").take(n) else ""
+
+    private fun notify(a: JSONObject): Boolean {
+        val platform = when (a.opt("platform")) {
+            "spacebar" -> "spacebar"
+            "xmpp" -> "xmpp"
+            else -> null
+        }
+        val title = clip(a.opt("title"), 120)
+        val target = clip(a.opt("target"), 400)
+        if (preview.isNotEmpty() || platform == null || title.isEmpty() || target.isEmpty() || foreground) return false
+        return notifier.show(platform, title, clip(a.opt("body"), 300), target)
+    }
+
+    private fun copyText(a: JSONObject): Boolean {
+        val text = a.opt("text") as? String ?: ""
+        if (text.isEmpty() || text.length > 2000) return false
+        return try {
+            val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Arkta", text))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Open an attachment link in the browser: https only. */
+    private fun openUrl(a: JSONObject): Boolean {
+        val url = a.opt("url") as? String ?: ""
+        if (url.isEmpty() || url.length > 2000) return false
+        val ok = try {
+            val u = URI(url)
+            u.scheme.equals("https", ignoreCase = true) && !u.host.isNullOrEmpty()
+        } catch (_: Exception) {
+            false
+        }
+        if (!ok) return false
+        return try {
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(i)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---- file pickers -----------------------------------------------------------
+
+    class Pick(val kind: Kind, val args: JSONObject, val callback: (JavaOnlyMap) -> Unit) {
+        enum class Kind { AVATAR, SB_FILE, XMPP_FILE }
+
+        val mimeTypes: Array<String>
+            get() = if (kind == Kind.AVATAR) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp") else arrayOf("*/*")
+    }
+
+    private fun pick(p: Pick) {
+        main.post {
+            val a = activity
+            if (a == null || pendingPick != null) {
+                p.callback(Json.reply(false))
+                return@post
+            }
+            pendingPick = p
+            if (!a.launchPicker(p.mimeTypes)) {
+                pendingPick = null
+                p.callback(Json.reply(false))
+            }
+        }
+    }
+
+    /** The picker's result (main thread). */
+    fun onPicked(uri: Uri?) {
+        val p = pendingPick ?: return
+        pendingPick = null
+        if (uri == null) {
+            p.callback(Json.reply(false, "canceled" to true))
+            return
+        }
+        io.execute { finishPick(p, uri) }
+    }
+
+    private fun finishPick(p: Pick, uri: Uri) {
+        val limit = when (p.kind) {
+            Pick.Kind.AVATAR -> AVATAR_LIMIT
+            Pick.Kind.SB_FILE -> SB_FILE_LIMIT
+            Pick.Kind.XMPP_FILE -> XMPP_FILE_LIMIT
+        }
+        val copied = when (val r = files.copyIn(uri, limit)) {
+            is OutgoingFiles.Result.TooBig -> {
+                p.callback(Json.reply(false, "tooBig" to true))
+                return
+            }
+            is OutgoingFiles.Result.Failed -> {
+                p.callback(Json.reply(false))
+                return
+            }
+            is OutgoingFiles.Result.Ok -> r
+        }
+        val a = p.args
+        fun str(k: String): String? = a.opt(k) as? String
+        val cmd = JSONObject()
+        when (p.kind) {
+            Pick.Kind.AVATAR -> {
+                cmd.put("type", "set_avatar").put("path", copied.file.absolutePath)
+                p.callback(Json.reply(backend.send(cmd.toString())))
+                return
+            }
+            Pick.Kind.SB_FILE -> {
+                cmd.put("type", "sb_send_file")
+                    .put("channel_id", str("channel_id"))
+                    .put("path", copied.file.absolutePath)
+                    .put("body", (str("body") ?: "").take(4000))
+                str("client_id")?.let { cmd.put("client_id", it) }
+                val reply = str("reply_to")
+                if (reply != null && DIGITS_20.matches(reply)) cmd.put("reply_to", reply)
+            }
+            Pick.Kind.XMPP_FILE -> {
+                cmd.put("type", "send_file")
+                    .put("to", str("to"))
+                    .put("room", a.opt("room") == true)
+                    .put("path", copied.file.absolutePath)
+                    .put("body", (str("body") ?: "").take(4000))
+                str("client_id")?.let { cmd.put("client_id", it) }
+            }
+        }
+        val ok = backend.send(cmd.toString())
+        p.callback(Json.reply(ok, "filename" to copied.file.name, "size" to copied.size.toDouble()))
+    }
+}

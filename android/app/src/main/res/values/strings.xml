@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Arkta</string>
+    <string name="channel_messages">Messages</string>
+    <string name="channel_messages_desc">Direct messages and mentions</string>
+</resources>

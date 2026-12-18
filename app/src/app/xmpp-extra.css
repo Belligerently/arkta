@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 The Arkta contributors */
+
+/* XMPP sidebar additions (kept apart from App.css; imported next to it in App.tsx). */
+
+/* A collapsed section with unread conversations inside reads brighter. */
+.SectionTitle-unread { color: var(--text-2); font-weight: 650; }
+/* Pings hidden inside a collapsed section. */
+.SectionPings { margin-left: 6px; }
+
+/* Directory error with a retry button. */
+.DirError { display: flex; flex-direction: column; align-items: flex-start; padding: 14px 4px; }
+.DirErrorText { color: var(--text-2); font-size: 13px; line-height: 19px; margin-bottom: 10px; }
+
+/* Server history ("Load earlier messages") at the top of a conversation. */
+.XHistTop { display: flex; flex-direction: column; padding: 14px 20px 4px 20px; }
+/* Contact details: rename. */
+.XRenameRow { display: flex; flex-direction: column; margin-top: 8px; }
+.XRenameSave { display: flex; flex-direction: row; margin-top: 8px; }
+/* Account menu: status message. */
+.XStatusField { display: flex; flex-direction: column; padding: 2px 8px 6px 8px; }
+/* Corrections and replies. The tools sit beside the bubble; their padding keeps
+   the pointer inside while it crosses from the bubble to them. */
+.XBubbleWrap { position: relative; display: flex; flex-direction: column; }
+.XBubbleWrap-own { align-items: flex-end; }
+.XTools { position: absolute; top: 2px; display: flex; flex-direction: row; justify-content: center; }
+.XToolsPill { display: flex; flex-direction: row; align-items: center; height: 32px; padding: 0px 3px; border-radius: 9px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 2px 8px var(--shadow-soft); }
+.XQuote { display: flex; flex-direction: column; padding: 4px 9px 5px 9px; margin: 1px 0px 6px 0px; border-radius: 6px; border-left-width: 3px; border-left-style: solid; cursor: pointer; }
+.XQuote-in { border-left-color: var(--signal); background-color: var(--sunken); }
+.XQuote-own { border-left-color: var(--on-ink); opacity: 0.8; }
+.XQuoteName { font-size: 11.5px; font-weight: 700; line-height: 16px; }
+.XQuoteName-in { color: var(--text); }
+.XQuoteName-own { color: var(--on-ink); }
+.XQuoteText { font-size: 12px; line-height: 16px; }
+.XQuoteText-in { color: var(--text-2); }
+.XQuoteText-own { color: var(--on-ink); }
+.XEdited { font-size: 10.5px; }
+.XEdited-in { color: var(--text-3); }
+.XEdited-own { color: var(--on-ink); opacity: 0.65; }
+.XBubble-flash { border-width: 2px; border-style: solid; border-color: var(--signal); }
+
+/* Shared files and pictures (XEP-0363 / XEP-0066), under the bubble. */
+.XFileWrap { display: flex; flex-direction: column; border-radius: var(--r-field); }
+.XMedia { width: 280px; height: 190px; }
+.XLoadImg { max-width: 320px; }
+.XLoadText { color: var(--signal); font-size: 11.5px; font-weight: 600; margin-left: 10px; }
+/* Deleted for everyone (XEP-0424). */
+.XBubble-deleted { background-color: transparent; border-width: 1px; border-style: dashed; border-color: var(--line-strong); }
+.XDeleted { font-size: 12.5px; font-style: italic; color: var(--text-3); }
+/* Find in conversation. */
+.XSearchBar { display: flex; flex-direction: row; align-items: center; padding: 6px 12px 6px 16px; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: var(--line); }
+.XSearchField { flex: 1; display: flex; flex-direction: column; margin-right: 10px; }
+.XSearchCount { width: 84px; color: var(--text-2); font-size: 11.5px; font-family: Menlo; text-align: right; margin-right: 6px; }
+/* Room details: an occupant's actions, invite and topic. */
+.XMemberWrap { display: flex; flex-direction: column; }
+.XMemberActs { display: flex; flex-direction: row; flex-wrap: wrap; padding: 2px 8px 8px 38px; }
+.XMemberAct { color: var(--signal); font-size: 12px; font-weight: 650; margin: 2px 14px 2px 0px; cursor: pointer; }
+.XMemberAct-danger { color: var(--danger); }
+.XPanelRow { display: flex; flex-direction: row; align-items: center; margin-top: 8px; }
+.XPanelField { flex: 1; display: flex; flex-direction: column; margin-right: 8px; }
+.XPanelGap { margin-top: 14px; }

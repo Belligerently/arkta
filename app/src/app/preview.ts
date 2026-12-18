@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+// DEV-ONLY design harness. Used only when the host is started with
+// ARKTA_UI_PREVIEW=chat|room|… ; it renders fixture data so the layout can be
+// reviewed without an account. In preview mode the UI sends no commands at all;
+// lookups and directory listings below are canned answers.
+// The fixtures use the reserved `.example` domain.
+
+import placeholder from '@assets/placeholder.png?inline';
+import { initialState, type Msg, type State } from './model';
+import type { AddressInfo, BackendEvent, Command, DirectoryItem, SbChannel, SbGuild, SbListEntry, SbMember, SbRole, SbUser } from './xmpp';
+import { HOME, sbInitial, type SbMsg, type SbState } from './sbmodel';
+
+const MIN = 60000;
+const SERVICE = 'conference.arkta.example';
+
+function msgs(base: number, list: [string, boolean, string, number][]): Msg[] {
+  return list.map(([sender, own, body, offset], i) => ({
+    key: `p-${base}-${i}`,
+    sender,
+    own,
+    body,
+    ts: base + offset * MIN,
+    status: own ? 'sent' : 'received',
+  }));
+}
+
+/** Canned `address_info` answers for the join sheet in preview mode. */
+export function previewResolve(jid: string, request_id: string): AddressInfo {
+  const base = { request_id, jid };
+  const flags = { password_protected: false, members_only: false, moderated: false, persistent: true, public: true, nonanonymous: false };
+  if (jid === `plan@${SERVICE}`)
+    return {
+      ...base,
+      kind: 'room',
+      room: { ...flags, name: 'Planning', description: 'Roadmap, release dates and who is doing what.', occupants: 8, members_only: true, nonanonymous: true },
+    };
+  if (jid === `ops@${SERVICE}`)
+    return { ...base, kind: 'room', room: { ...flags, name: 'Ops', description: 'Pager rotation and incident chatter.', occupants: 3, password_protected: true } };
+  if (jid.endsWith(`@${SERVICE}`)) return { ...base, kind: 'new_room', room: null };
+  if (jid.endsWith('@arkta.example')) return { ...base, kind: 'account', room: null };
+  return { ...base, kind: 'unknown', room: null, note: 'The server did not answer in time.' };
+}
+
+export function previewDirectory(service: string): DirectoryItem[] {
+  if (service !== SERVICE) return [];
+  return [
+    { room: `lounge@${SERVICE}`, name: 'Lounge' },
+    { room: `plan@${SERVICE}`, name: 'Planning' },
+    { room: `ops@${SERVICE}`, name: 'Ops' },
+    { room: `design-review@${SERVICE}`, name: 'Design review' },
+    { room: `books@${SERVICE}`, name: 'Book club' },
+    { room: `random@${SERVICE}`, name: null },
+  ];
+}
+
+/**
+ * XMPP fixtures. Flags in `which`: `login`, `chat`, `room`, `joining`, `joinerr`,
+ * `invite`, plus `xtyping` (Theo is typing), `xaway` (your status set to
+ * Away with a message), `xreply` / `xedit` (the reply or edit bar open),
+ * `xtools` (the hover tools on your last message). Always shown: a reply and
+ * an edited message in Theo's chat and the Lounge. Always shown: a delivered tick on your last message to
+ * Theo, a pending contact request (Lena), and "Load earlier messages".
+ */
+export function previewState(which: string): State {
+  const now = Date.now();
+  const today = now - 50 * MIN;
+  const yesterday = now - 26 * 60 * MIN;
+  const me = 'mara@arkta.example/desktop';
+  const theo = 'theo@arkta.example';
+  const priya = 'priya@arkta.example';
+  const lounge = `lounge@${SERVICE}`;
+  const design = `design-review@${SERVICE}`;
+  const ops = `ops@${SERVICE}`;
+
+  const s: State = {
+    ...initialState,
+    conn: 'online',
+    myJid: me,
+    signedIn: !which.includes('login'),
+    backendVersion: 'preview',
+    contacts: [
+      { jid: theo, name: 'Theo Lindqvist', subscription: 'both' },
+      { jid: priya, name: 'Priya Raman', subscription: 'both' },
+      { jid: 'jonas@arkta.example', name: 'Jonas Weber', subscription: 'both' },
+      { jid: 'ana@arkta.example', name: 'Ana Sousa', subscription: 'both' },
+      // Asked to add; she hasn't answered yet.
+      { jid: 'lena@arkta.example', name: 'Lena Fischer', subscription: 'none', pending: true },
+    ],
+    myShow: which.includes('xaway') ? 'away' : 'online',
+    myStatus: which.includes('xaway') ? 'Back at 3' : null,
+    typing: which.includes('xtyping') ? { [theo]: now + 600_000 } : {},
+    presence: {
+      [theo]: { show: 'online', status: 'Writing release notes' },
+      [priya]: { show: 'away', status: 'Back after lunch' },
+      'jonas@arkta.example': { show: 'dnd', status: 'Heads down' },
+    },
+    avatars: { [priya]: placeholder, [`${lounge}/ana`]: placeholder },
+    chats: {
+      [theo]: {
+        kind: 'dm',
+        unread: 0,
+        mentions: 0,
+        messages: msgs(today, [
+          [theo, false, 'Morning. Did the staging deploy go through?', 0],
+          [theo, false, 'The health check was flapping a bit last night.', 1],
+          [me.split('/')[0], true, 'It did. I bumped the timeout and it has been green since 7.', 6],
+          [me.split('/')[0], true, 'I will keep an eye on it this afternoon.', 7],
+          [theo, false, 'Thanks. Lunch at the usual place?', 31],
+          [me.split('/')[0], true, 'Sounds good, 12:30.\nI will book the table.', 33],
+        ])
+          .map((m, i) => ({ ...m, id: m.id ?? `p-theo-${i}` }))
+          .map((m, i, all) =>
+            i === all.length - 1
+              ? { ...m, status: 'delivered' as const, id: 'p-delivered', reply: { id: all[4].id!, to: theo } }
+              : i === 3
+                ? { ...m, edited: true }
+                : m
+          ),
+        // Older messages are on the server: "Load earlier messages" shows.
+        history: { loading: false, complete: false, oldest: null },
+      },
+      [priya]: {
+        kind: 'dm',
+        unread: 2,
+        mentions: 2,
+        messages: msgs(yesterday, [
+          [priya, false, 'Can you review the onboarding copy when you get a minute?', 0],
+          [priya, false, 'No rush, end of week is fine.', 2],
+        ]),
+      },
+      [lounge]: {
+        kind: 'room',
+        unread: 3,
+        // Three new, one naming you.
+        mentions: 1,
+        messages: [
+          ...msgs(yesterday, [
+            ['jonas', false, 'Reminder: retro moved to tomorrow, 4pm.', 0],
+          ]).map((m) => ({ ...m, delayed: true })),
+          ...msgs(today, [
+            ['jonas', false, 'Who is around for the retro at 4?', 2],
+            ['ana', false, 'Me. I will bring the board.', 4],
+          ]).map((m, i) => (i === 0 ? { ...m, id: 'p-retro', sid: 'p-retro-sid' } : { ...m, reply: { id: 'p-retro-sid', to: `${lounge}/jonas` } })),
+          ...msgs(today, [
+            ['ana', false, 'The digital one, before anyone asks.', 4.5],
+            ['mara', true, 'Count me in. I will share the link before we start.', 9],
+            ['theo', false, 'Running 5 minutes late, start without me', 20],
+          ]).map((m) => ({ ...m, key: `${m.key}b` })),
+        ],
+      },
+      [design]: { kind: 'room', unread: 0, mentions: 0, messages: [] },
+      [ops]: { kind: 'room', unread: 0, mentions: 0, messages: [] },
+    },
+    rooms: {
+      [lounge]: {
+        status: 'joined',
+        nick: 'mara',
+        name: 'Lounge',
+        subject: 'Team chatter. Retro today at 4pm.',
+        info: {
+          name: 'Lounge',
+          description: 'Everyday chat for the team. Off-topic welcome.',
+          occupants: 5,
+          password_protected: false,
+          members_only: true,
+          moderated: false,
+          persistent: true,
+          public: true,
+          nonanonymous: true,
+        },
+        occupants: {
+          mara: { nick: 'mara', role: 'participant', affiliation: 'member', isSelf: true },
+          jonas: { nick: 'jonas', role: 'moderator', affiliation: 'owner', isSelf: false },
+          ana: { nick: 'ana', role: 'participant', affiliation: 'member', isSelf: false },
+          theo: { nick: 'theo', role: 'participant', affiliation: 'admin', isSelf: false },
+          guest42: { nick: 'guest42', role: 'visitor', affiliation: 'none', isSelf: false },
+        },
+      },
+      [design]: { status: which.includes('joining') ? 'joining' : 'idle', nick: 'mara', name: 'Design review', occupants: {} },
+      [ops]: {
+        status: 'error',
+        nick: 'mara',
+        name: 'Ops',
+        occupants: {},
+        error: 'Your nickname is already in use in this room. Choose another nickname.',
+        errorCondition: 'conflict',
+      },
+    },
+    bookmarks: [
+      { room: lounge, name: 'Lounge', nick: 'mara', autojoin: true },
+      { room: design, name: 'Design review', nick: 'mara', autojoin: false },
+    ],
+    roomServices: [SERVICE],
+    invites: which.includes('invite') ? [{ room: `plan@${SERVICE}`, from: theo, reason: 'Roadmap sync on Thursday' }] : [],
+    active: which.includes('room') ? lounge : which.includes('chat') ? theo : which.includes('joinerr') ? ops : which.includes('joining') ? design : null,
+  };
+  return withFeatureFixtures(s, which, { now, me: me.split('/')[0], theo, lounge });
+}
+
+/**
+ * Second-round XMPP features, by flag: `xfile` (a shared PDF and your upload in
+ * progress), `ximg` (a picture from Theo's server, and one from elsewhere that
+ * waits for a click), `xreact` (reactions), `xretract` (a deleted message),
+ * `xpm` (a private conversation with a room occupant), `xmod` (you moderate the
+ * Lounge; one member's actions open). `xsearch` and `xpick` are read by the
+ * conversation itself.
+ */
+function withFeatureFixtures(s: State, which: string, f: { now: number; me: string; theo: string; lounge: string }): State {
+  const theoChat = s.chats[f.theo];
+  let theoMsgs = theoChat.messages.slice();
+  const extra: Msg[] = [];
+  const media: Record<string, string | null> = {};
+  if (which.includes('xfile')) {
+    extra.push(
+      { key: 'p-file-in', sender: f.theo, own: false, body: 'https://upload.arkta.example/f/7Qk/release-notes.pdf', ts: f.now - 6 * MIN, status: 'received', id: 'p-file-in', attachment: { url: 'https://upload.arkta.example/f/7Qk/release-notes.pdf', name: 'release-notes.pdf', mime: 'application/pdf', size: 48213 } },
+      { key: 'p-file-up', sender: f.me, own: true, body: '', ts: f.now - 1 * MIN, status: 'pending', attachment: { url: '', name: 'timeline-q3.key', size: 2412000 } }
+    );
+  }
+  if (which.includes('ximg')) {
+    const pic = 'https://upload.arkta.example/f/2Hb/whiteboard.png';
+    media[pic] = placeholder;
+    extra.push(
+      { key: 'p-img-in', sender: f.theo, own: false, body: pic, ts: f.now - 5 * MIN, status: 'received', id: 'p-img-in', attachment: { url: pic, name: 'whiteboard.png', mime: 'image/png' } },
+      { key: 'p-img-far', sender: f.theo, own: false, body: 'https://media.elsewhere.example/cat.gif', ts: f.now - 4 * MIN, status: 'received', id: 'p-img-far', attachment: { url: 'https://media.elsewhere.example/cat.gif', name: 'cat.gif', mime: 'image/gif' } }
+    );
+  }
+  if (which.includes('xreact')) {
+    theoMsgs = theoMsgs.map((m, i) => (i === 4 ? { ...m, reactions: { [f.theo]: ['👍'], [f.me]: ['👍', '🎉'] } } : i === 2 ? { ...m, reactions: { [f.theo]: ['❤️'] } } : m));
+  }
+  if (which.includes('xretract')) {
+    theoMsgs = theoMsgs.map((m, i) => (i === 1 ? { ...m, retracted: true, body: '' } : m));
+  }
+  let n: State = { ...s, media: { ...s.media, ...media }, chats: { ...s.chats, [f.theo]: { ...theoChat, messages: [...theoMsgs, ...extra].sort((a, b) => a.ts - b.ts) } } };
+  if (which.includes('xreact')) {
+    const l = n.chats[f.lounge];
+    n = { ...n, chats: { ...n.chats, [f.lounge]: { ...l, messages: l.messages.map((m) => (m.sid === 'p-retro-sid' ? { ...m, reactions: { ana: ['🙋'], mara: ['🙋'], theo: ['⏰'] } } : m)) } } };
+  }
+  if (which.includes('xpm')) {
+    const pm = `${f.lounge}/ana`;
+    n = {
+      ...n,
+      chats: {
+        ...n.chats,
+        [pm]: {
+          kind: 'dm',
+          unread: 0,
+          mentions: 0,
+          messages: msgs(f.now - 12 * MIN, [
+            [pm, false, 'Quick one before the retro: can I pair with you on the board?', 0],
+            [f.me, true, 'Sure, ping me at 3:45.', 2],
+          ]).map((m, i) => ({ ...m, id: `p-pm-${i}` })),
+        },
+      },
+      active: pm,
+    };
+  }
+  if (which.includes('xmod')) {
+    const r = n.rooms[f.lounge];
+    n = {
+      ...n,
+      rooms: {
+        ...n.rooms,
+        [f.lounge]: {
+          ...r,
+          occupants: {
+            ...r.occupants,
+            mara: { nick: 'mara', role: 'moderator', affiliation: 'admin', isSelf: true },
+            guest42: { nick: 'guest42', jid: 'guest42@elsewhere.example', role: 'participant', affiliation: 'none', isSelf: false },
+          },
+        },
+      },
+    };
+  }
+  return n;
+}
+
+export { previewSbAnswer, previewSbState } from './sbpreview';

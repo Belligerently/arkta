@@ -1,0 +1,729 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+// Thin typed wrapper over the documented Lynxtron bridge:
+//   UI -> host : NativeModules.bridge.call(name, params, cb)  (lynxBridge.handle on host)
+//   host -> UI : GlobalEventEmitter listener                    (LynxWindow.sendGlobalEvent)
+
+export type ConnState = 'disconnected' | 'connecting' | 'online' | 'reconnecting';
+
+export interface Contact {
+  jid: string;
+  name?: string | null;
+  subscription: string;
+  /** We asked to see their presence; they haven't answered yet. */
+  pending?: boolean;
+}
+
+/** Your own availability (XMPP). */
+export type MyShow = 'online' | 'away' | 'xa' | 'dnd';
+
+/** One archived message (XEP-0313). */
+export interface HistoryItem {
+  /** Archive id (page further back with it). */
+  id: string;
+  msg_id?: string | null;
+  /** DMs: bare JID. Rooms: nick. */
+  sender: string;
+  own: boolean;
+  body: string;
+  timestamp: number;
+  /** A correction (XEP-0308) of the message with this id. */
+  replace?: string | null;
+  reply?: ReplyRef | null;
+  attachment?: XAttachment | null;
+}
+
+/** A message saved on this computer (XMPP history kept between sessions). */
+export interface SavedMsg {
+  id?: string | null;
+  /** Server archive id, when known. */
+  aid?: string | null;
+  /** Rooms: the id the room gave it. */
+  sid?: string | null;
+  occ?: string | null;
+  /** DMs: bare JID (or an occupant's full JID). Rooms: nick. */
+  sender: string;
+  own: boolean;
+  body: string;
+  ts: number;
+  edited?: boolean;
+  retracted?: boolean;
+  reply?: ReplyRef | null;
+  attachment?: XAttachment | null;
+  /** Reactions by sender. */
+  reactions?: Record<string, string[]>;
+}
+
+/** What a message replies to (XEP-0461): rooms use the id the room gave it. */
+export interface ReplyRef {
+  id: string;
+  /** The author: bare JID (DMs) or `room@service/nick`. */
+  to?: string | null;
+}
+
+/** A reply as sent: the quote goes out as a fallback for clients without replies. */
+export interface ReplyTo extends ReplyRef {
+  quote?: string | null;
+}
+
+export type Show = 'online' | 'chat' | 'away' | 'xa' | 'dnd' | 'offline';
+export type RoomStatus = 'joining' | 'joined' | 'left' | 'error';
+
+export interface Bookmark {
+  room: string;
+  name?: string | null;
+  nick?: string | null;
+  autojoin: boolean;
+}
+
+export interface RoomInfo {
+  name?: string | null;
+  description?: string | null;
+  occupants?: number | null;
+  password_protected: boolean;
+  members_only: boolean;
+  moderated: boolean;
+  persistent: boolean;
+  public: boolean;
+  nonanonymous: boolean;
+  /** The room keeps a server archive (XEP-0313). */
+  archived?: boolean;
+}
+
+export type AddressKind = 'account' | 'room' | 'new_room' | 'unknown';
+
+export interface AddressInfo {
+  request_id: string;
+  jid: string;
+  kind: AddressKind;
+  room?: RoomInfo | null;
+  note?: string | null;
+}
+
+export interface DirectoryItem {
+  room: string;
+  name?: string | null;
+}
+
+// ---- Spacebar (Discord-compatible) ----
+export type Platform = 'xmpp' | 'spacebar';
+
+export interface SbUser {
+  id: string;
+  username: string;
+  display_name?: string | null;
+  avatar?: string | null;
+  /** "1234"; null (or "0") when the instance has none. */
+  discriminator?: string | null;
+}
+
+/** 1 friend, 2 blocked, 3 incoming request, 4 outgoing request. */
+export interface SbRelationship {
+  id: string;
+  kind: number;
+  user?: SbUser | null;
+  nickname?: string | null;
+}
+
+export interface SbAttachment {
+  id?: string;
+  filename: string;
+  size: number;
+  url?: string | null;
+  content_type?: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface SbReaction {
+  /** Unicode emoji, or a custom emoji's name. */
+  emoji: string;
+  emoji_id?: string | null;
+  count: number;
+  me: boolean;
+}
+
+export interface SbPollAnswer {
+  id: string;
+  text: string;
+  count: number;
+  me: boolean;
+}
+
+export interface SbPoll {
+  question: string;
+  answers: SbPollAnswer[];
+  multi?: boolean;
+  expires?: number | null;
+  finalized?: boolean;
+}
+
+/** kind: 0 text, 1 DM, 2 voice, 3 group DM, 4 category, 5 announcements. */
+export interface SbChannel {
+  id: string;
+  guild_id?: string | null;
+  kind: number;
+  name?: string | null;
+  topic?: string | null;
+  position: number;
+  parent_id?: string | null;
+  recipients: SbUser[];
+  last_message_id?: string | null;
+  /** Applied in order. kind 0 role, 1 member. Bitfields are decimal strings. */
+  overwrites?: SbOverwrite[];
+  /** A thread that was archived. */
+  archived?: boolean;
+  /** Who started a thread. */
+  owner_id?: string | null;
+}
+
+export interface SbOverwrite {
+  id: string;
+  kind: number;
+  allow: string;
+  deny: string;
+}
+
+export interface SbRole {
+  id: string;
+  name: string;
+  /** 0xRRGGBB, 0 = none. */
+  color: number;
+  position: number;
+  hoist: boolean;
+  permissions: string;
+}
+
+export interface SbMember {
+  guild_id: string;
+  user: SbUser;
+  nick?: string | null;
+  /** Without @everyone. */
+  roles: string[];
+  joined_at?: string | null;
+  timed_out_until?: number | null;
+}
+
+export interface SbListEntry {
+  group: string;
+  member: SbMember;
+  /** online | idle | dnd | offline */
+  status: string;
+  /** Custom status or activity text. */
+  activity?: string | null;
+}
+
+export interface SbGuild {
+  id: string;
+  name: string;
+  icon?: string | null;
+  /** null on updates that don't carry channels. */
+  channels?: SbChannel[] | null;
+  banner?: string | null;
+  description?: string | null;
+  owner_id?: string | null;
+  /** Highest first; null on updates that don't carry roles. */
+  roles?: SbRole[] | null;
+  member_count?: number | null;
+  /** Custom emoji; null on updates that don't carry them. */
+  emojis?: SbEmoji[] | null;
+}
+
+/** A guild's custom emoji (image: `cdn/emojis/<id>.png`, `.gif` when animated). */
+export interface SbEmoji {
+  id: string;
+  name: string;
+  animated: boolean;
+}
+
+/** A file shared over XMPP (its https link). */
+export interface XAttachment {
+  url: string;
+  name?: string | null;
+  mime?: string | null;
+  size?: number | null;
+}
+
+export interface SbEmbed {
+  color?: number | null;
+  author?: string | null;
+  title?: string | null;
+  url?: string | null;
+  description?: string | null;
+  fields: { name: string; value: string }[];
+  footer?: string | null;
+  media: boolean;
+  /** Image or thumbnail URL (fetched only from the instance's hosts and GIF services). */
+  image?: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface SbReply {
+  id?: string | null;
+  author?: SbUser | null;
+  content: string;
+}
+
+export interface SbProfile {
+  user_id: string;
+  guild_id?: string | null;
+  user: SbUser;
+  bio: string;
+  pronouns?: string | null;
+  banner?: string | null;
+  accent_color?: number | null;
+  member?: SbMember | null;
+}
+
+export interface SbMessage {
+  id: string;
+  channel_id: string;
+  guild_id?: string | null;
+  author: SbUser;
+  content: string;
+  timestamp: number;
+  edited: boolean;
+  attachments: SbAttachment[];
+  own: boolean;
+  /** 0 default, 19 reply, 7 join, 6 pin, … */
+  kind?: number;
+  embeds?: SbEmbed[];
+  stickers?: string[];
+  reply?: SbReply | null;
+  forwarded?: boolean;
+  poll?: SbPoll | null;
+  mentions?: SbUser[];
+  reactions?: SbReaction[];
+  /** The thread started from this message. */
+  thread?: { id: string; name: string } | null;
+  flags?: number;
+  /** The server pinged @everyone/@here (only when the author may). */
+  mention_everyone?: boolean;
+  /** Roles the server pinged. */
+  mention_roles?: string[];
+  pinned?: boolean;
+}
+
+/** Where you last read a channel (synced across devices). */
+export interface SbReadState {
+  channel_id: string;
+  last_read?: string | null;
+  mentions: number;
+}
+
+export type SbEvent =
+  | { type: 'sb_progress'; step: string }
+  | { type: 'sb_state'; state: ConnState; user?: SbUser | null; instance?: string | null }
+  | { type: 'sb_mfa_required' }
+  | { type: 'sb_token_saved'; instance: string; login: string; saved: boolean }
+  | { type: 'sb_ready'; user: SbUser; guilds: SbGuild[]; dms: SbChannel[]; members?: SbMember[]; relationships?: SbRelationship[]; read_states?: SbReadState[] }
+  /** A channel was marked read (here or on another device). */
+  | { type: 'sb_ack'; channel_id: string; message_id: string }
+  | { type: 'sb_pins'; channel_id: string; messages: SbMessage[] }
+  | { type: 'sb_pins_changed'; channel_id: string }
+  | { type: 'sb_search'; guild_id: string; query: string; offset: number; total: number; messages: SbMessage[]; error?: string | null }
+  | { type: 'media'; key: string; data?: string | null }
+  | { type: 'reactions'; chat: string; sender: string; id: string; emojis: string[]; own: boolean }
+  | { type: 'retracted'; chat: string; sender: string; id: string; own: boolean; occupant_id?: string | null }
+  | { type: 'cached'; jid: string; room: boolean; messages: SavedMsg[] }
+  /** Host: a desktop notification was clicked; open what it was about. */
+  | { type: 'notification_click'; platform: 'xmpp' | 'spacebar'; target: string }
+  | { type: 'sb_relationship'; relationship: SbRelationship }
+  | { type: 'sb_relationship_removed'; user_id: string }
+  | { type: 'sb_reaction'; channel_id: string; message_id: string; emoji: string; emoji_id?: string | null; user_id: string; add: boolean; me: boolean }
+  | { type: 'sb_reactions_cleared'; channel_id: string; message_id: string; emoji?: string | null }
+  | { type: 'sb_typing'; channel_id: string; user_id: string; user?: SbUser | null }
+  | { type: 'sb_poll_vote'; channel_id: string; message_id: string; answer_id: string; user_id: string; add: boolean; me: boolean }
+  | { type: 'sb_guild_joined'; guild_id: string }
+  | { type: 'sb_thread_opened'; channel_id: string }
+  | { type: 'sb_member'; member: SbMember }
+  | {
+      type: 'sb_member_list';
+      guild_id: string;
+      /** First position covered; 0 replaces the list, later pages add to it. */
+      start?: number;
+      groups: { id: string; count: number }[];
+      entries: SbListEntry[];
+      member_count: number;
+      online_count: number;
+    }
+  | { type: 'sb_presence'; user_id: string; status: string; activity?: string | null }
+  | { type: 'sb_role'; guild_id: string; role: SbRole }
+  | { type: 'sb_role_removed'; guild_id: string; role_id: string }
+  | ({ type: 'sb_profile' } & SbProfile)
+  | { type: 'sb_invite'; channel_id: string; code: string; expires_at?: string | null }
+  | { type: 'sb_dm_opened'; channel: SbChannel }
+  | { type: 'sb_guild'; guild: SbGuild }
+  | { type: 'sb_guild_removed'; guild_id: string }
+  | { type: 'sb_channel'; channel: SbChannel }
+  | { type: 'sb_channel_removed'; channel_id: string; guild_id?: string | null }
+  | { type: 'sb_message'; message: SbMessage; client_id?: string | null }
+  | { type: 'sb_message_edited'; channel_id: string; id: string; content: string }
+  | { type: 'sb_message_deleted'; channel_id: string; id: string }
+  /** A changed message; patch it only if already present (never counts as new). */
+  | { type: 'sb_message_updated'; message: SbMessage }
+  | { type: 'sb_user_updated'; user: SbUser }
+  | { type: 'sb_member_removed'; guild_id: string; user_id: string }
+  | { type: 'sb_recipient'; channel_id: string; user: SbUser; add: boolean }
+  | { type: 'sb_history'; channel_id: string; before?: string | null; around?: string | null; messages: SbMessage[]; complete: boolean }
+  | { type: 'sb_avatar'; key: string; data?: string | null };
+
+export type BackendEvent =
+  | SbEvent
+  | { type: 'ready'; version: string }
+  | { type: 'pong'; version: string }
+  | { type: 'connection_state'; state: ConnState; jid?: string }
+  | { type: 'login_progress'; step: string }
+  | { type: 'password_saved'; jid: string; saved: boolean }
+  /** `timestamp` is the send time (XEP-0203) when `delayed`, else arrival. */
+  /** `own`: you sent it from another device (a carbon); `from` is then who it went to. */
+  | {
+      type: 'message_received';
+      id?: string | null;
+      from: string;
+      body: string;
+      timestamp: number;
+      delayed?: boolean;
+      own?: boolean;
+      carbon?: boolean;
+      replace?: string | null;
+      reply?: ReplyRef | null;
+      attachment?: XAttachment | null;
+      /** A private message from a room occupant: `from` is `room@service/nick`. */
+      muc_pm?: boolean;
+    }
+  | { type: 'chat_state'; from: string; state: 'active' | 'composing' | 'paused' | 'inactive' | 'gone' }
+  | { type: 'message_delivered'; from: string; id: string }
+  | { type: 'own_presence'; show: MyShow; status?: string | null }
+  | { type: 'history'; jid: string; before?: string | null; messages: HistoryItem[]; complete: boolean; room?: boolean; error?: string | null }
+  | { type: 'message_sent'; id: string; client_id?: string | null; to: string; body: string; timestamp: number; attachment?: XAttachment | null; replace?: string | null; reply?: ReplyRef | null }
+  | { type: 'contacts'; items: Contact[] }
+  | { type: 'presence'; jid: string; show: Show; status?: string | null }
+  | { type: 'avatar'; jid: string; data?: string | null }
+  | { type: 'room_state'; room: string; state: RoomStatus; nick?: string | null; name?: string | null }
+  | {
+      type: 'occupant';
+      room: string;
+      nick: string;
+      jid?: string | null;
+      role: string;
+      affiliation: string;
+      available: boolean;
+      is_self: boolean;
+    }
+  | {
+      type: 'room_message';
+      room: string;
+      nick: string;
+      body: string;
+      id?: string | null;
+      client_id?: string | null;
+      timestamp: number;
+      own: boolean;
+      delayed: boolean;
+      /** The room's id for it (XEP-0359). */
+      sid?: string | null;
+      /** The sender's stable id in the room (XEP-0421). */
+      occupant_id?: string | null;
+      replace?: string | null;
+      reply?: ReplyRef | null;
+      attachment?: XAttachment | null;
+    }
+  | { type: 'room_subject'; room: string; subject: string; nick?: string | null }
+  | { type: 'bookmarks'; items: Bookmark[] }
+  | ({ type: 'address_info' } & AddressInfo)
+  | { type: 'room_services'; services: string[] }
+  /** `error` set (and `items` empty) when the list could not be fetched. */
+  | { type: 'room_directory'; service: string; items: DirectoryItem[]; error?: string | null }
+  /** Someone asks to see our presence (a contact request). */
+  | { type: 'subscription_request'; jid: string; status?: string | null }
+  | { type: 'room_info'; room: string; info: RoomInfo }
+  | { type: 'room_invite'; room: string; from: string; reason?: string | null; password?: string | null }
+  | {
+      type: 'error';
+      code: string;
+      message: string;
+      client_id?: string | null;
+      room?: string | null;
+      /** XMPP defined condition for room errors, e.g. `conflict`, `not-authorized`. */
+      condition?: string | null;
+    };
+
+export type Command =
+  | { type: 'connect'; jid: string; password: string; server?: string; remember_password?: boolean; use_saved_password?: boolean }
+  | { type: 'forget_password'; jid: string }
+  | { type: 'disconnect' }
+  | { type: 'send_message'; to: string; body: string; client_id?: string; replace?: string; reply?: ReplyTo }
+  | { type: 'get_contacts' }
+  | { type: 'ping' }
+  | { type: 'join_room'; room: string; nick: string; password?: string; remember?: boolean }
+  | { type: 'leave_room'; room: string; forget?: boolean }
+  | { type: 'send_room_message'; room: string; body: string; client_id?: string; replace?: string; reply?: ReplyTo }
+  | { type: 'set_avatar'; path: string }
+  | { type: 'get_avatar'; jid: string }
+  | { type: 'resolve_address'; jid: string; request_id: string }
+  | { type: 'discover_rooms'; service?: string }
+  | { type: 'answer_subscription'; jid: string; accept: boolean }
+  | { type: 'set_presence'; show: MyShow; status?: string | null }
+  | { type: 'add_contact'; jid: string; name?: string | null }
+  | { type: 'rename_contact'; jid: string; name: string }
+  | { type: 'remove_contact'; jid: string }
+  | { type: 'chat_state'; to: string; state: 'composing' | 'paused' | 'active' }
+  | { type: 'load_history'; jid: string; before?: string | null }
+  | { type: 'send_file'; to: string; room?: boolean; path: string; body?: string; client_id?: string }
+  | { type: 'get_media'; key: string; url: string }
+  | { type: 'send_reaction'; to: string; room?: boolean; id: string; emojis: string[] }
+  | { type: 'retract'; to: string; room?: boolean; id: string }
+  | { type: 'invite_to_room'; room: string; jid: string; reason?: string }
+  | { type: 'moderate'; room: string; nick: string; action: 'kick' | 'ban' | 'mute' | 'unmute'; reason?: string }
+  | { type: 'set_subject'; room: string; subject: string }
+  | { type: 'history_settings'; keep: boolean }
+  | { type: 'clear_history' }
+  | { type: 'sb_connect'; instance: string; login: string; password: string; remember?: boolean; use_saved?: boolean }
+  | { type: 'sb_mfa'; code: string }
+  | { type: 'sb_disconnect'; forget?: boolean }
+  | { type: 'sb_forget_token'; instance: string; login: string }
+  | { type: 'sb_send'; channel_id: string; body: string; client_id?: string; reply_to?: string }
+  | { type: 'sb_edit'; channel_id: string; message_id: string; body: string }
+  | { type: 'sb_delete'; channel_id: string; message_id: string }
+  | { type: 'sb_react'; channel_id: string; message_id: string; emoji: string; add: boolean }
+  | { type: 'sb_typing'; channel_id: string }
+  | { type: 'sb_media'; key: string; url: string }
+  | { type: 'sb_friend_request'; username: string; discriminator: string }
+  | { type: 'sb_set_relationship'; user_id: string; kind: 'friend' | 'block' }
+  | { type: 'sb_remove_relationship'; user_id: string }
+  | { type: 'sb_join_invite'; code: string }
+  | { type: 'sb_create_guild'; name: string }
+  | { type: 'sb_create_channel'; guild_id: string; name: string; kind: number; parent_id?: string }
+  | { type: 'sb_update_channel'; channel_id: string; name?: string; topic?: string }
+  | { type: 'sb_delete_channel'; channel_id: string }
+  | { type: 'sb_create_role'; guild_id: string; name: string }
+  | { type: 'sb_update_role'; guild_id: string; role_id: string; name?: string; color?: number; hoist?: boolean; permissions?: string }
+  | { type: 'sb_delete_role'; guild_id: string; role_id: string }
+  | { type: 'sb_member_role'; guild_id: string; user_id: string; role_id: string; add: boolean }
+  | { type: 'sb_create_thread'; channel_id: string; message_id: string; name: string }
+  | { type: 'sb_vote'; channel_id: string; message_id: string; answer_ids: string[] }
+  | { type: 'sb_set_status'; status: 'online' | 'idle' | 'dnd' | 'invisible' }
+  | { type: 'sb_group_dm'; user_ids: string[] }
+  | { type: 'sb_history'; channel_id: string; before?: string; around?: string }
+  | { type: 'sb_ack'; channel_id: string; message_id: string }
+  | { type: 'sb_pins'; channel_id: string }
+  | { type: 'sb_pin'; channel_id: string; message_id: string; pin: boolean }
+  | { type: 'sb_kick'; guild_id: string; user_id: string }
+  | { type: 'sb_ban'; guild_id: string; user_id: string; delete_days?: number }
+  | { type: 'sb_search'; guild_id: string; query: string; channel_id?: string; offset?: number }
+  | { type: 'sb_delete_guild'; guild_id: string }
+  | { type: 'sb_archive_thread'; channel_id: string; archived: boolean }
+  | { type: 'sb_set_overwrite'; channel_id: string; id: string; kind: 0 | 1; allow: string; deny: string }
+  | { type: 'sb_delete_overwrite'; channel_id: string; id: string }
+  | { type: 'sb_members'; guild_id: string; channel_id: string; start?: number }
+  | { type: 'sb_profile'; user_id: string; guild_id?: string }
+  | { type: 'sb_create_invite'; channel_id: string }
+  | { type: 'sb_leave_guild'; guild_id: string }
+  | { type: 'sb_update_guild'; guild_id: string; name?: string; description?: string }
+  | { type: 'sb_open_dm'; user_id: string };
+
+const EVENT = 'xmpp:event';
+
+export function sendCommand(cmd: Command): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('xmpp:command', cmd as unknown as Record<string, unknown>, (res: any) => {
+      resolve(!!(res && res.ok));
+    });
+  });
+}
+
+/** UI preferences, saved by the host as JSON. Never account data. */
+export interface Settings {
+  look: 'arkta' | 'm3';
+  mode: 'system' | 'light' | 'dark';
+  motion: 'full' | 'reduced';
+  /** Which platform's screens show. Both can be signed in at once. */
+  platform: Platform;
+  /** Desktop notifications for DMs and mentions: off, sender only, or with the message text. */
+  notify: 'off' | 'names' | 'text';
+  /** Keep XMPP message history on this computer between sessions. */
+  history: 'keep' | 'off';
+}
+export const DEFAULT_SETTINGS: Settings = { look: 'arkta', mode: 'system', motion: 'full', platform: 'xmpp', notify: 'text', history: 'keep' };
+
+/** A desktop notification (the host shows it only while the window isn't focused). */
+export function notify(n: { platform: 'xmpp' | 'spacebar'; target: string; title: string; body: string }): void {
+  NativeModules.bridge.call('app:notify', n as unknown as Record<string, unknown>, () => {});
+}
+
+/** The number on the dock icon (0 clears it). */
+export function setBadge(count: number): void {
+  NativeModules.bridge.call('app:badge', { count }, () => {});
+}
+
+/** Save which sidebar sections are collapsed (Spacebar `c:<id>`, `t:<id>`; XMPP `x:rooms`, `x:people`). */
+export function saveCollapsed(collapsed: string[]): void {
+  NativeModules.bridge.call('app:saveCollapsed', { collapsed }, () => {});
+}
+
+export function saveSettings(s: Settings): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:saveSettings', s as unknown as Record<string, unknown>, (res: any) => resolve(!!(res && res.ok)));
+  });
+}
+
+/** The last signed-in account, as the host remembers it. No password. */
+export interface SavedAccount {
+  jid: string;
+  server: string;
+  /** Its password is saved in the Keychain (by the backend). */
+  remember: boolean;
+}
+
+export function saveAccount(a: SavedAccount): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:saveAccount', a as unknown as Record<string, unknown>, (res: any) => resolve(!!(res && res.ok)));
+  });
+}
+
+/** The last Spacebar account. No password and no token. */
+export interface SavedSbAccount {
+  instance: string;
+  login: string;
+  /** Its session token is saved in the Keychain (by the backend). */
+  remember: boolean;
+}
+
+/** Copy text to the system clipboard (through the host). */
+export function copyText(text: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:copyText', { text } as unknown as Record<string, unknown>, (res: any) => resolve(!!(res && res.ok)));
+  });
+}
+
+export function saveSbAccount(a: SavedSbAccount): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:saveSbAccount', a as unknown as Record<string, unknown>, (res: any) => resolve(!!(res && res.ok)));
+  });
+}
+
+export function snapshot(): Promise<{
+  backend: boolean;
+  state?: BackendEvent;
+  appearance?: 'light' | 'dark';
+  preview?: string;
+  settings?: Partial<Settings>;
+  account?: SavedAccount | null;
+  sbState?: BackendEvent;
+  sbAccount?: SavedSbAccount | null;
+  collapsed?: string[];
+}> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('xmpp:snapshot', {}, (res: any) => resolve(res ?? { backend: false }));
+  });
+}
+
+export function subscribe(fn: (ev: BackendEvent) => void): () => void {
+  const emitter = lynx.getJSModule('GlobalEventEmitter');
+  const listener = (...args: unknown[]) => {
+    // sendGlobalEvent(name, data): be tolerant of array-wrapped payloads.
+    let data: any = args[0];
+    if (Array.isArray(data) && data.length === 1) data = data[0];
+    if (typeof data === 'string') {
+      try {
+        data = JSON.parse(data);
+      } catch {
+        return;
+      }
+    }
+    if (data && typeof data.type === 'string') fn(data as BackendEvent);
+  };
+  emitter.addListener(EVENT, listener);
+  return () => emitter.removeListener(EVENT, listener);
+}
+
+/** Listen to any host global event (e.g. 'app:appearance'). */
+export function onGlobal(name: string, fn: (data: any) => void): () => void {
+  const emitter = lynx.getJSModule('GlobalEventEmitter');
+  const listener = (...args: unknown[]) => {
+    let data: any = args[0];
+    if (Array.isArray(data) && data.length === 1) data = data[0];
+    fn(data);
+  };
+  emitter.addListener(name, listener);
+  return () => emitter.removeListener(name, listener);
+}
+
+/** Native file dialog, then the host sends `sb_send_file` with the chosen path.
+ *  Resolves with the file's name and size, null when cancelled, size -1 when over 25 MB. */
+export function pickSbFile(args: { channel_id: string; body: string; client_id: string; reply_to?: string }): Promise<{ filename: string; size: number } | null> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:pickSbFile', args as unknown as Record<string, unknown>, (res: any) =>
+      resolve(res && res.ok ? { filename: String(res.filename ?? 'file'), size: Number(res.size) || 0 } : res && res.tooBig ? { filename: '', size: -1 } : null)
+    );
+  });
+}
+
+/** XMPP: native file dialog, then the host sends `send_file`. Same results as pickSbFile (over 100 MB: size -1). */
+export function pickXmppFile(args: { to: string; room: boolean; body: string; client_id: string }): Promise<{ filename: string; size: number } | null> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:pickXmppFile', args as unknown as Record<string, unknown>, (res: any) =>
+      resolve(res && res.ok ? { filename: String(res.filename ?? 'file'), size: Number(res.size) || 0 } : res && res.tooBig ? { filename: '', size: -1 } : null)
+    );
+  });
+}
+
+/** Open an https link (an attachment) in the default browser. */
+export function openUrl(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:openUrl', { url } as unknown as Record<string, unknown>, (res: any) => resolve(!!(res && res.ok)));
+  });
+}
+
+/** Phones: whether the system back button/gesture should come to the UI (`app:back`) or leave the app. */
+export function setBackState(canGoBack: boolean): void {
+  NativeModules.bridge.call('app:backState', { canGoBack }, () => {});
+}
+
+/** Phones: status and navigation bar colour, matching the screen behind them. */
+export function setSystemBars(dark: boolean, color: string): void {
+  NativeModules.bridge.call('app:systemBars', { dark, color }, () => {});
+}
+
+export function pickAvatar(): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:pickAvatar', {}, (res: any) => resolve(!!(res && res.ok)));
+  });
+}
+
+export function bare(jid: string): string {
+  return jid.split('/')[0].toLowerCase();
+}
+
+/**
+ * The first `n` characters of a string, counting by code point. `s[0]` or
+ * `s.slice(0, 1)` count UTF-16 units and cut an emoji in half; a lone half
+ * surrogate makes Lynx's main thread reject the whole UI update it is part of.
+ */
+export function glyphs(s: string, n: number): string {
+  return Array.from(s).slice(0, n).join('');
+}
+
+export function initials(jid: string, name?: string | null): string {
+  const src = (name || jid.split('@')[0] || '?').replace(/[._+-]+/g, ' ').trim();
+  const parts = src.split(/\s+/).filter(Boolean);
+  const s = parts.length > 1 ? glyphs(parts[0], 1) + glyphs(parts[1], 1) : glyphs(src, 2);
+  return (s || '?').toUpperCase();
+}
+
+export function timeLabel(ts: number): string {
+  const d = new Date(ts);
+  const h = d.getHours().toString().padStart(2, '0');
+  const m = d.getMinutes().toString().padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+// Deterministic hue per contact for avatar tint.
+export function hue(jid: string): number {
+  let h = 0;
+  for (let i = 0; i < jid.length; i++) h = (h * 31 + jid.charCodeAt(i)) % 360;
+  return h;
+}

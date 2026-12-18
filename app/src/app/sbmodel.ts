@@ -1,0 +1,1533 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+// Spacebar UI state. A separate pure reducer from the XMPP one: the two
+// sessions run side by side and never share state.
+
+import { dayLabel, nextSeq, type Notice } from './model';
+import type {
+  BackendEvent,
+  ConnState,
+  SbChannel,
+  SbEmbed,
+  SbEmoji,
+  SbEvent,
+  SbOverwrite,
+  SbGuild,
+  SbListEntry,
+  SbMember,
+  SbAttachment,
+  SbPoll,
+  SbProfile,
+  SbReaction,
+  SbRelationship,
+  SbReply,
+  SbRole,
+  SbUser,
+} from './xmpp';
+
+export interface SbMsg {
+  /** Message id, or the client id while it is being sent. */
+  key: string;
+  id?: string;
+  author: SbUser;
+  own: boolean;
+  content: string;
+  ts: number;
+  edited: boolean;
+  attachments: SbAttachment[];
+  status: 'pending' | 'failed' | 'sent';
+  /** Message type (0 when unset: plain text). */
+  kind?: number;
+  embeds?: SbEmbed[];
+  stickers?: string[];
+  reply?: SbReply | null;
+  forwarded?: boolean;
+  poll?: SbPoll | null;
+  reactions?: SbReaction[];
+  /** The thread started from this message. */
+  thread?: { id: string; name: string } | null;
+  pinned?: boolean;
+  /** Counted as a new message (and `ping`: as a mention) when it arrived; undone if it is deleted unread. */
+  counted?: boolean;
+  ping?: boolean;
+  /** Search results only: the channel it was posted in. */
+  channel?: string;
+}
+
+export interface SbMemberList {
+  groups: { id: string; count: number }[];
+  entries: SbListEntry[];
+  memberCount: number;
+  onlineCount: number;
+  /** Where the next page starts (pages are 300 members). */
+  next: number;
+}
+
+/** Members per `sb_members` request (three of Spacebar's 100-member ranges). */
+export const MEMBER_PAGE = 300;
+
+export interface SbChan {
+  messages: SbMsg[];
+  /** History has been asked for at least once. */
+  loaded: boolean;
+  loading: boolean;
+  /** Nothing older to load. */
+  complete: boolean;
+  /** New messages since you last looked (bold name, pip on the server). */
+  unread: number;
+  /** Of those, the ones that mention you, or any message in a DM (number badge). */
+  mentions?: number;
+  error?: string | null;
+  /** The last message you read here (synced with the instance's read state). */
+  lastRead?: string | null;
+  /** Where the "New" divider goes: after this message id, set when you open the channel with unreads. */
+  newAfter?: string | null;
+  /** Showing a page around an older message (a jump); the newest messages aren't loaded. */
+  jumped?: boolean;
+  /** Scroll to and highlight this message once it shows. */
+  jumpTo?: string | null;
+}
+
+/** Which list the channel pane shows: direct messages or one guild. */
+export const HOME = '@me';
+
+export interface SbState {
+  conn: ConnState;
+  signedIn: boolean;
+  busy: boolean;
+  loginError: string;
+  loginSteps: string[];
+  /** Waiting for an authenticator code. */
+  mfa: boolean;
+  instance: string;
+  me: SbUser | null;
+  guilds: SbGuild[];
+  dms: SbChannel[];
+  view: string;
+  active: string | null;
+  /** Last channel opened per guild, so switching back lands there. */
+  lastIn: Record<string, string>;
+  chans: Record<string, SbChan>;
+  /** `u:<id>` / `g:<id>` / `gb:<id>` / `ub:<id>` → image data URI. */
+  images: Record<string, string>;
+  notices: Notice[];
+  /** guild id → user id → membership (roles, nickname). Yours included. */
+  members: Record<string, Record<string, SbMember>>;
+  /** guild id → member list from the gateway. */
+  lists: Record<string, SbMemberList>;
+  presence: Record<string, string>;
+  /** Custom status / activity text by user id (online people only). */
+  activity: Record<string, string>;
+  /** Everyone seen (authors, mentions, members), for showing `<@id>`. */
+  users: Record<string, SbUser>;
+  /** The open profile card. */
+  profile: { userId: string; guildId?: string; data?: SbProfile; error?: string } | null;
+  invite: { channelId: string; code?: string; expiresAt?: string | null; error?: string } | null;
+  /** Friends, requests and blocks by the other person's user id. */
+  relationships: Record<string, SbRelationship>;
+  /** channel id → user id → when their typing indicator expires (ms). */
+  typing: Record<string, Record<string, number>>;
+  /** The Spacebar screens aren't showing: messages in the open channel still count as unread. */
+  hidden: boolean;
+  /** A guild just joined or created: switch to it when it arrives. */
+  goGuild: string | null;
+  /** The pinned-messages panel: which channel, its pins (null while loading), and a counter that asks for a refresh. */
+  pins: { channel: string; messages: SbMsg[] | null; error?: string | null; version: number } | null;
+  /** Message search in one server: the results page showing (null while loading). */
+  search: SbSearch | null;
+}
+
+export const sbInitial: SbState = {
+  conn: 'disconnected',
+  signedIn: false,
+  busy: false,
+  loginError: '',
+  loginSteps: [],
+  mfa: false,
+  instance: '',
+  me: null,
+  guilds: [],
+  dms: [],
+  view: HOME,
+  active: null,
+  lastIn: {},
+  chans: {},
+  images: {},
+  notices: [],
+  members: {},
+  lists: {},
+  presence: {},
+  activity: {},
+  users: {},
+  profile: null,
+  invite: null,
+  relationships: {},
+  typing: {},
+  goGuild: null,
+  pins: null,
+  search: null,
+  hidden: false,
+};
+
+export type SbAction =
+  | { t: 'event'; ev: BackendEvent }
+  /** Open (channel id) or close (null) the pinned-messages panel. */
+  | { t: 'pins'; channel: string | null }
+  /** Search a server (offset pages by 25); null query closes the panel. */
+  | { t: 'search'; guild: string; query: string | null; offset?: number }
+  /** Open a channel at a message; `fetch`: its page is being loaded. */
+  | { t: 'openAt'; channel: string; id: string; fetch: boolean }
+  /** The jump target has been scrolled to. */
+  | { t: 'jumpDone'; channel: string }
+  | { t: 'signin' }
+  | { t: 'mfaSent' }
+  | { t: 'loginError'; message: string }
+  | { t: 'signout' }
+  /** `stay`: phones show the channel list first instead of reopening the last channel. */
+  | { t: 'view'; id: string; stay?: boolean }
+  /** Phones: back from a channel to the list (nothing is open). */
+  | { t: 'close' }
+  /** Whether the Spacebar screens are showing (messages in the open channel count as unread otherwise). */
+  | { t: 'visible'; on: boolean }
+  /** Remove a message that failed to send. */
+  | { t: 'discard'; key: string }
+  | { t: 'open'; id: string }
+  | { t: 'loading'; id: string }
+  | { t: 'outgoing'; channel: string; msg: SbMsg }
+  | { t: 'failed'; key: string }
+  | { t: 'notice'; code: string; message: string }
+  | { t: 'dismiss'; id: number }
+  | { t: 'closing'; id: number }
+  | { t: 'profile'; userId: string; guildId?: string }
+  | { t: 'closeProfile' }
+  | { t: 'invite'; channelId: string }
+  | { t: 'closeInvite' }
+  | { t: 'friends' }
+  | { t: 'typingTick'; now: number }
+  | { t: 'replace'; state: SbState };
+
+/** Error codes that belong on the sign-in page while not signed in. */
+const LOGIN_CODES = [
+  'sb_auth',
+  'sb_tls',
+  'sb_network',
+  'sb_instance',
+  'sb_invalid_input',
+  'sb_captcha',
+  'sb_rate_limited',
+  'sb_remote',
+  'sb_protocol',
+  'sb_no_saved',
+  'sb_keychain',
+  'backend',
+];
+
+export function isSbEvent(ev: BackendEvent): boolean {
+  return ev.type.startsWith('sb_') || (ev.type === 'error' && ev.code.startsWith('sb_'));
+}
+
+/** Snowflake order without losing precision (ids exceed 2^53). */
+export function idCmp(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function msgCmp(a: SbMsg, b: SbMsg): number {
+  // Messages still sending go last, in the order they were written.
+  if (!a.id || !b.id) return a.id ? -1 : b.id ? 1 : a.ts - b.ts;
+  return idCmp(a.id, b.id);
+}
+
+export const chanText = (k: number) => k === 0 || k === 5;
+/** 10 announcement thread, 11 public thread, 12 private thread. */
+export const isThread = (k: number) => k === 10 || k === 11 || k === 12;
+export const isDm = (k: number) => k === 1 || k === 3;
+
+function chan(s: SbState, id: string): SbChan {
+  return s.chans[id] ?? emptyChan();
+}
+
+const emptyChan = (): SbChan => ({ messages: [], loaded: false, loading: false, complete: false, unread: 0 });
+
+/** You're reading a channel now: its counts clear, and the "New" divider marks where you left off. */
+function readNow(c: SbChan): SbChan {
+  if (!c.unread && !c.mentions) return { ...c, newAfter: null };
+  let after = c.lastRead ?? null;
+  if (!after) {
+    // No read state: the divider goes before the first message counted as new.
+    const i = c.messages.findIndex((m) => m.counted);
+    after = i > 0 ? c.messages[i - 1].id ?? null : null;
+  }
+  return { ...c, unread: 0, mentions: 0, newAfter: after };
+}
+
+const newer = (a: string | null | undefined, b: string | null | undefined) => (!a ? b ?? null : !b ? a : idCmp(a, b) >= 0 ? a : b);
+
+function withChan(s: SbState, id: string, f: (c: SbChan) => SbChan): SbState {
+  return { ...s, chans: { ...s.chans, [id]: f(chan(s, id)) } };
+}
+
+function fromWire(m: import('./xmpp').SbMessage): SbMsg {
+  return {
+    key: m.id,
+    id: m.id,
+    author: m.author,
+    own: m.own,
+    content: m.content,
+    ts: m.timestamp,
+    edited: m.edited,
+    attachments: m.attachments,
+    status: 'sent',
+    kind: m.kind ?? 0,
+    embeds: m.embeds ?? [],
+    stickers: m.stickers ?? [],
+    reply: m.reply ?? null,
+    forwarded: !!m.forwarded,
+    poll: m.poll ?? null,
+    reactions: m.reactions ?? [],
+    thread: m.thread ?? null,
+    pinned: !!m.pinned,
+  };
+}
+
+/**
+ * People to suggest after "@" in the composer: this channel's people (DM recipients, or the
+ * guild's known members and recent authors), best matches first. `q` is what follows the "@".
+ */
+export function mentionCandidates(s: SbState, channelId: string, q: string, recent: SbUser[] = [], limit = 6): SbUser[] {
+  const query = q.toLowerCase();
+  const seen = new Map<string, SbUser>();
+  const add = (u: SbUser | null | undefined) => {
+    if (u && u.id !== s.me?.id && !seen.has(u.id)) seen.set(u.id, u);
+  };
+  const dm = s.dms.find((d) => d.id === channelId);
+  const g = dm ? undefined : s.guilds.find((x) => x.channels?.some((c) => c.id === channelId));
+  if (dm) dm.recipients.forEach(add);
+  for (let i = recent.length - 1; i >= 0; i--) add(recent[i]);
+  if (g) {
+    for (const m of Object.values(s.members[g.id] ?? {})) add(m.user);
+    for (const e of s.lists[g.id]?.entries ?? []) add(e.member.user);
+  }
+  const scored: { u: SbUser; score: number }[] = [];
+  for (const u of seen.values()) {
+    const nick = g ? s.members[g.id]?.[u.id]?.nick : null;
+    const names = [u.username, u.display_name, nick].filter((n): n is string => !!n).map((n) => n.toLowerCase());
+    const score = names.some((n) => n.startsWith(query)) ? 0 : names.some((n) => n.includes(query)) ? 1 : -1;
+    if (score >= 0) scored.push({ u, score });
+  }
+  // Stable: recent authors first within each score.
+  return scored.sort((a, b) => a.score - b.score).slice(0, limit).map((x) => x.u);
+}
+
+/** Turn the "@name" mentions picked from suggestions into `<@id>` on send. */
+export function applyMentions(body: string, picked: Record<string, string>): string {
+  let out = body;
+  for (const [name, id] of Object.entries(picked)) {
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(^|\\s)@${esc}(?=$|\\s|[.,!?:;)])`, 'g'), `$1<@${id}>`);
+  }
+  return out;
+}
+
+/** Back to the wire shape (the design preview echoes its own changes as events). */
+export function toWire(m: SbMsg, channelId: string): import('./xmpp').SbMessage {
+  return {
+    id: m.id ?? m.key,
+    channel_id: channelId,
+    author: m.author,
+    content: m.content,
+    timestamp: m.ts,
+    edited: m.edited,
+    attachments: m.attachments,
+    own: m.own,
+    kind: m.kind,
+    embeds: m.embeds,
+    stickers: m.stickers,
+    reply: m.reply,
+    forwarded: m.forwarded,
+    poll: m.poll,
+    reactions: m.reactions,
+    thread: m.thread,
+    pinned: m.pinned,
+  };
+}
+
+/** Same emoji: custom ones by id, unicode ones by the character(s). */
+const sameEmoji = (r: SbReaction, emoji: string, id?: string | null) => (id ? r.emoji_id === id : !r.emoji_id && r.emoji === emoji);
+
+/** Apply one reaction add/remove to a message's reaction list. */
+export function applyReaction(list: SbReaction[], emoji: string, id: string | null | undefined, add: boolean, me: boolean): SbReaction[] {
+  const i = list.findIndex((r) => sameEmoji(r, emoji, id));
+  if (add) {
+    if (i < 0) return [...list, { emoji, emoji_id: id ?? null, count: 1, me }];
+    const r = list[i];
+    if (me && r.me) return list;
+    const out = list.slice();
+    out[i] = { ...r, count: r.count + 1, me: r.me || me };
+    return out;
+  }
+  if (i < 0) return list;
+  const r = list[i];
+  if (me && !r.me) return list;
+  const count = r.count - 1;
+  if (count <= 0) return list.filter((_, j) => j !== i);
+  const out = list.slice();
+  out[i] = { ...r, count, me: me ? false : r.me };
+  return out;
+}
+
+function patchMsg(s: SbState, channelId: string, id: string, f: (m: SbMsg) => SbMsg): SbState {
+  const c = s.chans[channelId];
+  if (!c || !c.messages.some((m) => m.id === id)) return s;
+  return withChan(s, channelId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === id ? f(m) : m)) }));
+}
+
+function switchGuild(s: SbState, id: string): SbState {
+  return landOn({ ...s, view: id, goGuild: null }, s.lastIn[id] ?? null);
+}
+
+/** Make `id` the open channel; it is being read, so its counts clear (unless the screens are hidden). */
+function landOn(s: SbState, id: string | null): SbState {
+  const n = { ...s, active: id };
+  return id && !s.hidden && s.chans[id] ? withChan(n, id, readNow) : n;
+}
+
+function withUsers(s: SbState, list: (SbUser | null | undefined)[]): SbState {
+  let users: Record<string, SbUser> | null = null;
+  for (const u of list) {
+    if (!u) continue;
+    const old = (users ?? s.users)[u.id];
+    if (old && old.username === u.username && old.display_name === u.display_name && old.avatar === u.avatar) continue;
+    users = users ?? { ...s.users };
+    users[u.id] = u;
+  }
+  return users ? { ...s, users } : s;
+}
+
+function msgUsers(m: import('./xmpp').SbMessage): (SbUser | null | undefined)[] {
+  return [m.author, ...(m.mentions ?? []), m.reply?.author];
+}
+
+function putMember(s: SbState, m: SbMember): SbState {
+  const g = s.members[m.guild_id] ?? {};
+  return withUsers({ ...s, members: { ...s.members, [m.guild_id]: { ...g, [m.user.id]: m } } }, [m.user]);
+}
+
+function merge(list: SbMsg[], add: SbMsg[]): SbMsg[] {
+  const byId = new Map<string, SbMsg>();
+  const rest: SbMsg[] = [];
+  for (const m of [...list, ...add]) {
+    if (m.id) byId.set(m.id, m);
+    else rest.push(m);
+  }
+  return [...byId.values(), ...rest].sort(msgCmp);
+}
+
+function addNotice(s: SbState, code: string, message: string): SbState {
+  return { ...s, notices: [...s.notices.slice(-2), { id: nextSeq(), code, message }] };
+}
+
+function sortChannels(c: SbChannel[]): SbChannel[] {
+  return c.slice().sort((a, b) => a.position - b.position || idCmp(a.id, b.id));
+}
+
+function upsertChannel(s: SbState, c: SbChannel): SbState {
+  if (c.guild_id) {
+    return {
+      ...s,
+      guilds: s.guilds.map((g) =>
+        g.id === c.guild_id ? { ...g, channels: sortChannels([...(g.channels ?? []).filter((x) => x.id !== c.id), c]) } : g
+      ),
+    };
+  }
+  const i = s.dms.findIndex((d) => d.id === c.id);
+  const dms = s.dms.slice();
+  if (i >= 0) dms[i] = c;
+  else dms.unshift(c);
+  return { ...s, dms };
+}
+
+function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error' }>): SbState {
+  switch (ev.type) {
+    case 'sb_progress':
+      return { ...s, loginSteps: [...s.loginSteps.slice(-19), ev.step] };
+    case 'sb_state': {
+      const n: SbState = { ...s, conn: ev.state, instance: ev.instance ?? s.instance };
+      if (ev.state === 'online') return { ...n, signedIn: true, busy: false, mfa: false, loginError: '', me: ev.user ?? s.me };
+      // The session is gone (failed sign-in, expired token, or closed).
+      if (ev.state === 'disconnected') return { ...n, busy: false, mfa: false, signedIn: false };
+      return n;
+    }
+    case 'sb_mfa_required':
+      return { ...s, mfa: true, busy: false };
+    case 'sb_token_saved':
+      return s;
+    case 'sb_ready': {
+      const view = s.view === HOME || ev.guilds.some((g) => g.id === s.view) ? s.view : HOME;
+      const relationships: Record<string, SbRelationship> = {};
+      for (const r of ev.relationships ?? []) relationships[r.id] = r;
+      // After a reconnect, messages sent while the gateway was down are missing:
+      // channels fetch their newest page again the next time they show.
+      const chans: Record<string, SbChan> = {};
+      for (const [id, c] of Object.entries(s.chans)) chans[id] = c.loaded ? { ...c, loaded: false, loading: false } : c;
+      // Read state from the instance: where you left off in each channel, here or on another device.
+      const lastMsg: Record<string, string | null | undefined> = {};
+      for (const g of ev.guilds) for (const c of g.channels ?? []) lastMsg[c.id] = c.last_message_id;
+      for (const d of ev.dms) lastMsg[d.id] = d.last_message_id;
+      for (const r of ev.read_states ?? []) {
+        const c = chans[r.channel_id] ?? emptyChan();
+        const lastRead = newer(c.lastRead, r.last_read);
+        const last = lastMsg[r.channel_id];
+        const behind = !!last && (!lastRead || idCmp(last, lastRead) > 0);
+        chans[r.channel_id] = {
+          ...c,
+          lastRead,
+          unread: behind ? Math.max(c.unread, 1) : c.unread,
+          mentions: behind ? Math.max(c.mentions ?? 0, r.mentions) : c.mentions,
+        };
+      }
+      let n: SbState = { ...s, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, relationships, chans };
+      for (const m of ev.members ?? []) n = putMember(n, m);
+      return withUsers(n, [ev.user, ...ev.dms.flatMap((d) => d.recipients), ...(ev.relationships ?? []).map((r) => r.user)]);
+    }
+    case 'sb_relationship': {
+      const r = ev.relationship;
+      const old = s.relationships[r.id];
+      const merged: SbRelationship = { ...r, user: r.user ?? old?.user ?? null };
+      return withUsers({ ...s, relationships: { ...s.relationships, [r.id]: merged } }, [r.user]);
+    }
+    case 'sb_relationship_removed': {
+      if (!s.relationships[ev.user_id]) return s;
+      const relationships = { ...s.relationships };
+      delete relationships[ev.user_id];
+      return { ...s, relationships };
+    }
+    case 'sb_reaction':
+      return patchMsg(s, ev.channel_id, ev.message_id, (m) => ({
+        ...m,
+        reactions: applyReaction(m.reactions ?? [], ev.emoji, ev.emoji_id, ev.add, ev.me),
+      }));
+    case 'sb_reactions_cleared':
+      return patchMsg(s, ev.channel_id, ev.message_id, (m) => ({
+        ...m,
+        reactions: ev.emoji ? (m.reactions ?? []).filter((r) => r.emoji !== ev.emoji) : [],
+      }));
+    case 'sb_typing': {
+      const here = { ...(s.typing[ev.channel_id] ?? {}), [ev.user_id]: Date.now() + 10000 };
+      return withUsers({ ...s, typing: { ...s.typing, [ev.channel_id]: here } }, [ev.user]);
+    }
+    case 'sb_poll_vote':
+      return patchMsg(s, ev.channel_id, ev.message_id, (m) =>
+        m.poll
+          ? {
+              ...m,
+              poll: {
+                ...m.poll,
+                answers: m.poll.answers.map((a) =>
+                  a.id !== ev.answer_id ? a : { ...a, count: Math.max(0, a.count + (ev.add ? 1 : -1)), me: ev.me ? ev.add : a.me }
+                ),
+              },
+            }
+          : m
+      );
+    case 'sb_guild_joined':
+      return s.guilds.some((g) => g.id === ev.guild_id) ? switchGuild(s, ev.guild_id) : { ...s, goGuild: ev.guild_id };
+    case 'sb_thread_opened': {
+      const g = s.guilds.find((x) => x.channels?.some((c) => c.id === ev.channel_id));
+      const view = g ? g.id : s.view;
+      const n = withChan(s, ev.channel_id, readNow);
+      return { ...n, view, active: ev.channel_id, lastIn: { ...s.lastIn, [view]: ev.channel_id } };
+    }
+    case 'sb_guild': {
+      const i = s.guilds.findIndex((g) => g.id === ev.guild.id);
+      const guilds = s.guilds.slice();
+      if (i >= 0) {
+        const old = guilds[i];
+        guilds[i] = { ...ev.guild, channels: ev.guild.channels ?? old.channels, roles: ev.guild.roles ?? old.roles, emojis: ev.guild.emojis ?? old.emojis };
+      } else guilds.push(ev.guild);
+      return s.goGuild === ev.guild.id ? switchGuild({ ...s, guilds }, ev.guild.id) : { ...s, guilds };
+    }
+    case 'sb_member':
+      return putMember(s, ev.member);
+    case 'sb_member_list': {
+      let n: SbState = {
+        ...s,
+        lists: {
+          ...s.lists,
+          [ev.guild_id]: mergeList(s.lists[ev.guild_id], ev),
+        },
+      };
+      const presence = { ...n.presence };
+      const activity = { ...n.activity };
+      for (const e of ev.entries) {
+        n = putMember(n, e.member);
+        presence[e.member.user.id] = e.status;
+        if (e.activity) activity[e.member.user.id] = e.activity;
+        else delete activity[e.member.user.id];
+      }
+      return { ...n, presence, activity };
+    }
+    case 'sb_presence':
+    {
+      const activity = { ...s.activity };
+      if (ev.activity && ev.status !== 'offline') activity[ev.user_id] = ev.activity;
+      else delete activity[ev.user_id];
+      return { ...s, presence: { ...s.presence, [ev.user_id]: ev.status }, activity };
+    }
+    case 'sb_role':
+    case 'sb_role_removed': {
+      const guilds = s.guilds.map((g) => {
+        if (g.id !== ev.guild_id) return g;
+        const rid = ev.type === 'sb_role' ? ev.role.id : ev.role_id;
+        const rest = (g.roles ?? []).filter((r) => r.id !== rid);
+        const roles = ev.type === 'sb_role' ? [...rest, ev.role] : rest;
+        return { ...g, roles: roles.sort((a, b) => b.position - a.position) };
+      });
+      return { ...s, guilds };
+    }
+    case 'sb_profile': {
+      if (!s.profile || s.profile.userId !== ev.user_id) return s;
+      const { type: _t, ...data } = ev;
+      return withUsers({ ...s, profile: { ...s.profile, data } }, [ev.user]);
+    }
+    case 'sb_invite':
+      return s.invite && s.invite.channelId === ev.channel_id
+        ? { ...s, invite: { channelId: ev.channel_id, code: ev.code, expiresAt: ev.expires_at } }
+        : s;
+    case 'sb_dm_opened': {
+      const n = withUsers(upsertChannel(s, ev.channel), ev.channel.recipients);
+      return { ...withChan(n, ev.channel.id, readNow), view: HOME, active: ev.channel.id, profile: null, lastIn: { ...s.lastIn, [HOME]: ev.channel.id } };
+    }
+    case 'sb_guild_removed': {
+      const gone = s.guilds.find((g) => g.id === ev.guild_id);
+      const lost = new Set((gone?.channels ?? []).map((c) => c.id));
+      const lastIn = { ...s.lastIn };
+      delete lastIn[ev.guild_id];
+      const chans = { ...s.chans };
+      for (const id of lost) delete chans[id];
+      const left = s.view === ev.guild_id;
+      return {
+        ...s,
+        guilds: s.guilds.filter((g) => g.id !== ev.guild_id),
+        view: left ? HOME : s.view,
+        active: left ? s.lastIn[HOME] ?? null : s.active && lost.has(s.active) ? null : s.active,
+        lastIn,
+        chans,
+      };
+    }
+    case 'sb_channel':
+      return upsertChannel(s, ev.channel);
+    case 'sb_channel_removed': {
+      const n: SbState = {
+        ...s,
+        dms: s.dms.filter((d) => d.id !== ev.channel_id),
+        guilds: s.guilds.map((g) => (g.channels ? { ...g, channels: g.channels.filter((c) => c.id !== ev.channel_id) } : g)),
+      };
+      const lastIn: Record<string, string> = {};
+      for (const [k, v] of Object.entries(s.lastIn)) if (v !== ev.channel_id) lastIn[k] = v;
+      const chans = { ...s.chans };
+      delete chans[ev.channel_id];
+      return { ...n, lastIn, chans, active: n.active === ev.channel_id ? null : n.active };
+    }
+    case 'sb_message': {
+      const m = fromWire(ev.message);
+      const ch = ev.message.channel_id;
+      let typed = s;
+      if (s.typing[ch]?.[m.author.id]) {
+        const here = { ...s.typing[ch] };
+        delete here[m.author.id];
+        typed = { ...s, typing: { ...s.typing, [ch]: here } };
+      }
+      return withChan(withUsers(typed, msgUsers(ev.message)), ch, (c) => {
+        const known = c.messages.some((x) => x.id === m.id);
+        const kept = ev.client_id ? c.messages.filter((x) => x.key !== ev.client_id) : c.messages;
+        const fresh = !known && !m.own && (s.active !== ch || s.hidden);
+        const ping = fresh && pingsMe(s, ev.message);
+        const unread = c.unread + (fresh ? 1 : 0);
+        const mentions = (c.mentions ?? 0) + (ping ? 1 : 0);
+        const added = fresh ? { ...m, counted: true, ping } : m;
+        // Looking at older messages (a jump): the live one would sit after a gap. It shows on "Jump to present".
+        const next = { ...c, messages: c.jumped && !ev.client_id ? kept : merge(kept, [added]), unread, mentions };
+        // Channels you aren't reading only keep their newest messages.
+        return s.active === ch ? next : trimChan(next);
+      });
+    }
+    case 'sb_message_edited':
+      return patchMsg(s, ev.channel_id, ev.id, (m) => ({ ...m, content: ev.content, edited: true }));
+    case 'sb_message_updated': {
+      // A change (edit, new thread, embeds…) to a message we have; never adds one.
+      const w = ev.message;
+      return patchMsg(withUsers(s, msgUsers(w)), w.channel_id, w.id, (old) => ({ ...fromWire(w), counted: old.counted, ping: old.ping }));
+    }
+    case 'sb_message_deleted': {
+      const c = s.chans[ev.channel_id];
+      const gone = c?.messages.find((m) => m.id === ev.id);
+      if (!c || !gone) return s;
+      // Deleted before it was read: take it back off the counts.
+      const recent = c.messages.filter((m) => m.counted).slice(-c.unread);
+      const unread = gone.counted && c.unread > 0 && recent.includes(gone);
+      return withChan(s, ev.channel_id, (x) => ({
+        ...x,
+        messages: x.messages.filter((m) => m.id !== ev.id),
+        unread: x.unread - (unread ? 1 : 0),
+        mentions: Math.max(0, (x.mentions ?? 0) - (unread && gone.ping ? 1 : 0)),
+      }));
+    }
+    case 'sb_history': {
+      const n = withUsers(s, ev.messages.flatMap(msgUsers));
+      const page = ev.messages.map(fromWire);
+      return withChan(n, ev.channel_id, (c) => {
+        const done = { ...c, loaded: true, loading: false, error: null };
+        if (ev.around) {
+          // A jump: show the page around the message on its own (the newest aren't loaded).
+          const pending = c.messages.filter((m) => !m.id);
+          return { ...done, messages: merge(pending, page), complete: false, jumped: true, jumpTo: ev.around };
+        }
+        if (!ev.before && c.jumped) {
+          // Back to the present.
+          return { ...done, jumped: false, jumpTo: null, complete: ev.complete, messages: merge(c.messages.filter((m) => !m.id), page) };
+        }
+        // An older page that no longer joins up (the channel was trimmed while it loaded): drop it,
+        // or the messages between would be missing for good. "Load older" asks again from the new edge.
+        if (ev.before && !c.messages.some((m) => m.id === ev.before)) return done;
+        if (!ev.before && c.messages.length && page.length && !ev.complete) {
+          const newestHave = c.messages.reduce((a, m) => (m.id && (!a || idCmp(m.id, a) > 0) ? m.id : a), '');
+          const oldestGot = page[0].id ?? '';
+          // Newest page after a reconnect that doesn't reach what we have: there's a gap, start again from here.
+          if (newestHave && oldestGot && idCmp(oldestGot, newestHave) > 0) {
+            return { ...done, complete: false, messages: merge(c.messages.filter((m) => !m.id), page) };
+          }
+        }
+        return { ...done, complete: ev.before ? ev.complete : c.complete || ev.complete, messages: merge(c.messages, page) };
+      });
+    }
+    case 'sb_ack': {
+      const c = s.chans[ev.channel_id];
+      if (!c) return withChan(s, ev.channel_id, (x) => ({ ...x, lastRead: ev.message_id }));
+      const lastRead = newer(c.lastRead, ev.message_id);
+      const newest = c.messages.reduce<string | null>((a, m) => (m.id ? newer(a, m.id) : a), null);
+      const caughtUp = !newest || idCmp(lastRead!, newest) >= 0;
+      return withChan(s, ev.channel_id, (x) => ({ ...x, lastRead, ...(caughtUp ? { unread: 0, mentions: 0 } : {}) }));
+    }
+    case 'sb_pins':
+      if (!s.pins || s.pins.channel !== ev.channel_id) return s;
+      return withUsers({ ...s, pins: { ...s.pins, messages: ev.messages.map(fromWire), error: null } }, ev.messages.flatMap(msgUsers));
+    case 'sb_pins_changed':
+      return s.pins && s.pins.channel === ev.channel_id ? { ...s, pins: { ...s.pins, version: s.pins.version + 1 } } : s;
+    case 'sb_user_updated': {
+      const n = withUsers(s, [ev.user]);
+      return s.me && s.me.id === ev.user.id ? { ...n, me: { ...s.me, ...ev.user } } : n;
+    }
+    case 'sb_member_removed': {
+      const g = s.members[ev.guild_id];
+      if (!g?.[ev.user_id]) return s;
+      const rest = { ...g };
+      delete rest[ev.user_id];
+      return { ...s, members: { ...s.members, [ev.guild_id]: rest } };
+    }
+    case 'sb_recipient': {
+      const dms = s.dms.map((d) => {
+        if (d.id !== ev.channel_id) return d;
+        const others = d.recipients.filter((u) => u.id !== ev.user.id);
+        return { ...d, recipients: ev.add ? [...others, ev.user] : others };
+      });
+      return withUsers({ ...s, dms }, [ev.user]);
+    }
+    case 'sb_avatar':
+      // A message image that couldn't be loaded is kept as '' (shows "no preview").
+      if (ev.data) return { ...s, images: { ...s.images, [ev.key]: ev.data } };
+      // Same for custom emoji, so a missing one isn't asked for again and again.
+      return (ev.key.startsWith('m:') || ev.key.startsWith('e:')) && s.images[ev.key] === undefined ? { ...s, images: { ...s.images, [ev.key]: '' } } : s;
+    case 'sb_search': {
+      const q = s.search;
+      if (!q || q.guild !== ev.guild_id || q.query !== ev.query || q.offset !== ev.offset) return s;
+      if (ev.error) return { ...s, search: { ...q, messages: [], error: ev.error } };
+      // Results keep their channel (they come from all over the server).
+      const hits = ev.messages.map((w) => ({ ...fromWire(w), key: `search-${w.id}`, channel: w.channel_id }));
+      return withUsers({ ...s, search: { ...q, total: ev.total, messages: hits, error: null } }, ev.messages.flatMap(msgUsers));
+    }
+    case 'error': {
+      let n = s;
+      if (ev.client_id) n = patch(n, ev.client_id, { status: 'failed' });
+      if (ev.code === 'sb_history' && ev.room) {
+        return withChan(n, ev.room, (c) => ({ ...c, loading: false, loaded: true, error: ev.message }));
+      }
+      if (ev.code === 'sb_mfa') return { ...n, loginError: ev.message, busy: false };
+      if (ev.code === 'sb_profile' && n.profile && !n.profile.data) return { ...n, profile: { ...n.profile, error: ev.message } };
+      if (ev.code === 'sb_invite' && n.invite) return { ...n, invite: { ...n.invite, error: ev.message } };
+      if (ev.code === 'sb_pins' && n.pins && !n.pins.messages) return { ...n, pins: { ...n.pins, error: ev.message } };
+      if ((!s.signedIn || s.conn !== 'online') && LOGIN_CODES.includes(ev.code)) return { ...n, loginError: ev.message, busy: false };
+      return addNotice(n, ev.code, ev.message);
+    }
+  }
+  return s;
+}
+
+function patch(s: SbState, key: string, p: Partial<SbMsg>): SbState {
+  for (const [id, c] of Object.entries(s.chans)) {
+    const i = c.messages.findIndex((m) => m.key === key);
+    if (i >= 0) {
+      const messages = c.messages.slice();
+      messages[i] = { ...messages[i], ...p };
+      return { ...s, chans: { ...s.chans, [id]: { ...c, messages } } };
+    }
+  }
+  return s;
+}
+
+// ---- Memory: what is kept for places you aren't looking at ----
+
+/** Messages kept for a channel that isn't open; older ones reload on scroll. */
+export const KEEP_BACKGROUND = 50;
+/** Message images (`m:` keys) kept before they're dropped on the next switch. */
+export const KEEP_MEDIA = 24;
+
+/** Keep only the newest messages of a channel that isn't on screen. */
+export function trimChan(c: SbChan): SbChan {
+  if (c.messages.length <= KEEP_BACKGROUND) return c;
+  return { ...c, messages: c.messages.slice(-KEEP_BACKGROUND), complete: false };
+}
+
+/**
+ * After the open channel or server changes: trim the channel you left, drop member
+ * lists of other servers (asked for again when their panel opens) and, past a few,
+ * the message images (asked for again when shown).
+ */
+function release(prev: SbState, s: SbState): SbState {
+  let n = s;
+  const left = prev.active;
+  if (left && left !== s.active && n.chans[left]) {
+    const t = trimChan(n.chans[left]);
+    if (t !== n.chans[left]) n = { ...n, chans: { ...n.chans, [left]: t } };
+  }
+  if (prev.view !== s.view) {
+    const keep = n.lists[s.view];
+    if (Object.keys(n.lists).some((g) => g !== s.view)) n = { ...n, lists: keep ? { [s.view]: keep } : {} };
+  }
+  const media = Object.keys(n.images).filter((k) => k.startsWith('m:'));
+  if (media.length > KEEP_MEDIA) {
+    const images = { ...n.images };
+    for (const k of media) delete images[k];
+    n = { ...n, images };
+  }
+  return n;
+}
+
+export function sbReduce(s: SbState, a: SbAction): SbState {
+  const n = reduceInner(s, a);
+  return n !== s && (n.active !== s.active || n.view !== s.view) ? release(s, n) : n;
+}
+
+function reduceInner(s: SbState, a: SbAction): SbState {
+  switch (a.t) {
+    case 'event':
+      return isSbEvent(a.ev) ? onEvent(s, a.ev as SbEvent) : s;
+    case 'signin':
+      return { ...s, busy: true, loginError: '', loginSteps: [], mfa: false };
+    case 'mfaSent':
+      return { ...s, busy: true, loginError: '' };
+    case 'loginError':
+      return { ...s, busy: false, loginError: a.message };
+    case 'signout':
+      return { ...sbInitial };
+    case 'view': {
+      const last = a.id === HOME ? s.lastIn[HOME] : s.lastIn[a.id];
+      return landOn({ ...s, view: a.id }, a.stay ? null : last ?? null);
+    }
+    case 'close':
+      return s.active ? { ...s, active: null } : s;
+    case 'open': {
+      const n = withChan(s, a.id, readNow);
+      return { ...n, active: a.id, lastIn: { ...s.lastIn, [s.view]: a.id } };
+    }
+    case 'loading':
+      return withChan(s, a.id, (c) => ({ ...c, loading: true, loaded: true, error: null }));
+    case 'outgoing':
+      return withChan(s, a.channel, (c) => ({ ...c, messages: merge(c.messages, [a.msg]) }));
+    case 'failed':
+      return patch(s, a.key, { status: 'failed' });
+    case 'search':
+      if (a.query === null) return { ...s, search: null };
+      return { ...s, search: { guild: a.guild, query: a.query, offset: a.offset ?? 0, total: 0, messages: null, error: null } };
+    case 'openAt': {
+      const n = withChan(s, a.channel, (c) => ({ ...readNow(c), jumpTo: a.id, ...(a.fetch ? { loading: true, loaded: true, error: null } : {}) }));
+      return { ...n, active: a.channel, lastIn: { ...s.lastIn, [s.view]: a.channel } };
+    }
+    case 'pins':
+      return { ...s, pins: a.channel ? { channel: a.channel, messages: null, error: null, version: (s.pins?.version ?? 0) + 1 } : null };
+    case 'jumpDone':
+      return s.chans[a.channel]?.jumpTo ? withChan(s, a.channel, (c) => ({ ...c, jumpTo: null })) : s;
+    case 'visible': {
+      if (s.hidden === !a.on) return s;
+      const n = { ...s, hidden: !a.on };
+      // Coming back to the screens: the open channel is being read now.
+      return a.on && s.active ? withChan(n, s.active, readNow) : n;
+    }
+    case 'discard': {
+      let chans = s.chans;
+      for (const [id, c] of Object.entries(s.chans)) {
+        if (c.messages.some((m) => m.key === a.key)) chans = { ...chans, [id]: { ...c, messages: c.messages.filter((m) => m.key !== a.key) } };
+      }
+      return chans === s.chans ? s : { ...s, chans };
+    }
+    case 'notice':
+      return addNotice(s, a.code, a.message);
+    case 'dismiss':
+      return { ...s, notices: s.notices.filter((n) => n.id !== a.id) };
+    case 'closing':
+      return { ...s, notices: s.notices.map((n) => (n.id === a.id ? { ...n, closing: true } : n)) };
+    case 'profile':
+      return { ...s, profile: { userId: a.userId, guildId: a.guildId } };
+    case 'closeProfile':
+      return { ...s, profile: null };
+    case 'invite':
+      return { ...s, invite: { channelId: a.channelId } };
+    case 'closeInvite':
+      return { ...s, invite: null };
+    case 'friends': {
+      const lastIn = { ...s.lastIn };
+      delete lastIn[HOME];
+      return { ...s, view: HOME, active: null, lastIn };
+    }
+    case 'typingTick': {
+      let changed = false;
+      const typing: SbState['typing'] = {};
+      for (const [ch, who] of Object.entries(s.typing)) {
+        const keep: Record<string, number> = {};
+        for (const [u, until] of Object.entries(who)) {
+          if (until > a.now) keep[u] = until;
+          else changed = true;
+        }
+        if (Object.keys(keep).length) typing[ch] = keep;
+        else changed = true;
+      }
+      return changed ? { ...s, typing } : s;
+    }
+    case 'replace':
+      return a.state;
+  }
+  return s;
+}
+
+// ---- Selectors (pure, unit tested) ----
+
+export const userName = (u?: SbUser | null) => (u ? u.display_name || u.username : 'Unknown');
+
+export function dmTitle(c: SbChannel): string {
+  if (c.name) return c.name;
+  if (c.recipients.length === 0) return 'Just you';
+  return c.recipients.map(userName).join(', ');
+}
+
+export function channelTitle(s: SbState, id: string): { title: string; kind: number; topic?: string | null; guild?: SbGuild } {
+  const dm = s.dms.find((d) => d.id === id);
+  if (dm) return { title: dmTitle(dm), kind: dm.kind };
+  for (const g of s.guilds) {
+    const c = g.channels?.find((x) => x.id === id);
+    if (c) return { title: c.name ?? 'channel', kind: c.kind, topic: c.topic, guild: g };
+  }
+  return { title: 'channel', kind: 0 };
+}
+
+export interface ChannelGroup {
+  category: SbChannel | null;
+  channels: SbChannel[];
+}
+
+/**
+ * Text channels grouped under their categories, Discord-style order.
+ * With `s`, channels you can't view are left out (and so are categories
+ * that end up empty).
+ */
+export function channelGroups(g: SbGuild, s?: Pick<SbState, 'me' | 'members'>): ChannelGroup[] {
+  const all = g.channels ?? [];
+  const cats = sortChannels(all.filter((c) => c.kind === 4));
+  const text = sortChannels(all.filter((c) => chanText(c.kind) && (!s || can(s, g, c, P.VIEW_CHANNEL))));
+  const catIds = new Set(cats.map((c) => c.id));
+  const out: ChannelGroup[] = [];
+  const loose = text.filter((c) => !c.parent_id || !catIds.has(c.parent_id));
+  if (loose.length) out.push({ category: null, channels: loose });
+  for (const cat of cats) {
+    const channels = text.filter((c) => c.parent_id === cat.id);
+    if (channels.length) out.push({ category: cat, channels });
+  }
+  return out;
+}
+
+// ---- Permissions (Spacebar's own rules, util/util/Permissions.ts) ----
+
+/** The bits Arkta checks. All below 32, so 32-bit maths is exact for them. */
+export const P = {
+  CREATE_INSTANT_INVITE: 1 << 0,
+  KICK_MEMBERS: 1 << 1,
+  ADMINISTRATOR: 1 << 3,
+  MANAGE_CHANNELS: 1 << 4,
+  MANAGE_GUILD: 1 << 5,
+  ADD_REACTIONS: 1 << 6,
+  VIEW_CHANNEL: 1 << 10,
+  SEND_MESSAGES: 1 << 11,
+  MANAGE_MESSAGES: 1 << 13,
+  ATTACH_FILES: 1 << 15,
+  READ_MESSAGE_HISTORY: 1 << 16,
+  MENTION_EVERYONE: 1 << 17,
+  CHANGE_NICKNAME: 1 << 26,
+  BAN_MEMBERS: 1 << 2,
+  MANAGE_ROLES: 1 << 28,
+};
+
+/** Permissions the role editor offers, with plain names. All below bit 32. */
+export const ROLE_PERMS: { bit: number; label: string; hint: string }[] = [
+  { bit: P.ADMINISTRATOR, label: 'Administrator', hint: 'Every permission, in every channel' },
+  { bit: P.MANAGE_GUILD, label: 'Manage server', hint: 'Change the name and description' },
+  { bit: P.MANAGE_ROLES, label: 'Manage roles', hint: 'Create, edit and give roles below their own' },
+  { bit: P.MANAGE_CHANNELS, label: 'Manage channels', hint: 'Create, rename and delete channels' },
+  { bit: P.KICK_MEMBERS, label: 'Kick members', hint: '' },
+  { bit: P.BAN_MEMBERS, label: 'Ban members', hint: '' },
+  { bit: P.CREATE_INSTANT_INVITE, label: 'Create invites', hint: '' },
+  { bit: P.VIEW_CHANNEL, label: 'View channels', hint: '' },
+  { bit: P.SEND_MESSAGES, label: 'Send messages', hint: '' },
+  { bit: P.MANAGE_MESSAGES, label: 'Manage messages', hint: "Delete other people's messages" },
+  { bit: P.ATTACH_FILES, label: 'Attach files', hint: '' },
+  { bit: P.ADD_REACTIONS, label: 'Add reactions', hint: '' },
+  { bit: P.MENTION_EVERYONE, label: 'Mention @everyone', hint: '' },
+  { bit: P.READ_MESSAGE_HISTORY, label: 'Read message history', hint: '' },
+];
+
+/** Set or clear one low bit in a decimal bitfield string, keeping the high bits. */
+export function setBit(dec: string | null | undefined, bit: number, on: boolean): string {
+  // No BigInt literals here: this Lynx engine can't load a 0n constant from the bundle.
+  let v = BigInt(0);
+  try {
+    if (dec && /^\d+$/.test(dec)) v = BigInt(dec);
+  } catch {
+    /* keep 0 */
+  }
+  const b = BigInt(bit >>> 0);
+  v = on ? v | b : v & ~b;
+  return v.toString();
+}
+
+/** Whether a role (by its bitfield) has a bit, Administrator aside. */
+export const roleHas = (dec: string | null | undefined, bit: number) => (low32(dec) & bit) !== 0;
+
+/** Your highest role position in a guild (owner: above everything). */
+export function myTopRole(s: Pick<SbState, 'me' | 'members'>, g: SbGuild): number {
+  const me = s.me?.id;
+  if (!me) return -1;
+  if (g.owner_id === me) return Number.MAX_SAFE_INTEGER;
+  const mine = new Set(s.members[g.id]?.[me]?.roles ?? []);
+  return Math.max(0, ...(g.roles ?? []).filter((r) => mine.has(r.id)).map((r) => r.position));
+}
+
+/** Low 32 bits of a decimal bitfield string (bitwise ops are per bit). */
+export function low32(dec: string | null | undefined): number {
+  let n = 0;
+  for (const ch of dec ?? '') {
+    const d = ch.charCodeAt(0) - 48;
+    if (d < 0 || d > 9) return 0;
+    n = (n * 10 + d) % 4294967296;
+  }
+  return n >>> 0;
+}
+
+/**
+ * Your permissions in a guild (and channel). `null` when Arkta doesn't know
+ * your roles there yet; callers then don't hide anything.
+ */
+export function permissions(s: Pick<SbState, 'me' | 'members'>, g: SbGuild, c?: SbChannel | null): number | null {
+  // A thread has no overwrites of its own: it follows its parent channel.
+  if (c && isThread(c.kind) && c.parent_id) c = g.channels?.find((x) => x.id === c!.parent_id) ?? c;
+  const me = s.me?.id;
+  if (!me) return null;
+  if (g.owner_id && g.owner_id === me) return 0xffffffff >>> 0;
+  const mine = s.members[g.id]?.[me];
+  if (!mine || !g.roles) return null;
+  const roleIds = new Set([g.id, ...mine.roles]);
+  let perm = 0;
+  for (const r of g.roles) if (roleIds.has(r.id)) perm |= low32(r.permissions);
+  for (const o of c?.overwrites ?? []) {
+    if ((o.kind === 0 && roleIds.has(o.id)) || (o.kind === 1 && o.id === me)) {
+      perm = (perm & ~low32(o.deny)) | low32(o.allow);
+    }
+  }
+  // Timeouts don't apply to administrators (as on the server).
+  if (mine.timed_out_until && mine.timed_out_until > Date.now() && !(perm & P.ADMINISTRATOR)) perm &= P.VIEW_CHANNEL | P.READ_MESSAGE_HISTORY;
+  return perm >>> 0;
+}
+
+/** Spacebar's `has`: Administrator grants everything. Unknown → allowed. */
+export function can(s: Pick<SbState, 'me' | 'members'>, g: SbGuild, c: SbChannel | null | undefined, bit: number): boolean {
+  const p = permissions(s, g, c);
+  if (p === null) return true;
+  return (p & P.ADMINISTRATOR) !== 0 || (p & bit) !== 0;
+}
+
+/** Whether you may write in a channel (DMs always). */
+/**
+ * Whether you have a permission above bit 31 (e.g. 35, Create Public Threads), which
+ * the 32-bit `permissions` can't hold. Same rules: owner and Administrator have all.
+ */
+export function canHigh(s: Pick<SbState, 'me' | 'members' | 'guilds'>, channelId: string, bitIndex: number): boolean {
+  const g = s.guilds.find((x) => x.channels?.some((c) => c.id === channelId));
+  if (!g) return true;
+  let c: SbChannel | undefined = g.channels?.find((x) => x.id === channelId);
+  if (c && isThread(c.kind) && c.parent_id) c = g.channels?.find((x) => x.id === c!.parent_id) ?? c;
+  const low = permissions(s, g, c);
+  if (low === null) return true;
+  if (low & P.ADMINISTRATOR || g.owner_id === s.me?.id) return true;
+  const me = s.me!.id;
+  const mine = s.members[g.id]?.[me];
+  if (!mine || !g.roles) return true;
+  if (mine.timed_out_until && mine.timed_out_until > Date.now()) return false;
+  const big = (d: string | null | undefined) => {
+    try {
+      return d && /^\d+$/.test(d) ? BigInt(d) : BigInt(0);
+    } catch {
+      return BigInt(0);
+    }
+  };
+  const roleIds = new Set([g.id, ...mine.roles]);
+  let perm = BigInt(0);
+  for (const r of g.roles) if (roleIds.has(r.id)) perm |= big(r.permissions);
+  for (const o of c?.overwrites ?? []) {
+    if ((o.kind === 0 && roleIds.has(o.id)) || (o.kind === 1 && o.id === me)) perm = (perm & ~big(o.deny)) | big(o.allow);
+  }
+  return ((perm >> BigInt(bitIndex)) & BigInt(1)) === BigInt(1);
+}
+
+/** Bit index of Create Public Threads (above the 32-bit range). */
+export const CREATE_PUBLIC_THREADS = 35;
+/** Bit index of Pin Messages (Spacebar's pins routes check it). */
+export const PIN_MESSAGES = 51;
+/** Bit index of Manage Threads (archive anyone's thread). */
+export const MANAGE_THREADS = 34;
+
+export function canIn(s: SbState, channelId: string, bit: number): boolean {
+  for (const g of s.guilds) {
+    const c = g.channels?.find((x) => x.id === channelId);
+    if (c) return can(s, g, c, bit);
+  }
+  return true;
+}
+
+export function canSend(s: SbState, channelId: string): boolean {
+  for (const g of s.guilds) {
+    const c = g.channels?.find((x) => x.id === channelId);
+    if (c) return can(s, g, c, P.VIEW_CHANNEL) && can(s, g, c, P.SEND_MESSAGES);
+  }
+  return true;
+}
+
+// ---- Roles and members ----
+
+/** A member's roles, highest first. */
+export function memberRoles(g: SbGuild | undefined, m: SbMember | undefined): SbRole[] {
+  if (!g?.roles || !m) return [];
+  const ids = new Set(m.roles);
+  return g.roles.filter((r) => ids.has(r.id));
+}
+
+/** The colour of a member's highest coloured role, as `#rrggbb`. */
+export function roleColor(g: SbGuild | undefined, m: SbMember | undefined): string | null {
+  const r = memberRoles(g, m).find((x) => x.color !== 0);
+  return r ? `#${r.color.toString(16).padStart(6, '0')}` : null;
+}
+
+/** Name shown for a user in a guild: nickname, then display name. */
+export function memberName(s: Pick<SbState, 'members'>, guildId: string | null | undefined, u: SbUser): string {
+  const nick = guildId ? s.members[guildId]?.[u.id]?.nick : null;
+  return nick || userName(u);
+}
+
+export interface MemberGroup {
+  id: string;
+  label: string;
+  count: number;
+  entries: SbListEntry[];
+}
+
+const ONLINE = new Set(['online', 'idle', 'dnd']);
+
+/** Live status: presence updates win over the member-list snapshot. */
+export function statusOf(s: Pick<SbState, 'presence'>, e: SbListEntry): string {
+  const st = s.presence[e.member.user.id] ?? e.status;
+  return ONLINE.has(st) ? st : 'offline';
+}
+
+/**
+ * The member list grouped like Discord does it, worked out here rather than taken
+ * from the instance: Spacebar's server makes a group for every role (hoisted or not),
+ * keeps groups whose members are all offline, repeats groups per range, and only
+ * changes when asked again. Online people go under their highest hoisted role, else
+ * Online; everyone offline goes under Offline. Live presence decides who is online.
+ */
+export function memberGroups(
+  g: SbGuild | undefined,
+  list: SbMemberList | undefined,
+  s: Pick<SbState, 'presence' | 'members'> = { presence: {}, members: {} }
+): MemberGroup[] {
+  if (!g || !list) return [];
+  const roles = (g.roles ?? []).filter((r) => r.id !== g.id).sort((a, b) => b.position - a.position);
+  const hoisted = roles.filter((r) => r.hoist);
+  const byRole = new Map<string, SbListEntry[]>();
+  const online: SbListEntry[] = [];
+  const offline: SbListEntry[] = [];
+  const seen = new Set<string>();
+  for (const e of list.entries) {
+    const uid = e.member.user.id;
+    if (seen.has(uid)) continue;
+    seen.add(uid);
+    const st = statusOf(s, e);
+    const live = { ...e, member: s.members[g.id]?.[uid] ?? e.member, status: st };
+    if (st === 'offline') {
+      offline.push(live);
+      continue;
+    }
+    const mine = new Set(live.member.roles);
+    const top = hoisted.find((r) => mine.has(r.id));
+    if (top) byRole.set(top.id, [...(byRole.get(top.id) ?? []), live]);
+    else online.push(live);
+  }
+  const name = (e: SbListEntry) => (e.member.nick || e.member.user.display_name || e.member.user.username).toLowerCase();
+  const sorted = (xs: SbListEntry[]) => xs.sort((a, b) => (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
+  const out: MemberGroup[] = [];
+  for (const r of hoisted) {
+    const xs = byRole.get(r.id);
+    if (xs?.length) out.push({ id: r.id, label: r.name, count: xs.length, entries: sorted(xs) });
+  }
+  if (online.length) out.push({ id: 'online', label: 'Online', count: online.length, entries: sorted(online) });
+  if (offline.length) out.push({ id: 'offline', label: 'Offline', count: offline.length, entries: sorted(offline) });
+  return out;
+}
+
+/** A member-list page: the first replaces the list, later ones add new people. */
+function mergeList(old: SbMemberList | undefined, ev: Extract<BackendEvent, { type: 'sb_member_list' }>): SbMemberList {
+  const start = ev.start ?? 0;
+  const next = start + MEMBER_PAGE;
+  if (!old || start === 0) {
+    return { groups: ev.groups, entries: ev.entries, memberCount: ev.member_count, onlineCount: ev.online_count, next };
+  }
+  const fresh = new Map(ev.entries.map((e) => [e.member.user.id, e]));
+  const entries = old.entries.map((e) => fresh.get(e.member.user.id) ?? e);
+  const have = new Set(entries.map((e) => e.member.user.id));
+  for (const e of ev.entries) if (!have.has(e.member.user.id)) entries.push(e);
+  return { groups: old.groups, entries, memberCount: ev.member_count, onlineCount: ev.online_count, next: Math.max(old.next, next) };
+}
+
+/** Online people in a member list, by live presence. */
+export function onlineCount(list: SbMemberList | undefined, s: Pick<SbState, 'presence'>): number {
+  return (list?.entries ?? []).filter((e) => statusOf(s, e) !== 'offline').length;
+}
+
+/**
+ * The channels a server's counts cover: exactly what its channel list can show
+ * (text and announcement channels you can view, and their threads). The
+ * instance's read states also count pings in channels you can't see (it adds
+ * an @everyone to every member's count), so those must not reach the badges.
+ */
+const listed = new WeakMap<SbGuild, { me: SbUser | null; mine: SbMember | undefined; ids: string[] }>();
+
+function chanIds(s: SbState, view: string): string[] {
+  if (view === HOME) return s.dms.map((d) => d.id);
+  const g = s.guilds.find((x) => x.id === view);
+  if (!g) return [];
+  // Same guild, you and your roles there: same list (this runs on every render, for every server).
+  const mine = s.me ? s.members[g.id]?.[s.me.id] : undefined;
+  const hit = listed.get(g);
+  if (hit && hit.me === s.me && hit.mine === mine) return hit.ids;
+  const out: string[] = [];
+  for (const group of channelGroups(g, s)) {
+    for (const c of group.channels) {
+      out.push(c.id);
+      for (const t of threadsOf(g, c.id)) out.push(t.id);
+    }
+  }
+  listed.set(g, { me: s.me, mine, ids: out });
+  return out;
+}
+
+/** Unread messages in a guild (or HOME for DMs): drives the pip and bold names. */
+export function unreadIn(s: SbState, view: string): number {
+  return chanIds(s, view).reduce((n, id) => n + (s.chans[id]?.unread ?? 0), 0);
+}
+
+/** Messages that need you in a guild (or HOME): drives the number badges. */
+export function mentionsIn(s: SbState, view: string): number {
+  return chanIds(s, view).reduce((n, id) => n + (s.chans[id]?.mentions ?? 0), 0);
+}
+
+/**
+ * Whether a new message should count as a notification: anything in a DM or group
+ * DM, or a guild message that mentions you, a role you have, or @everyone/@here.
+ */
+export function pingsMe(s: Pick<SbState, 'me' | 'dms' | 'guilds' | 'members'>, m: import('./xmpp').SbMessage): boolean {
+  const me = s.me?.id;
+  if (!me || m.author.id === me) return false;
+  if (s.dms.some((d) => d.id === m.channel_id)) return true;
+  if (m.mentions?.some((u) => u.id === me)) return true;
+  const text = m.content ?? '';
+  if (text.includes(`<@${me}>`) || text.includes(`<@!${me}>`)) return true;
+  // @everyone/@here and role pings count only when the server says they pinged: it checks
+  // Mention Everyone and whether the role may be mentioned. (Older data without those fields: read the text.)
+  if (m.mention_everyone ?? /(^|[^\w`])@(everyone|here)\b/.test(text)) return true;
+  const g = m.guild_id ? s.guilds.find((x) => x.id === m.guild_id) : s.guilds.find((x) => x.channels?.some((c) => c.id === m.channel_id));
+  const roles = g ? s.members[g.id]?.[me]?.roles ?? [] : [];
+  if (m.mention_roles) return roles.some((r) => m.mention_roles!.includes(r));
+  return roles.some((r) => text.includes(`<@&${r}>`));
+}
+
+/** Show `<@id>`, `<#id>` and custom emoji as readable text. */
+export function readable(
+  content: string,
+  s: Pick<SbState, 'dms' | 'guilds' | 'me'> & Partial<Pick<SbState, 'users'>>,
+  authors: SbUser[] = []
+): string {
+  const users = new Map<string, SbUser>(Object.entries(s.users ?? {}));
+  for (const u of authors) users.set(u.id, u);
+  for (const d of s.dms) for (const u of d.recipients) users.set(u.id, u);
+  if (s.me) users.set(s.me.id, s.me);
+  const chans = new Map<string, string>();
+  const roles = new Map<string, string>();
+  for (const g of s.guilds) {
+    for (const c of g.channels ?? []) if (c.name) chans.set(c.id, c.name);
+    for (const r of g.roles ?? []) roles.set(r.id, r.name);
+  }
+  return content
+    .replace(/<@!?(\d+)>/g, (_, id) => `@${users.has(id) ? userName(users.get(id)) : 'someone'}`)
+    .replace(/<#(\d+)>/g, (_, id) => `#${chans.get(id) ?? 'channel'}`)
+    .replace(/<@&(\d+)>/g, (_, id) => `@${roles.get(id) ?? 'role'}`)
+    .replace(/<t:(-?\d+)(?::[tTdDfFR])?>/g, (_, sec) => {
+      const d = new Date(Number(sec) * 1000);
+      return isNaN(d.getTime()) ? 'a time' : d.toLocaleString();
+    })
+    .replace(/<a?:(\w+):\d+>/g, ':$1:');
+}
+
+export type SbItem =
+  | { t: 'day'; key: string; label: string }
+  | { t: 'new'; key: string }
+  | { t: 'group'; key: string; author: SbUser; own: boolean; msgs: SbMsg[] };
+
+/** Day separators, and runs by one author within 7 minutes. */
+export function sbTimeline(msgs: SbMsg[], now = Date.now(), newAfter: string | null = null): SbItem[] {
+  const out: SbItem[] = [];
+  let lastDay = '';
+  let cur: Extract<SbItem, { t: 'group' }> | null = null;
+  let divided = !newAfter;
+  for (const m of msgs) {
+    // The "New" divider: before the first message from someone else after where you left off.
+    if (!divided && m.id && !m.own && idCmp(m.id, newAfter!) > 0) {
+      out.push({ t: 'new', key: `n-${m.key}` });
+      divided = true;
+      cur = null;
+    }
+    const day = dayLabel(m.ts, now);
+    if (day !== lastDay) {
+      out.push({ t: 'day', key: `d-${m.key}`, label: day });
+      lastDay = day;
+      cur = null;
+    }
+    const prev = cur?.msgs[cur.msgs.length - 1];
+    const plain = (x: SbMsg) => !x.kind || x.kind === 19 || x.kind === 20;
+    if (cur && prev && plain(m) && plain(prev) && !m.reply && cur.author.id === m.author.id && m.ts - prev.ts < 7 * 60000) {
+      cur.msgs.push(m);
+    } else {
+      cur = { t: 'group', key: `g-${m.key}`, author: m.author, own: m.own, msgs: [m] };
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
+// ---- Friends ----
+
+export const REL = { FRIEND: 1, BLOCKED: 2, INCOMING: 3, OUTGOING: 4 } as const;
+
+export type FriendTab = 'online' | 'all' | 'pending' | 'blocked';
+
+/** People on one tab of the friends page, by name. */
+export function friendRows(s: Pick<SbState, 'relationships' | 'presence' | 'users'>, tab: FriendTab): SbRelationship[] {
+  const all = Object.values(s.relationships);
+  const pick =
+    tab === 'blocked'
+      ? all.filter((r) => r.kind === REL.BLOCKED)
+      : tab === 'pending'
+        ? all.filter((r) => r.kind === REL.INCOMING || r.kind === REL.OUTGOING)
+        : all.filter((r) => r.kind === REL.FRIEND && (tab === 'all' || ONLINE.has(s.presence[r.id] ?? 'offline')));
+  const name = (r: SbRelationship) => userName(r.user ?? s.users[r.id]).toLowerCase();
+  // Incoming requests first on the pending tab.
+  return pick.sort((a, b) => (tab === 'pending' && a.kind !== b.kind ? a.kind - b.kind : name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
+}
+
+export function relationshipWith(s: Pick<SbState, 'relationships'>, userId: string): number {
+  return s.relationships[userId]?.kind ?? 0;
+}
+
+/** `name#1234`, or just the name when the instance has no discriminators. */
+export function userTag(u?: SbUser | null): string {
+  if (!u) return '';
+  return u.discriminator && /^\d+$/.test(u.discriminator) && Number(u.discriminator) !== 0 ? `${u.username}#${u.discriminator}` : u.username;
+}
+
+/** "name#1234" → parts Spacebar's friend request needs. */
+export function parseTag(input: string): { username: string; discriminator: string } | null {
+  const m = /^\s*@?(.+?)#(\d{1,4})\s*$/.exec(input);
+  if (!m || !m[1].trim()) return null;
+  return { username: m[1].trim(), discriminator: m[2].padStart(4, '0') };
+}
+
+/** Who is typing in a channel right now (names, yourself excluded). */
+export function typingNames(s: Pick<SbState, 'typing' | 'users' | 'members' | 'me'>, channelId: string, guildId: string | null | undefined, now: number): string[] {
+  const who = s.typing[channelId] ?? {};
+  return Object.entries(who)
+    .filter(([u, until]) => until > now && u !== s.me?.id)
+    .map(([u]) => {
+      const user = s.users[u];
+      return user ? memberName(s, guildId, user) : 'Someone';
+    });
+}
+
+export function typingLine(names: string[]): string {
+  if (!names.length) return '';
+  if (names.length === 1) return `${names[0]} is typing…`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
+  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]} are typing…`;
+  return 'Several people are typing…';
+}
+
+/** Threads under a channel, newest first. */
+export function threadsOf(g: SbGuild, parentId: string): SbChannel[] {
+  return (g.channels ?? []).filter((c) => isThread(c.kind) && c.parent_id === parentId).sort((a, b) => idCmp(b.id, a.id));
+}
+
+/** An invite link or code → the code. */
+export function inviteCode(input: string): string {
+  const t = input.trim().replace(/[?#].*$/, '');
+  const parts = t.split('/').filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
+
+export const isImage = (a: SbAttachment) =>
+  !!a.url && (a.content_type ? a.content_type.startsWith('image/') : /\.(png|jpe?g|gif|webp)$/i.test(a.filename));
+
+export function sizeLabel(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** No @ and not a phone number: probably a username, which Spacebar's sign-in doesn't accept. */
+export function looksLikeUsername(login: string): boolean {
+  const t = login.trim();
+  return !!t && !t.includes('@') && !/^\+?[\d\s()-]{5,}$/.test(t);
+}
+
+/** An embed that is only a picture (a GIF link, an image link): shown without the card. */
+export function imageOnly(e: SbEmbed): boolean {
+  return !!e.image && !e.author && !e.title && !e.description && !e.fields.length && !e.footer;
+}
+
+/**
+ * The message is just the link a picture embed shows (a Tenor or Giphy link,
+ * say): the picture stands in for it, as in Discord.
+ */
+export function linkShownAsImage(content: string, embeds: SbEmbed[] | undefined): boolean {
+  const c = content.trim().replace(/\/$/, '');
+  if (!c || /\s/.test(c) || !/^https?:\/\//i.test(c)) return false;
+  return (embeds ?? []).some((e) => imageOnly(e) && !!e.url && e.url.trim().replace(/\/$/, '').toLowerCase() === c.toLowerCase());
+}
+
+// ---- Search ----
+
+export interface SbSearch {
+  guild: string;
+  query: string;
+  offset: number;
+  total: number;
+  /** null while loading. */
+  messages: SbMsg[] | null;
+  error?: string | null;
+}
+
+/** Results per search page (what the backend asks the instance for). */
+export const SEARCH_PAGE = 25;
+
+// ---- Custom emoji ----
+
+/** A guild's custom emoji by id (for reactions and emoji-only messages). */
+export function guildEmoji(g: SbGuild | undefined, id: string): SbEmoji | undefined {
+  return g?.emojis?.find((e) => e.id === id);
+}
+
+/** A message that is only custom emoji (up to 27, as Discord shows large), or null. */
+export function emojiOnly(content: string): { name: string; id: string; animated: boolean }[] | null {
+  const t = content.trim();
+  if (!t || t.length > 2000) return null;
+  const out: { name: string; id: string; animated: boolean }[] = [];
+  const rest = t.replace(/<(a?):(\w{1,64}):(\d{1,20})>/g, (_, a, name, id) => {
+    out.push({ name, id, animated: a === 'a' });
+    return '';
+  });
+  return out.length && out.length <= 27 && !rest.trim() ? out : null;
+}
+
+/** Common emoji for the full reaction picker, by group. */
+export const EMOJI_GROUPS: { label: string; list: string[] }[] = [
+  { label: 'Smileys', list: ['😀', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '😉', '😊', '😇', '🥰', '😍', '🤩', '😘', '😋', '😛', '😜', '🤪', '🤗', '🤔', '🤨', '😐', '😑', '😶', '🙄', '😏', '😬', '😌', '😴', '🤒', '🤯', '🥳', '😎', '🤓', '😕', '😟', '😮', '😲', '😳', '🥺', '😢', '😭', '😱', '😤', '😡', '🤬', '💀'] },
+  { label: 'Gestures', list: ['👍', '👎', '👏', '🙌', '👋', '🤝', '🙏', '✌️', '🤞', '🤙', '👌', '🤌', '👀', '💪', '🫡', '🫶'] },
+  { label: 'Hearts', list: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '💔', '💯', '✨', '🔥'] },
+  { label: 'Things', list: ['🎉', '🎊', '🎁', '🏆', '⭐', '🌟', '☕', '🍕', '🍰', '🍻', '🎮', '🎵', '📌', '📎', '💡', '⏰', '✅', '❌', '⚠️', '❓', '❗', '➕', '🚀', '🐛'] },
+  { label: 'Nature', list: ['🐶', '🐱', '🦊', '🐻', '🐼', '🐸', '🐧', '🦄', '🐝', '🌱', '🌸', '🌈', '☀️', '🌙', '❄️', '🌊'] },
+];
+
+// ---- Channel permission overwrites ----
+
+/** What a channel overwrite can set, by bit index (some are above 32 bits). */
+export const OVERWRITE_PERMS: { index: number; label: string }[] = [
+  { index: 10, label: 'View channel' },
+  { index: 11, label: 'Send messages' },
+  { index: 16, label: 'Read message history' },
+  { index: 6, label: 'Add reactions' },
+  { index: 15, label: 'Attach files' },
+  { index: 14, label: 'Embed links' },
+  { index: 17, label: 'Mention @everyone' },
+  { index: 13, label: 'Manage messages' },
+  { index: CREATE_PUBLIC_THREADS, label: 'Create threads' },
+  { index: PIN_MESSAGES, label: 'Pin messages' },
+  { index: 4, label: 'Manage channel' },
+];
+
+export type Tri = 'allow' | 'inherit' | 'deny';
+
+const big = (x: string | null | undefined): bigint => {
+  try {
+    return /^\d{1,40}$/.test(x ?? '') ? BigInt(x!) : BigInt(0);
+  } catch {
+    return BigInt(0);
+  }
+};
+
+/** One permission's setting in an overwrite. */
+export function overwriteBit(o: Pick<SbOverwrite, 'allow' | 'deny'>, index: number): Tri {
+  const m = BigInt(1) << BigInt(index);
+  if ((big(o.deny) & m) !== BigInt(0)) return 'deny';
+  if ((big(o.allow) & m) !== BigInt(0)) return 'allow';
+  return 'inherit';
+}
+
+/** The overwrite with one permission changed. */
+export function withOverwriteBit(o: Pick<SbOverwrite, 'allow' | 'deny'>, index: number, v: Tri): { allow: string; deny: string } {
+  const m = BigInt(1) << BigInt(index);
+  let allow = big(o.allow) & ~m;
+  let deny = big(o.deny) & ~m;
+  if (v === 'allow') allow |= m;
+  if (v === 'deny') deny |= m;
+  return { allow: allow.toString(), deny: deny.toString() };
+}
+
+/** An overwrite's label: the role or member it applies to. */
+export function overwriteName(s: Pick<SbState, 'users' | 'members'>, g: SbGuild, o: SbOverwrite): string {
+  if (o.kind === 0) return o.id === g.id ? '@everyone' : g.roles?.find((r) => r.id === o.id)?.name ?? 'Deleted role';
+  const u = s.users?.[o.id] ?? s.members[g.id]?.[o.id]?.user;
+  return u ? userName(u) : 'A member';
+}

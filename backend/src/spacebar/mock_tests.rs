@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+//! Runs the Spacebar session against a tiny in-process mock of the instance
+//! (HTTP + WebSocket on 127.0.0.1). The mock follows the shapes in
+//! spacebarchat/server; it is a stand-in for tests, not a real instance.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+use super::{Params, SbCmd, start};
+use crate::ipc::{ConnState, Event};
+
+const PASSWORD: &str = "s3cret-pass-word";
+const TOKEN: &str = "tok-0123456789";
+
+/// (method, path, raw body) of every request, plus ("WS", op, data) for gateway sends.
+type Log = Arc<Mutex<Vec<(String, String, String)>>>;
+
+struct Mock {
+    http_port: u16,
+    logged_out: Arc<AtomicBool>,
+    log: Log,
+}
+
+impl Mock {
+    fn find(&self, method: &str, path: &str) -> Option<String> {
+        self.log.lock().unwrap().iter().find(|(m, p, _)| m == method && p == path).map(|(_, _, b)| b.clone())
+    }
+}
+
+/// A 3×2 red PNG, as the instance's CDN would serve an attachment.
+fn png() -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(3, 2, image::Rgb([200, 0, 0]));
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    out
+}
+
+fn msg(id: &str, author: &str, content: &str) -> Value {
+    json!({
+        "id": id, "channel_id": "10", "guild_id": "7", "content": content,
+        "timestamp": "2026-12-16T10:00:00.000+00:00", "edited_timestamp": null,
+        "author": {"id": author, "username": format!("user{author}"), "avatar": null},
+        "attachments": []
+    })
+}
+
+async fn respond(s: &mut TcpStream, status: &str, body: &Value) {
+    let b = if body.is_null() { String::new() } else { body.to_string() };
+    let r = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+        b.len()
+    );
+    let _ = s.write_all(r.as_bytes()).await;
+}
+
+async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: Arc<AtomicBool>, log: Log) {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let head = loop {
+        let n = s.read(&mut tmp).await.unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..i]).to_string();
+            let len = head
+                .lines()
+                .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                .unwrap_or(0);
+            while buf.len() < i + 4 + len {
+                let n = s.read(&mut tmp).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            let raw = String::from_utf8_lossy(&buf[i + 4..]).to_string();
+            break (head, serde_json::from_slice::<Value>(&buf[i + 4..]).unwrap_or(Value::Null), raw);
+        }
+    };
+    let (head, body, raw) = (head.0, head.1, head.2);
+    let first = head.lines().next().unwrap_or("").to_string();
+    let authed = head.lines().any(|l| l.eq_ignore_ascii_case(&format!("authorization: {TOKEN}")));
+    let path = first.split(' ').nth(1).unwrap_or("");
+    let method = first.split(' ').next().unwrap_or("");
+    log.lock().unwrap().push((method.to_string(), path.to_string(), raw));
+    let multipart = head.to_ascii_lowercase().contains("content-type: multipart/form-data");
+    match (method, path) {
+        ("GET", "/media/pic.png") => {
+            let b = png();
+            let h = format!("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+            let _ = s.write_all(h.as_bytes()).await;
+            let _ = s.write_all(&b).await;
+        }
+        ("GET", "/.well-known/spacebar/client") => {
+            respond(&mut s, "200 OK", &json!({
+                "api": {"baseUrl": format!("http://127.0.0.1:{http_port}"), "apiVersions": {"default": "9"}},
+                "cdn": {"baseUrl": format!("http://127.0.0.1:{http_port}")},
+                "gateway": {"baseUrl": format!("ws://127.0.0.1:{ws_port}")}
+            })).await
+        }
+        ("POST", "/api/v9/auth/login") => {
+            let pw = body.get("password").and_then(Value::as_str).unwrap_or("");
+            match pw {
+                PASSWORD => respond(&mut s, "200 OK", &json!({"token": TOKEN, "user_id": "1"})).await,
+                "mfa-account-pw" => respond(&mut s, "200 OK", &json!({"mfa": true, "ticket": "T1", "sms": false, "token": null})).await,
+                "stale-token-pw" => respond(&mut s, "200 OK", &json!({"token": "stale"})).await,
+                _ => respond(&mut s, "400 Bad Request", &json!({
+                    "code": 50035, "message": "Invalid Form Body",
+                    "errors": {"login": {"_errors": [{"code": "INVALID_LOGIN", "message": "auth:login.INVALID_LOGIN"}]}}
+                })).await,
+            }
+        }
+        ("POST", "/api/v9/auth/mfa/totp") => {
+            if body["code"] == "123456" && body["ticket"] == "T1" {
+                respond(&mut s, "200 OK", &json!({"token": TOKEN})).await
+            } else {
+                respond(&mut s, "400 Bad Request", &json!({"code": 60008, "message": "Invalid two-factor code"})).await
+            }
+        }
+        _ if !authed => respond(&mut s, "401 Unauthorized", &json!({"message": "Unauthorized", "code": 0})).await,
+        ("GET", "/api/v9/channels/10/messages?limit=50") => {
+            // Newest first, like the real API.
+            respond(&mut s, "200 OK", &json!([msg("300", "2", "second"), msg("200", "1", "first")])).await
+        }
+        ("POST", "/api/v9/channels/10/messages") if multipart => {
+            let mut m = msg("401", "1", "here it is");
+            m["attachments"] = json!([{"id": "900", "filename": "note.txt", "size": 5, "content_type": "text/plain",
+                "url": format!("http://127.0.0.1:{http_port}/attachments/10/401/note.txt")}]);
+            respond(&mut s, "200 OK", &m).await
+        }
+        ("POST", "/api/v9/channels/10/messages") => {
+            let content = body["content"].as_str().unwrap_or("").to_string();
+            respond(&mut s, "200 OK", &msg("400", "1", &content)).await
+        }
+        ("PATCH", "/api/v9/channels/10/messages/400") => {
+            let mut m = msg("400", "1", body["content"].as_str().unwrap_or(""));
+            m["edited_timestamp"] = json!("2026-12-16T10:05:00.000+00:00");
+            respond(&mut s, "200 OK", &m).await
+        }
+        ("DELETE", "/api/v9/channels/10/messages/400")
+        | ("PUT", "/api/v9/channels/10/messages/250/reactions/%F0%9F%91%8D/@me")
+        | ("POST", "/api/v9/channels/10/typing")
+        | ("POST", "/api/v9/users/@me/relationships") => respond(&mut s, "204 No Content", &Value::Null).await,
+        ("POST", "/api/v9/invites/AbC-1") => respond(&mut s, "200 OK", &json!({"code": "AbC-1", "guild_id": "8", "guild": {"id": "8"}})).await,
+        ("POST", "/api/v9/channels/11/messages") => {
+            respond(&mut s, "403 Forbidden", &json!({"message": "Missing Permissions", "code": 50013})).await
+        }
+        ("POST", "/api/v9/auth/logout") => {
+            logged_out.store(true, Ordering::SeqCst);
+            respond(&mut s, "204 No Content", &Value::Null).await
+        }
+        _ => respond(&mut s, "404 Not Found", &json!({"message": "Not found"})).await,
+    }
+}
+
+async fn ws_conn(s: TcpStream, log: Log) {
+    let Ok(mut ws) = tokio_tungstenite::accept_async(s).await else { return };
+    let send = |v: Value| Message::Text(v.to_string().into());
+    let _ = ws.send(send(json!({"op": 10, "d": {"heartbeat_interval": 45000}}))).await;
+    let Some(Ok(Message::Text(t))) = ws.next().await else { return };
+    let ident: Value = serde_json::from_str(&t).unwrap();
+    assert_eq!(ident["op"], 2);
+    // Arkta says it is online, or the server keeps its session offline.
+    assert_eq!(ident["d"]["presence"]["status"], "online");
+    if ident["d"]["token"] != TOKEN {
+        let _ = ws.close(Some(CloseFrame { code: CloseCode::from(4004), reason: "Authentication failed".into() })).await;
+        return;
+    }
+    let ready = json!({"op": 0, "s": 1, "t": "READY", "d": {
+        "v": 9, "session_id": "S",
+        "user": {"id": "1", "username": "me", "global_name": "Me", "avatar": null},
+        "guilds": [{"id": "7", "name": "Club", "icon": null, "banner": null, "owner_id": "2", "description": "A club",
+            "roles": [
+                {"id": "7", "name": "@everyone", "color": 0, "position": 0, "hoist": false, "permissions": "3072"},
+                {"id": "70", "name": "Mods", "color": 15158332, "position": 2, "hoist": true, "permissions": "8192"}
+            ],
+            "channels": [
+                {"id": "10", "type": 0, "name": "general", "position": 1, "guild_id": "7", "permission_overwrites": []},
+                {"id": "9", "type": 4, "name": "Text", "position": 0, "guild_id": "7"},
+                {"id": "11", "type": 0, "name": "announcements", "position": 2, "guild_id": "7",
+                    "permission_overwrites": [{"id": "7", "type": 0, "allow": "0", "deny": "2048"}]}
+            ]}],
+        "merged_members": [[{"roles": ["70"], "nick": "Boss", "joined_at": "2026-01-02T03:04:05.000Z", "guild": {"id": "7"}}]],
+        "relationships": [
+            {"id": "2", "type": 1, "nickname": null, "user": {"id": "2", "username": "ana", "discriminator": "0042"}},
+            {"id": "5", "type": 3, "nickname": null, "user": {"id": "5", "username": "eve", "discriminator": "0007"}},
+            {"id": "6", "type": 9, "user": {"id": "6", "username": "odd"}}
+        ],
+        "presences": [{"user": {"id": "2"}, "status": "idle", "activities": []}],
+        "private_channels": [{"id": "20", "type": 1, "recipients": [{"id": "2", "username": "ana"}]}]
+    }});
+    let _ = ws.send(send(ready)).await;
+    let mut live = msg("250", "2", "hello from ana");
+    live["guild_id"] = json!("7");
+    live["member"] = json!({"roles": ["70"], "nick": null});
+    let _ = ws.send(send(json!({"op": 0, "s": 2, "t": "MESSAGE_CREATE", "d": live}))).await;
+    let extras = [
+        ("RELATIONSHIP_ADD", json!({"id": "8", "type": 4, "user": {"id": "8", "username": "fin", "discriminator": "0001"}})),
+        // Your own typing is never shown back to you.
+        ("TYPING_START", json!({"channel_id": "10", "user_id": "1", "timestamp": 1})),
+        ("TYPING_START", json!({"channel_id": "10", "guild_id": "7", "user_id": "2", "timestamp": 1,
+            "member": {"user": {"id": "2", "username": "ana"}, "roles": ["70"]}})),
+        ("MESSAGE_REACTION_ADD", json!({"user_id": "1", "channel_id": "10", "message_id": "250", "guild_id": "7", "emoji": {"id": null, "name": "👍"}})),
+        ("RELATIONSHIP_REMOVE", json!({"id": "5", "type": 3})),
+    ];
+    for (i, (t, d)) in extras.into_iter().enumerate() {
+        let _ = ws.send(send(json!({"op": 0, "s": 10 + i, "t": t, "d": d}))).await;
+    }
+    while let Some(Ok(m)) = ws.next().await {
+        if let Message::Text(t) = m {
+            let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+            if v["op"] == 1 {
+                let _ = ws.send(send(json!({"op": 11, "d": {}}))).await;
+            }
+            if v["op"] == 3 {
+                log.lock().unwrap().push(("WS".into(), "3".into(), v["d"]["status"].as_str().unwrap_or("").into()));
+            }
+            // Lazy request: answer like Spacebar's LazyRequest.ts.
+            // A second page: only the range Arkta asked for.
+            if v["op"] == 14 && v["d"]["channels"]["10"][0][0] == 300 {
+                assert_eq!(v["d"]["channels"]["10"], json!([[300, 399], [400, 499], [500, 599]]));
+                let page = json!({"op": 0, "s": 4, "t": "GUILD_MEMBER_LIST_UPDATE", "d": {
+                    "guild_id": "7", "member_count": 301, "online_count": 2, "groups": [{"id": "offline", "count": 1}],
+                    "ops": [{"op": "SYNC", "range": [300, 399], "items": [
+                        {"group": {"id": "offline", "count": 1}},
+                        {"member": {"user": {"id": "4", "username": "cy"}, "roles": [], "presence": {"status": "offline"}}}
+                    ]}, {"op": "SYNC", "range": [400, 499], "items": []}, {"op": "SYNC", "range": [500, 599], "items": []}]
+                }});
+                let _ = ws.send(send(page)).await;
+            } else if v["op"] == 14 && v["d"]["channels"]["10"].is_array() {
+                let list = json!({"op": 0, "s": 3, "t": "GUILD_MEMBER_LIST_UPDATE", "d": {
+                    "guild_id": "7", "id": "everyone", "member_count": 2, "online_count": 1,
+                    "groups": [{"id": "70", "count": 1}, {"id": "offline", "count": 1}],
+                    "ops": [{"op": "SYNC", "range": [0, 99], "items": [
+                        {"group": {"id": "70", "count": 1}},
+                        {"member": {"user": {"id": "2", "username": "ana"}, "roles": ["70"], "presence": {"status": "online",
+                            "activities": [{"type": 0, "name": "chess"}, {"type": 4, "name": "Custom Status", "state": "brb", "emoji": {"name": "☕"}}]}}},
+                        // A session that never sent a status: the server lists it as online.
+                        {"group": {"id": "online", "count": 1}},
+                        {"member": {"user": {"id": "3", "username": "bo"}, "roles": [], "presence": {"status": "unknown",
+                            "activities": [{"type": 4, "state": "stale"}]}}},
+                        {"group": {"id": "offline", "count": 1}},
+                        {"member": {"user": {"id": "1", "username": "me"}, "roles": [], "presence": {"status": "offline"}}}
+                    ]}, {"op": "SYNC", "range": [100, 199], "items": [
+                        {"group": {"id": "70", "count": 1}},
+                        {"member": {"user": {"id": "2", "username": "ana"}, "roles": ["70"], "presence": {"status": "online"}}}
+                    ]}]
+                }});
+                let _ = ws.send(send(list)).await;
+            }
+        }
+    }
+}
+
+async fn mock() -> Mock {
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (http_port, ws_port) = (http.local_addr().unwrap().port(), ws.local_addr().unwrap().port());
+    let logged_out = Arc::new(AtomicBool::new(false));
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let (lo, l1, l2) = (logged_out.clone(), log.clone(), log.clone());
+    tokio::spawn(async move {
+        while let Ok((s, _)) = http.accept().await {
+            tokio::spawn(http_conn(s, http_port, ws_port, lo.clone(), l1.clone()));
+        }
+    });
+    tokio::spawn(async move {
+        while let Ok((s, _)) = ws.accept().await {
+            tokio::spawn(ws_conn(s, l2.clone()));
+        }
+    });
+    Mock { http_port, logged_out, log }
+}
+
+fn params(port: u16, password: &str) -> Params {
+    Params {
+        instance: format!("localhost:{port}"),
+        login: "Me@Example.org".into(),
+        password: password.into(),
+        remember: false,
+        use_saved: false,
+        keychain: false,
+    }
+}
+
+struct Events {
+    rx: mpsc::UnboundedReceiver<Event>,
+    seen: Vec<String>,
+}
+
+impl Events {
+    /// Wait for the first event matching `f`, keeping every event's JSON.
+    async fn until(&mut self, what: &str, f: impl Fn(&Event) -> bool) -> Event {
+        loop {
+            let ev = tokio::time::timeout(Duration::from_secs(10), self.rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for {what}; saw {:#?}", self.seen))
+                .expect("event channel closed");
+            self.seen.push(serde_json::to_string(&ev).unwrap());
+            if f(&ev) {
+                return ev;
+            }
+        }
+    }
+
+    fn assert_no_secrets(&self) {
+        for line in &self.seen {
+            assert!(!line.contains(PASSWORD), "password leaked: {line}");
+            assert!(!line.contains(TOKEN), "token leaked: {line}");
+        }
+    }
+}
+
+fn setup() -> (mpsc::UnboundedSender<Event>, Events) {
+    let _ = tokio_xmpp::rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let (tx, rx) = mpsc::unbounded_channel();
+    (tx, Events { rx, seen: vec![] })
+}
+
+#[tokio::test]
+async fn signs_in_reads_sends_and_signs_out() {
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, PASSWORD), tx).expect("start");
+
+    let ready = ev.until("ready", |e| matches!(e, Event::SbReady { .. })).await;
+    let Event::SbReady { user, guilds, dms, members, .. } = ready else { unreachable!() };
+    assert_eq!((members[0].guild_id.as_str(), members[0].roles.clone(), members[0].user.id.as_str()), ("7", vec!["70".to_string()], "1"));
+    let roles = guilds[0].roles.as_ref().unwrap();
+    assert_eq!(roles.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["70", "7"], "highest first");
+    assert_eq!((roles[0].color, roles[0].permissions.as_str()), (0xE74C3C, "8192"));
+    assert_eq!(guilds[0].owner_id.as_deref(), Some("2"));
+    let ann = guilds[0].channels.as_ref().unwrap().iter().find(|c| c.id == "11").unwrap();
+    assert_eq!((ann.overwrites[0].kind, ann.overwrites[0].deny.as_str()), (0, "2048"));
+    assert_eq!(user.display_name.as_deref(), Some("Me"));
+    let ch = guilds[0].channels.as_ref().unwrap();
+    assert_eq!(ch.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["9", "10", "11"]);
+    assert_eq!(dms[0].recipients[0].username, "ana");
+    ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+
+    let mem = ev.until("author membership", |e| matches!(e, Event::SbMember { .. })).await;
+    let Event::SbMember { member } = mem else { unreachable!() };
+    assert_eq!((member.user.id.as_str(), member.roles.clone()), ("2", vec!["70".to_string()]));
+    let live = ev.until("live message", |e| matches!(e, Event::SbMessage { .. })).await;
+    let Event::SbMessage { message, client_id } = live else { unreachable!() };
+    assert_eq!((message.content.as_str(), message.own, client_id), ("hello from ana", false, None));
+
+    h.tx.send(SbCmd::Members { guild_id: "7".into(), channel_id: "10".into(), start: 0 }).await.unwrap();
+    let list = ev.until("member list", |e| matches!(e, Event::SbMemberList { .. })).await;
+    let Event::SbMemberList { entries, groups, member_count, online_count, start, .. } = list else { unreachable!() };
+    assert_eq!(start, 0);
+    assert_eq!((member_count, online_count, groups.len()), (2, 1, 2));
+    assert_eq!(
+        entries.iter().map(|e| (e.group.as_str(), e.member.user.username.as_str(), e.status.as_str())).collect::<Vec<_>>(),
+        [("70", "ana", "online"), ("online", "bo", "online"), ("offline", "me", "offline")]
+    );
+    assert_eq!(entries.iter().map(|e| e.activity.as_deref()).collect::<Vec<_>>(), [Some("☕ brb"), Some("stale"), None]);
+
+    h.tx.send(SbCmd::Members { guild_id: "7".into(), channel_id: "10".into(), start: 300 }).await.unwrap();
+    let page = ev.until("member list page", |e| matches!(e, Event::SbMemberList { start: 300, .. })).await;
+    let Event::SbMemberList { entries, .. } = page else { unreachable!() };
+    assert_eq!(entries.iter().map(|e| e.member.user.username.as_str()).collect::<Vec<_>>(), ["cy"]);
+
+    h.tx.send(SbCmd::History { channel_id: "10".into(), before: None, around: None }).await.unwrap();
+    let hist = ev.until("history", |e| matches!(e, Event::SbHistory { .. })).await;
+    let Event::SbHistory { messages, complete, .. } = hist else { unreachable!() };
+    assert_eq!(messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["200", "300"], "oldest first");
+    assert!(messages[0].own && !messages[1].own);
+    assert!(complete);
+
+    h.tx.send(SbCmd::Send { channel_id: "10".into(), body: "hi all".into(), client_id: Some("c1".into()), reply_to: None }).await.unwrap();
+    let sent = ev.until("sent", |e| matches!(e, Event::SbMessage { client_id: Some(_), .. })).await;
+    let Event::SbMessage { message, client_id } = sent else { unreachable!() };
+    assert_eq!((message.content.as_str(), message.own, client_id.as_deref()), ("hi all", true, Some("c1")));
+
+    h.tx.send(SbCmd::Send { channel_id: "11".into(), body: "x".into(), client_id: Some("c2".into()), reply_to: None }).await.unwrap();
+    let denied = ev.until("send error", |e| matches!(e, Event::Error { code: "sb_send_failed", .. })).await;
+    let Event::Error { message, client_id, .. } = denied else { unreachable!() };
+    assert_eq!((message.as_str(), client_id.as_deref()), ("Missing Permissions", Some("c2")));
+
+    h.tx.send(SbCmd::Close { logout: true }).await.unwrap();
+    ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    assert!(m.logged_out.load(Ordering::SeqCst), "sign-out ends the session on the instance");
+    ev.assert_no_secrets();
+}
+
+#[tokio::test]
+async fn two_factor_retries_until_the_right_code() {
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, "mfa-account-pw"), tx).expect("start");
+    ev.until("mfa", |e| matches!(e, Event::SbMfaRequired {})).await;
+    h.tx.send(SbCmd::Mfa("000000".into())).await.unwrap();
+    let bad = ev.until("mfa error", |e| matches!(e, Event::Error { .. })).await;
+    assert!(matches!(bad, Event::Error { code: "sb_mfa", .. }));
+    ev.until("mfa again", |e| matches!(e, Event::SbMfaRequired {})).await;
+    h.tx.send(SbCmd::Mfa("123 456".into())).await.unwrap();
+    ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+    h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
+    ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    assert!(!m.logged_out.load(Ordering::SeqCst), "closing without sign-out keeps the session");
+}
+
+#[tokio::test]
+async fn wrong_password_and_rejected_token() {
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let _h = start(params(m.http_port, "not-the-password"), tx).expect("start");
+    let e = ev.until("auth error", |e| matches!(e, Event::Error { .. })).await;
+    let Event::Error { code, message, .. } = e else { unreachable!() };
+    assert_eq!((code, message.as_str()), ("sb_auth", "The email, phone number or password is wrong."));
+    ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+
+    let (tx, mut ev) = setup();
+    let _h = start(params(m.http_port, "stale-token-pw"), tx).expect("start");
+    let e = ev.until("gateway auth error", |e| matches!(e, Event::Error { .. })).await;
+    assert!(matches!(e, Event::Error { code: "sb_auth", .. }), "{e:?}");
+}
+
+#[tokio::test]
+async fn not_a_spacebar_instance() {
+    // Something that answers HTTP but has no discovery documents.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut b = [0u8; 2048];
+                let _ = s.read(&mut b).await;
+                respond(&mut s, "404 Not Found", &Value::Null).await;
+            });
+        }
+    });
+    let (tx, mut ev) = setup();
+    let _h = start(params(port, PASSWORD), tx).expect("start");
+    let e = ev.until("instance error", |e| matches!(e, Event::Error { .. })).await;
+    assert!(matches!(e, Event::Error { code: "sb_instance", .. }), "{e:?}");
+}
+
+#[test]
+fn rejects_bad_input_before_connecting() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (tx, _ev) = setup();
+        let mut p = params(1, "");
+        assert!(start(Params { password: String::new(), ..params(1, "") }, tx.clone()).is_err());
+        p.password = "x".into();
+        p.instance = "http://example.org".into();
+        assert!(start(p, tx).is_err());
+    });
+}
+
+#[tokio::test]
+async fn friends_reactions_files_and_more() {
+    use crate::ipc::Command;
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, PASSWORD), tx).expect("start");
+    let ui = |c: Command| SbCmd::Ui(c);
+
+    let ready = ev.until("ready", |e| matches!(e, Event::SbReady { .. })).await;
+    let Event::SbReady { relationships, .. } = ready else { unreachable!() };
+    assert_eq!(
+        relationships.iter().map(|r| (r.id.as_str(), r.kind)).collect::<Vec<_>>(),
+        [("2", 1), ("5", 3)],
+        "unknown relationship types are dropped"
+    );
+    assert_eq!(relationships[0].user.as_ref().unwrap().discriminator.as_deref(), Some("0042"));
+    let p = ev.until("ready presence", |e| matches!(e, Event::SbPresence { .. })).await;
+    assert!(matches!(p, Event::SbPresence { ref user_id, ref status, .. } if user_id == "2" && status == "idle"), "{p:?}");
+
+    let r = ev.until("relationship add", |e| matches!(e, Event::SbRelationship { .. })).await;
+    assert!(matches!(r, Event::SbRelationship { ref relationship } if relationship.id == "8" && relationship.kind == 4));
+    let t = ev.until("typing", |e| matches!(e, Event::SbTyping { .. })).await;
+    let Event::SbTyping { channel_id, user_id, user } = t else { unreachable!() };
+    assert_eq!((channel_id.as_str(), user_id.as_str(), user.map(|u| u.username)), ("10", "2", Some("ana".into())), "own typing skipped");
+    let r = ev.until("reaction", |e| matches!(e, Event::SbReaction { .. })).await;
+    assert!(matches!(r, Event::SbReaction { ref emoji, add: true, me: true, ref message_id, .. } if emoji == "👍" && message_id == "250"));
+    ev.until("relationship removed", |e| matches!(e, Event::SbRelationshipRemoved { user_id } if user_id == "5")).await;
+
+    // Reply.
+    h.tx.send(SbCmd::Send { channel_id: "10".into(), body: "re".into(), client_id: Some("c1".into()), reply_to: Some("250".into()) }).await.unwrap();
+    ev.until("reply sent", |e| matches!(e, Event::SbMessage { client_id: Some(_), .. })).await;
+    let body: Value = serde_json::from_str(&m.find("POST", "/api/v9/channels/10/messages").unwrap()).unwrap();
+    assert_eq!(body["message_reference"], json!({"message_id": "250", "channel_id": "10"}));
+
+    // A file, with a caption and a reply.
+    let dir = std::env::temp_dir().join(format!("arkta-sb-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("note.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    h.tx.send(ui(Command::SbSendFile {
+        channel_id: "10".into(),
+        path: file.to_string_lossy().into_owned(),
+        body: "here it is".into(),
+        client_id: Some("f1".into()),
+        reply_to: Some("250".into()),
+    }))
+    .await
+    .unwrap();
+    let sent = ev.until("file sent", |e| matches!(e, Event::SbMessage { client_id: Some(c), .. } if c == "f1")).await;
+    let Event::SbMessage { message, .. } = sent else { unreachable!() };
+    assert_eq!(message.attachments[0].filename, "note.txt");
+    assert!(message.attachments[0].url.as_deref().unwrap().ends_with("/attachments/10/401/note.txt"));
+    let raw = m.log.lock().unwrap().iter().rev().find(|(_, p, b)| p == "/api/v9/channels/10/messages" && b.contains("payload_json")).unwrap().2.clone();
+    assert!(raw.contains("name=\"files[0]\"; filename=\"note.txt\"") && raw.contains("Content-Type: text/plain") && raw.contains("hello"));
+    assert!(raw.contains(r#""attachments":[{"filename":"note.txt","id":"0"}]"#) || raw.contains(r#""id":"0""#));
+    assert!(raw.contains(r#""message_reference""#) && raw.contains("here it is"));
+    // A folder is refused before anything is sent.
+    h.tx.send(ui(Command::SbSendFile { channel_id: "10".into(), path: dir.to_string_lossy().into_owned(), body: String::new(), client_id: Some("f2".into()), reply_to: None }))
+        .await
+        .unwrap();
+    ev.until("folder refused", |e| matches!(e, Event::Error { code: "sb_send_failed", client_id: Some(c), .. } if c == "f2")).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Edit, react (percent-encoded), delete, typing.
+    h.tx.send(ui(Command::SbEdit { channel_id: "10".into(), message_id: "400".into(), body: "fixed".into() })).await.unwrap();
+    let ed = ev.until("edited", |e| matches!(e, Event::SbMessageUpdated { message } if message.id == "400")).await;
+    assert!(matches!(ed, Event::SbMessageUpdated { ref message } if message.edited && message.content == "fixed"));
+    h.tx.send(ui(Command::SbReact { channel_id: "10".into(), message_id: "250".into(), emoji: "👍".into(), add: true })).await.unwrap();
+    h.tx.send(ui(Command::SbDelete { channel_id: "10".into(), message_id: "400".into() })).await.unwrap();
+    ev.until("deleted", |e| matches!(e, Event::SbMessageDeleted { id, .. } if id == "400")).await;
+    h.tx.send(ui(Command::SbTyping { channel_id: "10".into() })).await.unwrap();
+
+    // Images: only from the instance itself.
+    let url = format!("http://127.0.0.1:{}/media/pic.png", m.http_port);
+    h.tx.send(ui(Command::SbMedia { key: "m:a:900".into(), url })).await.unwrap();
+    let img = ev.until("media", |e| matches!(e, Event::SbAvatar { key, .. } if key == "m:a:900")).await;
+    assert!(matches!(img, Event::SbAvatar { data: Some(ref d), .. } if d.starts_with("data:image/jpeg;base64,")));
+    h.tx.send(ui(Command::SbMedia { key: "m:e:1".into(), url: "https://tracker.example/pixel.png".into() })).await.unwrap();
+    let img = ev.until("third-party media", |e| matches!(e, Event::SbAvatar { key, .. } if key == "m:e:1")).await;
+    assert!(matches!(img, Event::SbAvatar { data: None, .. }));
+
+    // Friends and invites.
+    h.tx.send(ui(Command::SbFriendRequest { username: "ana".into(), discriminator: "#42".into() })).await.unwrap();
+    h.tx.send(ui(Command::SbFriendRequest { username: "ana".into(), discriminator: String::new() })).await.unwrap();
+    let e = ev.until("friend error", |e| matches!(e, Event::Error { code: "sb_friend", .. })).await;
+    assert!(matches!(e, Event::Error { ref message, .. } if message.contains("four digits")));
+    h.tx.send(ui(Command::SbJoinInvite { code: "../x".into() })).await.unwrap();
+    ev.until("bad invite", |e| matches!(e, Event::Error { code: "sb_join", .. })).await;
+    h.tx.send(ui(Command::SbJoinInvite { code: "https://spacebar.example/invite/AbC-1".into() })).await.unwrap();
+    ev.until("joined", |e| matches!(e, Event::SbGuildJoined { guild_id } if guild_id == "8")).await;
+    let fr: Value = serde_json::from_str(&m.find("POST", "/api/v9/users/@me/relationships").unwrap()).unwrap();
+    assert_eq!(fr, json!({"username": "ana", "discriminator": "42"}));
+
+    // Status goes over the gateway.
+    h.tx.send(ui(Command::SbSetStatus { status: "dnd".into() })).await.unwrap();
+    for _ in 0..50 {
+        if m.find("WS", "3").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(m.find("WS", "3").as_deref(), Some("dnd"));
+    assert!(m.find("PUT", "/api/v9/channels/10/messages/250/reactions/%F0%9F%91%8D/@me").is_some());
+    assert!(m.find("POST", "/api/v9/channels/10/typing").is_some());
+
+    h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
+    ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    ev.assert_no_secrets();
+}

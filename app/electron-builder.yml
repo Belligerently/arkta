@@ -1,0 +1,53 @@
+productName: "Arkta"
+appId: chat.arkta.desktop
+directories:
+  buildResources: resources
+  output: dist
+  app: dist/desktop
+files:
+  - index.js
+  - '**/*.lynx.bundle'
+  - '**/*.js'
+  - '**/*.css'
+  - '**/*.html'
+  - '**/*.json'
+  - '**/*.jsn'
+  - '**/*.png'
+  - '**/*.exe'
+asar: true
+asarUnpack:
+  - statics/
+npmRebuild: false
+extraResources:
+  - from: src/assets
+    to: assets
+  # The Rust backend, started by the host as its own process (see main.ts backendPath).
+  - from: ../backend/target/release/xmpp-core
+    to: bin/xmpp-core
+icon: arkta.png
+electronBranding:
+  projectName: lynxtron
+  productName: Lynxtron
+mac:
+  artifactName: Arkta-${version}-mac-${arch}.${ext}
+  category: public.app-category.social-networking
+  target:
+    - target: dmg
+      arch: arm64
+  # Ad-hoc signature: no Apple Developer ID yet, so not notarized (see the release notes).
+  identity: "-"
+  hardenedRuntime: false
+dmg:
+  title: Arkta ${version}
+win:
+  target:
+    - target: nsis
+      arch: x64
+  artifactName: Arkta-${version}-win-x64.${ext}
+nsis:
+  artifactName: Arkta-${version}-win-x64-Setup.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

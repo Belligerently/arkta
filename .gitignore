@@ -1,0 +1,30 @@
+# Build output and installed packages
+/backend/target/
+/app/node_modules/
+/app/dist/
+/app/output/
+/app/.tmp/
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+
+# Machine-specific (the SDK path)
+/android/local.properties
+
+# Copied in by scripts/build-android.sh from the two builds above
+/android/app/src/main/assets/main.lynx.bundle
+/android/app/src/main/jniLibs/
+
+# Never commit signing keys or local secrets
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+
+# OS and editors
+.DS_Store
+.idea/
+*.iml
+.vscode/

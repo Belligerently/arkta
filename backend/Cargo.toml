@@ -1,0 +1,41 @@
+[package]
+name = "xmpp-core"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+edition = "2024"
+
+[dependencies]
+tokio-xmpp = "6.0.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time", "fs", "net"] }
+# Same version tokio-xmpp already uses; for SRV lookups with a short timeout.
+hickory-resolver = "0.26"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+# raw_value: READY is parsed lazily (see gateway.rs) so its unused parts are never built.
+serde_json = { version = "1", features = ["raw_value"] }
+sasl = { version = "0.5", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+sha1 = "0.11"
+base64 = "0.22"
+# Spacebar (Discord-compatible REST + JSON gateway). TLS is always verified:
+# reqwest uses the OS verifier, and the gateway uses the same verifier through
+# tokio-rustls. Both share the aws-lc-rs provider tokio-xmpp already uses.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tokio-rustls = "0.26"
+rustls-platform-verifier = "0.7"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+# "Remember password": the macOS Keychain. Same version tokio-xmpp's TLS
+# stack already pulls in.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+# Android: trusted roots from the system CA folders (see src/tls.rs). Same
+# version tokio-xmpp already uses.
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-native-certs = "0.8"
+
+# Smaller binaries (the Android app ships this executable).
+[profile.release]
+strip = true

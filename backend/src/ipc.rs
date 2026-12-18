@@ -1,0 +1,1534 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+//! Typed newline-delimited JSON IPC contract between the Lynxtron host
+//! (Node.js) and this backend. One JSON object per line on stdin/stdout.
+
+use serde::{Deserialize, Serialize};
+
+/// Commands received from the host on stdin.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    /// Authenticate and connect. The password only ever travels over the
+    /// stdin pipe and is never echoed, logged or written to disk.
+    Connect {
+        jid: String,
+        /// Empty when `use_saved_password` is set.
+        #[serde(default)]
+        password: String,
+        /// Optional "host:port" override (STARTTLS) instead of SRV lookup.
+        #[serde(default)]
+        server: Option<String>,
+        /// Save the password in the macOS Keychain once the server accepts
+        /// it. When false, any saved password for this address is removed.
+        #[serde(default)]
+        remember_password: bool,
+        /// Sign in with the password saved in the Keychain. The backend
+        /// reads it itself; it never travels to the UI.
+        #[serde(default)]
+        use_saved_password: bool,
+    },
+    /// Remove the saved password for this address from the Keychain.
+    ForgetPassword {
+        jid: String,
+    },
+    Disconnect,
+    SendMessage {
+        to: String,
+        body: String,
+        /// Opaque id chosen by the UI so it can match the `message_sent` echo.
+        #[serde(default)]
+        client_id: Option<String>,
+        /// Correct an earlier message (XEP-0308): the id of the original.
+        #[serde(default)]
+        replace: Option<String>,
+        /// Reply to a message (XEP-0461).
+        #[serde(default)]
+        reply: Option<ReplyTo>,
+    },
+    GetContacts,
+    /// Health check: the backend answers with `pong`.
+    Ping,
+    /// Join a multi-user chat room (XEP-0045). Emits `room_state`,
+    /// `occupant`, `room_subject` and `room_message` events.
+    JoinRoom {
+        /// Bare room JID, e.g. `lounge@conference.example.org`.
+        room: String,
+        nick: String,
+        #[serde(default)]
+        password: Option<String>,
+        /// Also store an autojoin bookmark (XEP-0402) so the room returns next session.
+        #[serde(default)]
+        remember: bool,
+    },
+    LeaveRoom {
+        room: String,
+        /// Also remove the room's bookmark.
+        #[serde(default)]
+        forget: bool,
+    },
+    SendRoomMessage {
+        room: String,
+        body: String,
+        #[serde(default)]
+        client_id: Option<String>,
+        #[serde(default)]
+        replace: Option<String>,
+        #[serde(default)]
+        reply: Option<ReplyTo>,
+    },
+    /// Publish a new avatar for the account (XEP-0084) from a local image file
+    /// chosen by the user in the host's file dialog.
+    SetAvatar {
+        path: String,
+    },
+    /// Fetch (or re-emit from cache) the avatar for a bare JID, a room JID or
+    /// a room occupant (`room@service/nick`).
+    GetAvatar {
+        jid: String,
+    },
+    /// Work out what an address is (a person's account, an existing room, or
+    /// a room that would be created on a MUC service) via disco#info.
+    /// Answered by `address_info` carrying the same `request_id`.
+    ResolveAddress {
+        jid: String,
+        request_id: String,
+    },
+    /// List public rooms. Without `service`, use the account server's MUC
+    /// service(s) found via disco#items + disco#info. Answered by
+    /// `room_services` (when service discovery ran) and `room_directory`.
+    DiscoverRooms {
+        #[serde(default)]
+        service: Option<String>,
+    },
+    /// Answer a contact request (RFC 6121 subscription). Accepting also asks
+    /// to see their presence in return, unless we already do.
+    AnswerSubscription {
+        jid: String,
+        accept: bool,
+    },
+    /// Your own availability: `online` | `away` | `xa` | `dnd`, and an optional status message.
+    /// Kept for the session and sent again after a reconnect.
+    SetPresence {
+        show: String,
+        #[serde(default)]
+        status: Option<String>,
+    },
+    /// Add someone to the roster and ask to see their presence.
+    AddContact {
+        jid: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    RenameContact {
+        jid: String,
+        name: String,
+    },
+    /// Remove from the roster (this also cancels both presence subscriptions).
+    RemoveContact {
+        jid: String,
+    },
+    /// XEP-0085 chat state for a DM: `composing` | `paused` | `active`.
+    /// Only sent to contacts (or people who sent us chat states).
+    ChatState {
+        to: String,
+        state: String,
+    },
+    /// XEP-0313: a page of server history for a DM (bare JID) or a room.
+    /// Without `before`, the newest page; otherwise the page before that archive id.
+    LoadHistory {
+        jid: String,
+        #[serde(default)]
+        before: Option<String>,
+    },
+
+    // ---- Spacebar (a second, independent session) ----
+    /// Sign in to a Spacebar instance. The password travels only over the
+    /// stdin pipe; what can be saved (when `remember` is set) is the session
+    /// token the instance hands back, never the password.
+    SbConnect {
+        /// Instance address, e.g. `spacebar.chat` or `localhost:3001`.
+        instance: String,
+        /// Email (or phone) the account was registered with.
+        login: String,
+        #[serde(default)]
+        password: String,
+        /// Keep the session token in the macOS Keychain after sign-in.
+        #[serde(default)]
+        remember: bool,
+        /// Sign in with the token saved in the Keychain (no password).
+        #[serde(default)]
+        use_saved: bool,
+    },
+    /// Six-digit authenticator code (or a backup code) after `sb_mfa_required`.
+    SbMfa {
+        code: String,
+    },
+    /// Close the Spacebar session. With `forget`, also end the session on
+    /// the instance and remove the saved token (signing out).
+    SbDisconnect {
+        #[serde(default)]
+        forget: bool,
+    },
+    /// Remove a saved Spacebar token from the Keychain.
+    SbForgetToken {
+        instance: String,
+        login: String,
+    },
+    SbSend {
+        channel_id: String,
+        body: String,
+        #[serde(default)]
+        client_id: Option<String>,
+        /// Reply to this message (in the same channel).
+        #[serde(default)]
+        reply_to: Option<String>,
+    },
+    /// Send a file the user picked in the host's file dialog (the host adds `path`).
+    SbSendFile {
+        channel_id: String,
+        path: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        client_id: Option<String>,
+        #[serde(default)]
+        reply_to: Option<String>,
+    },
+    SbEdit {
+        channel_id: String,
+        message_id: String,
+        body: String,
+    },
+    SbDelete {
+        channel_id: String,
+        message_id: String,
+    },
+    /// Add or remove your reaction. `emoji` is a unicode emoji or `name:id`.
+    SbReact {
+        channel_id: String,
+        message_id: String,
+        emoji: String,
+        add: bool,
+    },
+    /// "You are typing" (best effort).
+    SbTyping {
+        channel_id: String,
+    },
+    /// Fetch an attachment or embed image from the instance (answered by `sb_avatar`).
+    SbMedia {
+        key: String,
+        url: String,
+    },
+    /// Send a friend request to `username#discriminator`.
+    SbFriendRequest {
+        username: String,
+        discriminator: String,
+    },
+    /// `kind`: "friend" (send or accept a request) or "block".
+    SbSetRelationship {
+        user_id: String,
+        kind: String,
+    },
+    /// Remove a friend, cancel or decline a request, or unblock.
+    SbRemoveRelationship {
+        user_id: String,
+    },
+    /// Join a guild with an invite code or link.
+    SbJoinInvite {
+        code: String,
+    },
+    SbCreateGuild {
+        name: String,
+    },
+    /// `kind`: 0 text, 4 category, 5 announcements.
+    SbCreateChannel {
+        guild_id: String,
+        name: String,
+        #[serde(default)]
+        kind: u8,
+        #[serde(default)]
+        parent_id: Option<String>,
+    },
+    SbUpdateChannel {
+        channel_id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        topic: Option<String>,
+    },
+    SbDeleteChannel {
+        channel_id: String,
+    },
+    SbCreateRole {
+        guild_id: String,
+        name: String,
+    },
+    SbUpdateRole {
+        guild_id: String,
+        role_id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<u32>,
+        #[serde(default)]
+        hoist: Option<bool>,
+        /// Decimal permission bitfield.
+        #[serde(default)]
+        permissions: Option<String>,
+    },
+    SbDeleteRole {
+        guild_id: String,
+        role_id: String,
+    },
+    /// Give (`add`) or take a role from a member.
+    SbMemberRole {
+        guild_id: String,
+        user_id: String,
+        role_id: String,
+        add: bool,
+    },
+    /// Start a thread from a message.
+    SbCreateThread {
+        channel_id: String,
+        message_id: String,
+        name: String,
+    },
+    /// Vote in a poll (replaces your earlier votes; empty removes them).
+    SbVote {
+        channel_id: String,
+        message_id: String,
+        answer_ids: Vec<String>,
+    },
+    /// online | idle | dnd | invisible
+    SbSetStatus {
+        status: String,
+    },
+    /// Open a group DM with these people.
+    SbGroupDm {
+        user_ids: Vec<String>,
+    },
+    /// Load the 50 messages before `before`, around `around` (to jump to one), or the newest 50.
+    SbHistory {
+        channel_id: String,
+        #[serde(default)]
+        before: Option<String>,
+        #[serde(default)]
+        around: Option<String>,
+    },
+    /// Mark a channel read up to this message (syncs to your other devices).
+    SbAck {
+        channel_id: String,
+        message_id: String,
+    },
+    /// List a channel's pinned messages (answered by `sb_pins`).
+    SbPins {
+        channel_id: String,
+    },
+    /// Pin or unpin a message (needs Pin Messages).
+    SbPin {
+        channel_id: String,
+        message_id: String,
+        pin: bool,
+    },
+    /// Remove someone from a guild (needs Kick Members).
+    SbKick {
+        guild_id: String,
+        user_id: String,
+    },
+    /// Ban someone from a guild (needs Ban Members), optionally deleting their recent messages.
+    SbBan {
+        guild_id: String,
+        user_id: String,
+        /// Days of their messages to delete, 0–7.
+        #[serde(default)]
+        delete_days: u8,
+    },
+    /// Search a guild's messages (answered by `sb_search`). `offset` pages through results (25 a page).
+    SbSearch {
+        guild_id: String,
+        query: String,
+        #[serde(default)]
+        channel_id: Option<String>,
+        #[serde(default)]
+        offset: u32,
+    },
+    /// Delete a guild you own.
+    SbDeleteGuild {
+        guild_id: String,
+    },
+    /// Archive or unarchive a thread.
+    SbArchiveThread {
+        channel_id: String,
+        archived: bool,
+    },
+    /// Set a channel permission overwrite: `kind` 0 = role, 1 = member. Bitfields as decimal strings.
+    SbSetOverwrite {
+        channel_id: String,
+        id: String,
+        kind: u8,
+        allow: String,
+        deny: String,
+    },
+    /// Remove a channel permission overwrite.
+    SbDeleteOverwrite {
+        channel_id: String,
+        id: String,
+    },
+
+    // ---- XMPP additions (2026-12-17, second round) ----
+    /// Share a file (XEP-0363 upload, then a message with its link and XEP-0066 OOB).
+    /// `room`: `to` is a room. The path comes from the host's file dialog.
+    SendFile {
+        to: String,
+        #[serde(default)]
+        room: bool,
+        path: String,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        client_id: Option<String>,
+    },
+    /// Fetch an image someone shared (https only), answered by `media`.
+    GetMedia {
+        key: String,
+        url: String,
+    },
+    /// Set your reactions to a message (XEP-0444): the full set, empty to clear.
+    /// `id`: DMs the message id, rooms the room's stanza-id.
+    SendReaction {
+        to: String,
+        #[serde(default)]
+        room: bool,
+        id: String,
+        emojis: Vec<String>,
+    },
+    /// Delete one of your messages for everyone (XEP-0424). `id` as for corrections.
+    Retract {
+        to: String,
+        #[serde(default)]
+        room: bool,
+        id: String,
+    },
+    /// Invite someone to a room (XEP-0249 direct invitation).
+    InviteToRoom {
+        room: String,
+        jid: String,
+        #[serde(default)]
+        reason: Option<String>,
+    },
+    /// Moderate an occupant (XEP-0045): `action` kick | ban | mute | unmute.
+    Moderate {
+        room: String,
+        nick: String,
+        action: String,
+        #[serde(default)]
+        reason: Option<String>,
+    },
+    /// Change a room's topic.
+    SetSubject {
+        room: String,
+        subject: String,
+    },
+    /// Keep (or stop keeping) XMPP message history on this computer.
+    HistorySettings {
+        keep: bool,
+    },
+    /// Delete the XMPP history saved on this computer.
+    ClearHistory,
+    /// Android host only (never from the UI): the saved passwords and sign-in
+    /// tokens it keeps encrypted with the Android Keystore, handed over once
+    /// at start. They stay in this process's memory; see `keychain.rs`.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    HostSecrets {
+        items: Vec<HostSecretItem>,
+    },
+    /// Ask the gateway for a guild's member list as seen from a channel
+    /// (answered by `sb_member_list`).
+    SbMembers {
+        guild_id: String,
+        channel_id: String,
+        /// First member to list (0, 300, 600…); each request covers 300.
+        #[serde(default)]
+        start: u32,
+    },
+    /// A user's profile, with their membership in `guild_id` if given.
+    SbProfile {
+        user_id: String,
+        #[serde(default)]
+        guild_id: Option<String>,
+    },
+    /// Create a one-day invite to a channel (answered by `sb_invite`).
+    SbCreateInvite {
+        channel_id: String,
+    },
+    /// Leave a guild.
+    SbLeaveGuild {
+        guild_id: String,
+    },
+    /// Change a guild's name and/or description (needs Manage Server).
+    SbUpdateGuild {
+        guild_id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+    },
+    /// Open (or create) the direct message channel with a user.
+    SbOpenDm {
+        user_id: String,
+    },
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnState {
+    Disconnected,
+    Connecting,
+    Online,
+    Reconnecting,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Bookmark {
+    pub room: String,
+    pub name: Option<String>,
+    pub nick: Option<String>,
+    pub autojoin: bool,
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomStatus {
+    Joining,
+    Joined,
+    Left,
+    Error,
+}
+
+/// Room metadata from disco#info (XEP-0045 §6.4, muc#roominfo).
+#[derive(Debug, Serialize, Clone, Default)]
+pub struct RoomInfo {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub occupants: Option<u32>,
+    pub password_protected: bool,
+    pub members_only: bool,
+    pub moderated: bool,
+    pub persistent: bool,
+    pub public: bool,
+    pub nonanonymous: bool,
+    /// The room keeps a server archive (XEP-0313), so older messages can be loaded.
+    #[serde(default)]
+    pub archived: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct DirectoryItem {
+    pub room: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressKind {
+    /// A user account (or anything that is not a MUC).
+    Account,
+    /// An existing room.
+    Room,
+    /// No such room yet, but the domain is a MUC service: joining creates it
+    /// (if the service allows room creation).
+    NewRoom,
+    /// The address could not be classified (e.g. the server did not answer).
+    Unknown,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Contact {
+    pub jid: String,
+    pub name: Option<String>,
+    pub subscription: String,
+    /// We asked to see their presence and they haven't answered (roster `ask="subscribe"`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+}
+
+/// One archived message (XEP-0313).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct HistoryItem {
+    /// The archive's id for it (pass as `before` to page further back).
+    pub id: String,
+    /// The message's own id (origin-id or id attribute), to match copies Arkta already shows.
+    pub msg_id: Option<String>,
+    /// DMs: the sender's bare JID. Rooms: the sender's nick.
+    pub sender: String,
+    pub own: bool,
+    pub body: String,
+    pub timestamp: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<ReplyRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<XAttachment>,
+}
+
+/// A file shared over XMPP (its https link, from XEP-0066 OOB).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct XAttachment {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// A message kept on this computer (XMPP history, `cached`), and the line format of the history files.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct SavedMsg {
+    /// The message's own id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The server archive's id for it (XEP-0313), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aid: Option<String>,
+    /// Rooms: the id the room gave it (XEP-0359).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
+    /// Rooms: the sender's occupant id (XEP-0421).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occ: Option<String>,
+    /// DMs: bare JID. Rooms: nick.
+    pub sender: String,
+    pub own: bool,
+    pub body: String,
+    pub ts: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retracted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<ReplyRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<XAttachment>,
+    /// Reactions by sender (bare JID or nick).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub reactions: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// What a message replies to (XEP-0461), as sent by the UI.
+#[derive(Debug, Deserialize, Clone, PartialEq)]
+pub struct ReplyTo {
+    /// DMs: the message's id. Rooms: the id the room gave it, else its id.
+    pub id: String,
+    /// The author: a bare JID in DMs, `room@service/nick` in rooms.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// The quoted text, sent as a fallback for clients without replies (XEP-0428).
+    #[serde(default)]
+    pub quote: Option<String>,
+}
+
+/// What a received message replies to.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct ReplyRef {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+// ---- Spacebar ----
+
+#[derive(Debug, Serialize, Clone, Default, PartialEq)]
+pub struct SbUser {
+    pub id: String,
+    pub username: String,
+    /// `global_name`, when the user set one.
+    pub display_name: Option<String>,
+    /// Avatar hash; the image itself arrives as `sb_avatar` (key `u:<id>`).
+    pub avatar: Option<String>,
+    /// The four digits after `#` ("1234"); None when the instance has none ("0").
+    pub discriminator: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbChannel {
+    pub id: String,
+    pub guild_id: Option<String>,
+    /// Channel type: 0 text, 1 DM, 2 voice, 3 group DM, 4 category, 5 announcements.
+    pub kind: u8,
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub position: i64,
+    pub parent_id: Option<String>,
+    /// The other people in a DM or group DM.
+    pub recipients: Vec<SbUser>,
+    pub last_message_id: Option<String>,
+    /// Permission overwrites, in the order the instance applies them.
+    pub overwrites: Vec<SbOverwrite>,
+    /// A thread that was archived (thread_metadata.archived).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    /// Who started a thread (they may archive it without Manage Threads).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbOverwrite {
+    /// Role id or user id.
+    pub id: String,
+    /// 0 role, 1 member.
+    pub kind: u8,
+    /// Permission bitfields as decimal strings (they exceed 2^53).
+    pub allow: String,
+    pub deny: String,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbRole {
+    pub id: String,
+    pub name: String,
+    /// 0xRRGGBB; 0 = no colour.
+    pub color: u32,
+    pub position: i64,
+    /// Shown as its own group in the member list.
+    pub hoist: bool,
+    pub permissions: String,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbMember {
+    pub guild_id: String,
+    pub user: SbUser,
+    pub nick: Option<String>,
+    /// Role ids, without @everyone (whose id is the guild id).
+    pub roles: Vec<String>,
+    pub joined_at: Option<String>,
+    /// Timed out until (ms since the epoch), if in the future when sent.
+    pub timed_out_until: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbListGroup {
+    /// A role id, "online" or "offline".
+    pub id: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbListEntry {
+    /// The group this member is listed under.
+    pub group: String,
+    pub member: SbMember,
+    /// online | idle | dnd | offline (anything else the instance reports, such as a
+    /// never-connected "unknown" session, counts as offline)
+    pub status: String,
+    /// Custom status or activity, e.g. "Playing chess", at most 128 chars.
+    pub activity: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq, Default)]
+pub struct SbEmbed {
+    pub color: Option<u32>,
+    pub author: Option<String>,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub description: Option<String>,
+    pub fields: Vec<SbEmbedField>,
+    pub footer: Option<String>,
+    /// The embed carries an image, video or thumbnail.
+    pub media: bool,
+    /// Image or thumbnail URL (https), the instance's proxy copy when there is one.
+    pub image: Option<String>,
+    /// Its size, when the instance gives it (for the shape of the preview).
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbEmbedField {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbReply {
+    pub id: Option<String>,
+    /// None when the original was deleted.
+    pub author: Option<SbUser>,
+    pub content: String,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbPoll {
+    pub question: String,
+    pub answers: Vec<SbPollAnswer>,
+    /// More than one answer may be picked.
+    pub multi: bool,
+    /// When voting ends (ms since the epoch).
+    pub expires: Option<u64>,
+    pub finalized: bool,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbPollAnswer {
+    pub id: String,
+    pub text: String,
+    pub count: u32,
+    /// You voted for this answer.
+    pub me: bool,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbReaction {
+    /// Unicode emoji, or a custom emoji's name.
+    pub emoji: String,
+    /// Custom emoji id.
+    pub emoji_id: Option<String>,
+    pub count: u32,
+    /// You reacted with this emoji.
+    pub me: bool,
+}
+
+/// Where you last read a channel (from READY's read_state).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbReadState {
+    pub channel_id: String,
+    pub last_read: Option<String>,
+    pub mentions: u32,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbThreadRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbRelationship {
+    /// The other user's id.
+    pub id: String,
+    /// 1 friend, 2 blocked, 3 incoming request, 4 outgoing request.
+    pub kind: u8,
+    /// None on updates that leave the user out (keep the old one).
+    pub user: Option<SbUser>,
+    pub nickname: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbGuild {
+    pub id: String,
+    pub name: String,
+    /// Icon hash; the image arrives as `sb_avatar` (key `g:<id>`).
+    pub icon: Option<String>,
+    /// None on updates that do not carry the channel list (keep the old one).
+    pub channels: Option<Vec<SbChannel>>,
+    /// Banner hash; the image arrives as `sb_avatar` (key `gb:<id>`).
+    pub banner: Option<String>,
+    pub description: Option<String>,
+    pub owner_id: Option<String>,
+    /// None when the update does not carry roles (keep the old ones).
+    pub roles: Option<Vec<SbRole>>,
+    pub member_count: Option<u64>,
+    /// Custom emoji (None on updates that don't carry them: keep the old ones).
+    pub emojis: Option<Vec<SbEmoji>>,
+}
+
+/// A guild's custom emoji; its image is `cdn/emojis/<id>.png` (or .gif when animated).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbEmoji {
+    pub id: String,
+    pub name: String,
+    pub animated: bool,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbAttachment {
+    pub id: String,
+    pub filename: String,
+    pub size: u64,
+    /// Download address (https, or http on a loopback instance).
+    pub url: Option<String>,
+    pub content_type: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbMessage {
+    pub id: String,
+    pub channel_id: String,
+    pub guild_id: Option<String>,
+    pub author: SbUser,
+    pub content: String,
+    pub timestamp: u64,
+    pub edited: bool,
+    pub attachments: Vec<SbAttachment>,
+    pub own: bool,
+    /// Message type: 0 default, 19 reply, 7 member join, 6 pin, …
+    pub kind: u8,
+    pub embeds: Vec<SbEmbed>,
+    /// Sticker names.
+    pub stickers: Vec<String>,
+    pub reply: Option<SbReply>,
+    /// Content came from a forwarded message.
+    pub forwarded: bool,
+    pub poll: Option<SbPoll>,
+    /// Users mentioned, so `<@id>` can be shown by name.
+    pub mentions: Vec<SbUser>,
+    pub reactions: Vec<SbReaction>,
+    /// The thread started from this message.
+    pub thread: Option<SbThreadRef>,
+    pub flags: u64,
+    /// The server pinged @everyone/@here (only set when the author was allowed to).
+    #[serde(default)]
+    pub mention_everyone: bool,
+    /// Roles the server pinged.
+    #[serde(default)]
+    pub mention_roles: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// One saved secret from the Android host.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Deserialize)]
+pub struct HostSecretItem {
+    pub service: String,
+    pub account: String,
+    pub secret: Secret,
+}
+
+/// A password or token. Its `Debug` never shows the value; it serialises as
+/// the plain string (only ever to the host, in `host_secret`).
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<hidden>)")
+    }
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretOp {
+    Set,
+    Delete,
+}
+
+/// Events emitted to the host on stdout.
+#[derive(Debug, Serialize, Clone)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Ready {
+        version: &'static str,
+    },
+    /// Android only, for the host and never forwarded to the UI: keep
+    /// (`set`, encrypted with the Android Keystore) or delete a saved
+    /// password or sign-in token. Sent only where macOS would use the Keychain.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    HostSecret {
+        op: SecretOp,
+        service: String,
+        account: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        secret: Option<Secret>,
+    },
+    Pong {
+        version: &'static str,
+    },
+    /// One step of signing in (DNS, TCP, TLS, SASL), for the sign-in log.
+    /// Never contains credentials.
+    LoginProgress {
+        step: String,
+    },
+    /// Whether a password for `jid` is now saved in the Keychain.
+    PasswordSaved {
+        jid: String,
+        saved: bool,
+    },
+    ConnectionState {
+        state: ConnState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jid: Option<String>,
+    },
+    MessageReceived {
+        id: Option<String>,
+        from: String,
+        body: String,
+        /// When it was sent: the XEP-0203 delay stamp for messages the server
+        /// stored while we were offline, otherwise when it arrived.
+        timestamp: u64,
+        /// Delivered late (carried a XEP-0203 delay).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        delayed: bool,
+        /// A message you sent from another device (XEP-0280 sent carbon): `from` is then
+        /// the person it was sent to, the conversation it belongs in.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        own: bool,
+        /// A copy delivered because carbons are on (XEP-0280).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        carbon: bool,
+        /// A correction (XEP-0308) of the message with this id. The UI checks
+        /// that it comes from the same sender before applying it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replace: Option<String>,
+        /// A reply (XEP-0461); its quoted fallback is already removed from `body`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reply: Option<ReplyRef>,
+        /// A shared file (XEP-0066 OOB), e.g. from XEP-0363 upload.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attachment: Option<XAttachment>,
+        /// A private message from a room occupant: `from` is `room@service/nick`.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        muc_pm: bool,
+    },
+    MessageSent {
+        id: String,
+        client_id: Option<String>,
+        to: String,
+        body: String,
+        timestamp: u64,
+        /// The file you shared, once uploaded.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attachment: Option<XAttachment>,
+        /// A correction of your message with this id (XEP-0308).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replace: Option<String>,
+        /// Your reply's reference (kept with saved history).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reply: Option<ReplyRef>,
+    },
+    Contacts {
+        items: Vec<Contact>,
+    },
+    /// Contact availability (bare JID). `show`: online | chat | away | xa | dnd | offline.
+    Presence {
+        jid: String,
+        show: &'static str,
+        status: Option<String>,
+    },
+    /// Avatar for a bare JID, room JID or occupant (`room/nick`). `data` is a
+    /// `data:image/png;base64,…` URI of a small square PNG, or null when the
+    /// entity has no avatar (or it was removed).
+    Avatar {
+        jid: String,
+        data: Option<String>,
+    },
+    RoomState {
+        room: String,
+        state: RoomStatus,
+        nick: Option<String>,
+        name: Option<String>,
+    },
+    Occupant {
+        room: String,
+        nick: String,
+        /// Real bare JID when the room is non-anonymous.
+        jid: Option<String>,
+        role: String,
+        affiliation: String,
+        /// false = the occupant left.
+        available: bool,
+        is_self: bool,
+    },
+    RoomMessage {
+        room: String,
+        nick: String,
+        body: String,
+        id: Option<String>,
+        /// Set on the reflection of a message this client sent.
+        client_id: Option<String>,
+        timestamp: u64,
+        own: bool,
+        /// Message came from room history (XEP-0203 delay).
+        delayed: bool,
+        /// The id the room gave it (XEP-0359): replies in rooms point at this.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sid: Option<String>,
+        /// The sender's stable id in this room (XEP-0421), when the room adds one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occupant_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replace: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reply: Option<ReplyRef>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attachment: Option<XAttachment>,
+    },
+    RoomSubject {
+        room: String,
+        subject: String,
+        nick: Option<String>,
+    },
+    Bookmarks {
+        items: Vec<Bookmark>,
+    },
+    AddressInfo {
+        request_id: String,
+        jid: String,
+        kind: AddressKind,
+        room: Option<RoomInfo>,
+        /// Short human-readable note, e.g. why classification failed.
+        note: Option<String>,
+    },
+    /// MUC services hosted by (or next to) the account's server.
+    RoomServices {
+        services: Vec<String>,
+    },
+    RoomDirectory {
+        service: String,
+        items: Vec<DirectoryItem>,
+        /// Set when the list could not be fetched (items is then empty).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Room metadata, emitted after joining and whenever it is refreshed.
+    RoomInfo {
+        room: String,
+        info: RoomInfo,
+    },
+    /// An invitation (XEP-0249 direct or XEP-0045 mediated).
+    /// Someone asks to see our presence (a contact request).
+    /// XEP-0085: someone is typing (`composing`), stopped (`paused`), or left (`active` | `inactive` | `gone`).
+    ChatState {
+        from: String,
+        state: &'static str,
+    },
+    /// XEP-0184: the recipient's client got this message (`id` = the id from `message_sent`).
+    MessageDelivered {
+        from: String,
+        id: String,
+    },
+    /// Your own availability as now sent to the server.
+    OwnPresence {
+        show: &'static str,
+        status: Option<String>,
+    },
+    /// XEP-0313 page, oldest first. `complete`: nothing older is archived.
+    History {
+        jid: String,
+        before: Option<String>,
+        messages: Vec<HistoryItem>,
+        complete: bool,
+        /// A room's archive (senders are nicks).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        room: bool,
+        /// The archive refused or doesn't exist (the UI stops offering "load earlier").
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    SubscriptionRequest {
+        /// Bare JID.
+        jid: String,
+        /// Optional message sent with the request.
+        status: Option<String>,
+    },
+    RoomInvite {
+        room: String,
+        /// Bare JID of the person who invited us.
+        from: String,
+        reason: Option<String>,
+        /// Room password supplied with the invite, if any. Kept in memory only.
+        password: Option<String>,
+    },
+    // ---- Spacebar ----
+    /// One sign-in step for the Spacebar sign-in log. Never contains secrets.
+    SbProgress {
+        step: String,
+    },
+    SbState {
+        state: ConnState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user: Option<SbUser>,
+        /// Normalised instance (`host` or `host:port`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+    },
+    /// The account has two-factor sign-in: answer with `sb_mfa`.
+    SbMfaRequired {},
+    /// Whether a session token for this account is now in the Keychain.
+    SbTokenSaved {
+        instance: String,
+        login: String,
+        saved: bool,
+    },
+    SbReady {
+        user: SbUser,
+        guilds: Vec<SbGuild>,
+        dms: Vec<SbChannel>,
+        /// Your own membership (roles) in each guild.
+        members: Vec<SbMember>,
+        /// Friends, blocked people and friend requests.
+        relationships: Vec<SbRelationship>,
+        /// Where you last read each channel (synced across devices).
+        read_states: Vec<SbReadState>,
+    },
+    /// A channel was marked read (here or on another device).
+    SbAck {
+        channel_id: String,
+        message_id: String,
+    },
+    /// A channel's pinned messages, newest pin first.
+    SbPins {
+        channel_id: String,
+        messages: Vec<SbMessage>,
+    },
+    /// Pins changed in a channel: refresh the list if it is showing.
+    SbPinsChanged {
+        channel_id: String,
+    },
+    /// Search results (`messages` newest first). `error` when the search failed.
+    SbSearch {
+        guild_id: String,
+        query: String,
+        offset: u32,
+        total: u32,
+        messages: Vec<SbMessage>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+
+    // ---- XMPP additions (second round) ----
+    /// A shared image, as a data URI (None: not an image, too big, or unreachable).
+    Media {
+        key: String,
+        data: Option<String>,
+    },
+    /// Someone's current reactions to a message (XEP-0444): replaces their previous set.
+    /// `chat`: the DM peer or room; `sender`: bare JID (DMs) or nick (rooms).
+    Reactions {
+        chat: String,
+        sender: String,
+        id: String,
+        emojis: Vec<String>,
+        own: bool,
+    },
+    /// A message was deleted by its sender (XEP-0424). The UI checks the sender matches.
+    Retracted {
+        chat: String,
+        sender: String,
+        id: String,
+        own: bool,
+        /// Rooms: the sender's occupant id (XEP-0421), when the room adds one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occupant_id: Option<String>,
+    },
+    /// Messages saved on this computer from earlier sessions, sent after sign-in.
+    Cached {
+        jid: String,
+        room: bool,
+        messages: Vec<SavedMsg>,
+    },
+    SbRelationship {
+        relationship: SbRelationship,
+    },
+    SbRelationshipRemoved {
+        user_id: String,
+    },
+    /// Someone (`me`: you) added or removed a reaction.
+    SbReaction {
+        channel_id: String,
+        message_id: String,
+        emoji: String,
+        emoji_id: Option<String>,
+        user_id: String,
+        add: bool,
+        me: bool,
+    },
+    /// All reactions (`emoji` None) or all of one emoji were removed.
+    SbReactionsCleared {
+        channel_id: String,
+        message_id: String,
+        emoji: Option<String>,
+    },
+    /// Someone else started typing (lasts about 10 s).
+    SbTyping {
+        channel_id: String,
+        user_id: String,
+        user: Option<SbUser>,
+    },
+    SbPollVote {
+        channel_id: String,
+        message_id: String,
+        answer_id: String,
+        user_id: String,
+        add: bool,
+        me: bool,
+    },
+    /// A guild was joined or created from this client: switch to it.
+    SbGuildJoined {
+        guild_id: String,
+    },
+    /// A thread was started from this client: open it.
+    SbThreadOpened {
+        channel_id: String,
+    },
+    /// A guild member's roles or nickname (from messages, updates, profiles).
+    SbMember {
+        member: SbMember,
+    },
+    /// The member list for a guild (op 14 answer).
+    SbMemberList {
+        guild_id: String,
+        /// The first member position these entries cover (0 replaces the list).
+        start: u64,
+        groups: Vec<SbListGroup>,
+        entries: Vec<SbListEntry>,
+        member_count: u64,
+        online_count: u64,
+    },
+    SbPresence {
+        user_id: String,
+        status: String,
+        activity: Option<String>,
+    },
+    SbRole {
+        guild_id: String,
+        role: SbRole,
+    },
+    SbRoleRemoved {
+        guild_id: String,
+        role_id: String,
+    },
+    SbProfile {
+        user_id: String,
+        guild_id: Option<String>,
+        user: SbUser,
+        bio: String,
+        pronouns: Option<String>,
+        /// Banner hash; the image arrives as `sb_avatar` (key `ub:<id>`).
+        banner: Option<String>,
+        accent_color: Option<u32>,
+        member: Option<SbMember>,
+    },
+    SbInvite {
+        channel_id: String,
+        code: String,
+        /// When it stops working (RFC 3339), if it does.
+        expires_at: Option<String>,
+    },
+    /// A DM channel opened by `sb_open_dm`; the UI switches to it.
+    SbDmOpened {
+        channel: SbChannel,
+    },
+    SbGuild {
+        guild: SbGuild,
+    },
+    SbGuildRemoved {
+        guild_id: String,
+    },
+    SbChannel {
+        channel: SbChannel,
+    },
+    SbChannelRemoved {
+        channel_id: String,
+        guild_id: Option<String>,
+    },
+    /// A new message, or the instance's copy of one this client sent
+    /// (then `client_id` matches the `sb_send`).
+    SbMessage {
+        message: SbMessage,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
+    },
+    SbMessageEdited {
+        channel_id: String,
+        id: String,
+        content: String,
+    },
+    /// A changed message (edit, new thread, embeds…). Never a new one: the UI
+    /// patches it only if it already has it.
+    SbMessageUpdated {
+        message: SbMessage,
+    },
+    /// Your own or someone's profile changed (USER_UPDATE).
+    SbUserUpdated {
+        user: SbUser,
+    },
+    /// Someone left or was removed from a guild.
+    SbMemberRemoved {
+        guild_id: String,
+        user_id: String,
+    },
+    /// Someone was added to or left a group DM.
+    SbRecipient {
+        channel_id: String,
+        user: SbUser,
+        add: bool,
+    },
+    SbMessageDeleted {
+        channel_id: String,
+        id: String,
+    },
+    /// Older messages, oldest first. `complete` = there is nothing earlier.
+    SbHistory {
+        channel_id: String,
+        before: Option<String>,
+        /// Set when this page was asked for around a message (a jump).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        around: Option<String>,
+        messages: Vec<SbMessage>,
+        complete: bool,
+    },
+    /// Image as a data URI: `u:<user>` avatar, `g:<guild>` icon (small PNGs),
+    /// `gb:<guild>` / `ub:<user>` banners (JPEG, 600×240).
+    SbAvatar {
+        key: String,
+        data: Option<String>,
+    },
+    Error {
+        /// auth | tls | network | dns | protocol | invalid_input | not_connected | send_failed | remote | room | avatar
+        code: &'static str,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        room: Option<String>,
+        /// XMPP defined condition for room errors, e.g. `conflict`,
+        /// `not-authorized`, `registration-required`, `forbidden`,
+        /// `item-not-found`, `not-allowed`, `service-unavailable`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        condition: Option<String>,
+    },
+}
+
+impl Event {
+    pub fn error(code: &'static str, message: impl Into<String>) -> Self {
+        Event::Error {
+            code,
+            message: message.into(),
+            client_id: None,
+            room: None,
+            condition: None,
+        }
+    }
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn host_secrets_parse_and_never_debug_print() {
+        let c: Command = serde_json::from_str(
+            r#"{"type":"host_secrets","items":[{"service":"Arkta XMPP","account":"a@b.example","secret":"hunter2"}]}"#,
+        )
+        .unwrap();
+        let Command::HostSecrets { items } = c else { panic!("wrong command") };
+        assert_eq!(items[0].account, "a@b.example");
+        assert!(!format!("{:?}", items[0].secret).contains("hunter2"));
+        let ev = Event::HostSecret {
+            op: SecretOp::Set,
+            service: "Arkta XMPP".into(),
+            account: "a@b.example".into(),
+            secret: Some(Secret("hunter2".into())),
+        };
+        assert!(!format!("{ev:?}").contains("hunter2"));
+        let json = serde_json::to_value(&ev).unwrap();
+        assert_eq!(json["type"], "host_secret");
+        assert_eq!(json["op"], "set");
+        assert_eq!(json["secret"], "hunter2");
+        let del = serde_json::to_value(Event::HostSecret {
+            op: SecretOp::Delete,
+            service: "Arkta XMPP".into(),
+            account: "a@b.example".into(),
+            secret: None,
+        })
+        .unwrap();
+        assert!(del.get("secret").is_none());
+    }
+
+    use super::*;
+
+    #[test]
+    fn parses_connect_without_server() {
+        let c: Command =
+            serde_json::from_str(r#"{"type":"connect","jid":"a@b.c","password":"x"}"#).unwrap();
+        assert!(matches!(c, Command::Connect { server: None, .. }));
+    }
+
+    #[test]
+    fn parses_send_message() {
+        let c: Command = serde_json::from_str(
+            r#"{"type":"send_message","to":"a@b.c","body":"hi","client_id":"1"}"#,
+        )
+        .unwrap();
+        assert!(matches!(c, Command::SendMessage { .. }));
+    }
+
+    #[test]
+    fn serializes_state_event() {
+        let s = serde_json::to_string(&Event::ConnectionState {
+            state: ConnState::Online,
+            jid: Some("a@b.c/r".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"connection_state","state":"online","jid":"a@b.c/r"}"#
+        );
+    }
+
+    #[test]
+    fn malformed_connect_is_rejected() {
+        // Malformed input must produce a parse error that we never echo raw.
+        let r: Result<Command, _> =
+            serde_json::from_str(r#"{"type":"connect","jid":1,"password":"hunter2"}"#);
+        let err = r.err().expect("must fail").to_string();
+        assert!(!err.contains("hunter2"));
+    }
+
+    #[test]
+    fn parses_spacebar_commands() {
+        let c: Command = serde_json::from_str(
+            r#"{"type":"sb_connect","instance":"spacebar.chat","login":"a@b.c","password":"x","remember":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(c, Command::SbConnect { remember: true, use_saved: false, .. }));
+        let c: Command =
+            serde_json::from_str(r#"{"type":"sb_history","channel_id":"1"}"#).unwrap();
+        assert!(matches!(c, Command::SbHistory { before: None, .. }));
+        let c: Command = serde_json::from_str(r#"{"type":"sb_disconnect"}"#).unwrap();
+        assert!(matches!(c, Command::SbDisconnect { forget: false }));
+        let c: Command = serde_json::from_str(r#"{"type":"sb_send","channel_id":"1","body":"x","reply_to":"2"}"#).unwrap();
+        assert!(matches!(c, Command::SbSend { reply_to: Some(_), .. }));
+        let c: Command = serde_json::from_str(r#"{"type":"sb_react","channel_id":"1","message_id":"2","emoji":"👍","add":true}"#).unwrap();
+        assert!(matches!(c, Command::SbReact { add: true, .. }));
+        let c: Command = serde_json::from_str(r#"{"type":"sb_create_channel","guild_id":"1","name":"x"}"#).unwrap();
+        assert!(matches!(c, Command::SbCreateChannel { kind: 0, parent_id: None, .. }));
+        let c: Command = serde_json::from_str(r#"{"type":"sb_vote","channel_id":"1","message_id":"2","answer_ids":["1"]}"#).unwrap();
+        assert!(matches!(c, Command::SbVote { .. }));
+        let c: Command = serde_json::from_str(r#"{"type":"sb_set_status","status":"idle"}"#).unwrap();
+        assert!(matches!(c, Command::SbSetStatus { .. }));
+    }
+
+    #[test]
+    fn serializes_spacebar_events() {
+        let s = serde_json::to_string(&Event::SbMfaRequired {}).unwrap();
+        assert_eq!(s, r#"{"type":"sb_mfa_required"}"#);
+        let s = serde_json::to_string(&Event::SbState {
+            state: ConnState::Connecting,
+            user: None,
+            instance: Some("spacebar.chat".into()),
+        })
+        .unwrap();
+        assert_eq!(s, r#"{"type":"sb_state","state":"connecting","instance":"spacebar.chat"}"#);
+        let s = serde_json::to_string(&Event::SbReactionsCleared { channel_id: "1".into(), message_id: "2".into(), emoji: None }).unwrap();
+        assert_eq!(s, r#"{"type":"sb_reactions_cleared","channel_id":"1","message_id":"2","emoji":null}"#);
+        let s = serde_json::to_string(&Event::SbGuildJoined { guild_id: "7".into() }).unwrap();
+        assert_eq!(s, r#"{"type":"sb_guild_joined","guild_id":"7"}"#);
+    }
+}

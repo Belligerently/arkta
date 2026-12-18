@@ -1,0 +1,7 @@
+.gradle/
+build/
+app/build/
+local.properties
+# Build outputs copied in by scripts/build-android.sh (do not hand-edit):
+app/src/main/assets/main.lynx.bundle
+app/src/main/jniLibs/

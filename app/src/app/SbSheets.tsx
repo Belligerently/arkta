@@ -1,0 +1,569 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+// Spacebar sheets: joining or creating a server, channel settings, the role
+// editor and small confirmations. Every change goes to the backend as a
+// command; the instance's answer (a gateway event) updates the screens.
+
+import { useEffect, useRef, useState } from '@lynx-js/react';
+import { Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } from './ui';
+import type { Command, SbChannel, SbGuild, SbOverwrite, SbRole } from './xmpp';
+import { OVERWRITE_PERMS, ROLE_PERMS, inviteCode, myTopRole, overwriteBit, roleHas, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
+
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+
+/** Keeps a busy flag on until `done` changes, or for at most 8 s. */
+function useBusy(done: unknown): [boolean, (v: boolean) => void] {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setBusy(false), [done]);
+  useEffect(() => {
+    if (!busy) return;
+    const t = setTimeout(() => setBusy(false), 8000);
+    return () => clearTimeout(t);
+  }, [busy]);
+  return [busy, setBusy];
+}
+
+export function SheetFrame({ title, exiting, onClose, children, wide }: { title: string; exiting: boolean; onClose: () => void; children: any; wide?: boolean }) {
+  return (
+    <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
+      <view className={`Sheet ${wide ? 'SbSheetWide' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
+        <view className="SheetHead">
+          <text className="SheetTitle" text-maxline="1">
+            {title}
+          </text>
+          <IconBtn icon="x" onTap={onClose} size={24} />
+        </view>
+        {children}
+      </view>
+    </view>
+  );
+}
+
+/** Yes/no question before something that can't be undone. */
+export function ConfirmSheet({
+  title,
+  body,
+  action,
+  icon,
+  exiting,
+  onClose,
+  onConfirm,
+  extra,
+  disabled,
+}: {
+  title: string;
+  body: string;
+  action: string;
+  icon?: 'trash' | 'ban' | 'door' | 'x';
+  exiting: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  /** Options between the text and the buttons. */
+  extra?: any;
+  disabled?: boolean;
+}) {
+  return (
+    <SheetFrame title={title} exiting={exiting} onClose={onClose}>
+      <view className="SheetBody SbLeaveBody">
+        <text className="ExplainText">{body}</text>
+        {extra}
+        <view className="SbLeaveActions">
+          <Btn label="Cancel" kind="secondary" onTap={onClose} />
+          <view className="FootGap" />
+          <Btn label={action} kind="danger" icon={icon} disabled={disabled} onTap={onConfirm} />
+        </view>
+      </view>
+    </SheetFrame>
+  );
+}
+
+/** One line of text, e.g. a thread's name. */
+export function NameSheet({
+  title,
+  label,
+  placeholder,
+  initial,
+  action,
+  hint,
+  exiting,
+  onClose,
+  onSubmit,
+}: {
+  title: string;
+  label: string;
+  placeholder: string;
+  initial: string;
+  action: string;
+  hint?: string;
+  exiting: boolean;
+  onClose: () => void;
+  onSubmit: (v: string) => void;
+}) {
+  const v = useRef(initial);
+  const [err, setErr] = useState('');
+  const go = () => {
+    const t = v.current.trim();
+    if (!t) return setErr('Give it a name.');
+    if (Array.from(t).length > 100) return setErr('Names can be at most 100 characters.');
+    onSubmit(t);
+  };
+  return (
+    <SheetFrame title={title} exiting={exiting} onClose={onClose}>
+      <view className="SheetBody SbLeaveBody">
+        <text className="LoginLabel SetLabel-first">{label}</text>
+        <Field id="sb-name-sheet" placeholder={placeholder} defaultValue={initial} autoFocus onInput={(x) => (v.current = x)} onConfirm={go} />
+        {hint ? <text className="SetHint">{hint}</text> : null}
+        {err ? <text className="LoginError">{err}</text> : null}
+        <view className="SbLeaveActions">
+          <Btn label="Cancel" kind="secondary" onTap={onClose} />
+          <view className="FootGap" />
+          <Btn label={action} onTap={go} />
+        </view>
+      </view>
+    </SheetFrame>
+  );
+}
+
+/** Join a server with an invite, or start a new one. */
+export function JoinSheet({
+  s,
+  exiting,
+  onClose,
+  command,
+}: {
+  s: SbState;
+  exiting: boolean;
+  onClose: () => void;
+  command: (c: Command) => void;
+}) {
+  const p = usePalette();
+  const [tab, setTab] = useState<'join' | 'create'>('join');
+  const code = useRef('');
+  const name = useRef(s.me ? `${s.me.display_name || s.me.username}'s server` : 'My server');
+  const [err, setErr] = useState('');
+  // The view switches to the new server once the instance sends it.
+  const [busy, setBusy] = useBusy(`${s.view}|${s.notices.length}`);
+  const join = () => {
+    const c = inviteCode(code.current);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(c)) return setErr('Paste an invite link or code, like lynx-7Kq2Wd.');
+    setErr('');
+    setBusy(true);
+    command({ type: 'sb_join_invite', code: c });
+  };
+  const create = () => {
+    const n = name.current.trim();
+    if (!n) return setErr('A server needs a name.');
+    if (Array.from(n).length > 100) return setErr('Server names can be at most 100 characters.');
+    setErr('');
+    setBusy(true);
+    command({ type: 'sb_create_guild', name: n });
+  };
+  return (
+    <SheetFrame title="Add a server" exiting={exiting} onClose={onClose}>
+      <view className="SheetTabs">
+        <Tabs
+          value={tab}
+          onChange={(t) => {
+            setTab(t);
+            setErr('');
+          }}
+          options={[
+            { value: 'join', label: 'Join with an invite' },
+            { value: 'create', label: 'Create my own' },
+          ]}
+        />
+      </view>
+      {tab === 'join' ? (
+        <view key="join" className={`SheetBody ${mo('enter-fade')}`}>
+          <text className="ExplainText">Paste the invite link or code someone on {s.instance} gave you.</text>
+          <Field id="sb-join-code" icon="plus" placeholder={`https://${s.instance}/invite/… or a code`} autoFocus onInput={(v) => (code.current = v)} onConfirm={join} />
+          {err ? <text className="LoginError">{err}</text> : null}
+          <view className="LoginActions">
+            <Btn label={busy ? 'Joining…' : 'Join server'} busy={busy} onTap={join} />
+          </view>
+        </view>
+      ) : (
+        <view key="create" className={`SheetBody ${mo('enter-fade')}`}>
+          <text className="ExplainText">A new server on {s.instance}, with you as its owner. You can invite people once it's made.</text>
+          <text className="LoginLabel">Server name</text>
+          <Field id="sb-new-guild" placeholder="Server name" defaultValue={name.current} autoFocus onInput={(v) => (name.current = v)} onConfirm={create} />
+          {err ? <text className="LoginError">{err}</text> : null}
+          <view className="LoginActions">
+            <Btn label={busy ? 'Creating…' : 'Create server'} busy={busy} onTap={create} />
+          </view>
+          <view className="SbSheetNote">
+            <Icon name="info" color={p.text3} size={12} />
+            <text className="SetHint SbSheetNoteText">Some instances only let staff create servers; the instance will say so if that's the case.</text>
+          </view>
+        </view>
+      )}
+    </SheetFrame>
+  );
+}
+
+const KIND_LABEL: Record<number, string> = { 0: 'Text', 5: 'Announcements', 4: 'Category' };
+
+/** Create a channel, or rename / delete one (Manage Channels). */
+export function ChannelSheet({
+  guild,
+  channel,
+  parentId,
+  exiting,
+  onClose,
+  onDelete,
+  command,
+  canPerms,
+  nameOf,
+  startPerms,
+}: {
+  /** Design preview: open on the Permissions tab. */
+  startPerms?: boolean;
+  guild: SbGuild;
+  /** You can edit this channel's permission overwrites (Manage Roles). */
+  canPerms?: boolean;
+  /** Who an overwrite applies to. */
+  nameOf?: (o: SbOverwrite) => string;
+  /** null: create a new one. */
+  channel: SbChannel | null;
+  parentId?: string | null;
+  exiting: boolean;
+  onClose: () => void;
+  onDelete: (c: SbChannel) => void;
+  command: (c: Command) => void;
+}) {
+  const p = usePalette();
+  const [kind, setKind] = useState<'0' | '5' | '4'>(channel ? (String(channel.kind) as '0') : '0');
+  const [parent, setParent] = useState<string | null>(channel ? channel.parent_id ?? null : parentId ?? null);
+  const form = useRef({ name: channel?.name ?? '', topic: channel?.topic ?? '' });
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useBusy(`${channel?.name}|${channel?.topic}|${(guild.channels ?? []).length}`);
+  const cats = (guild.channels ?? []).filter((c) => c.kind === 4);
+  const [tab, setTab] = useState<'general' | 'perms'>(startPerms && canPerms ? 'perms' : 'general');
+  const save = () => {
+    // Spacebar keeps text channel names lower-case with dashes, like Discord.
+    let name = form.current.name.trim();
+    if (kind !== '4') name = name.toLowerCase().replace(/\s+/g, '-');
+    if (!name) return setErr('Give the channel a name.');
+    if (Array.from(name).length > 100) return setErr('Channel names can be at most 100 characters.');
+    setErr('');
+    setBusy(true);
+    if (channel) {
+      const topic = form.current.topic.trim();
+      command({
+        type: 'sb_update_channel',
+        channel_id: channel.id,
+        ...(name !== channel.name ? { name } : {}),
+        ...(topic !== (channel.topic ?? '') ? { topic } : {}),
+      });
+    } else {
+      command({ type: 'sb_create_channel', guild_id: guild.id, name, kind: Number(kind), ...(kind !== '4' && parent ? { parent_id: parent } : {}) });
+    }
+  };
+  // A new channel shows up in the list: close then.
+  const count = useRef((guild.channels ?? []).length);
+  useEffect(() => {
+    if (!channel && (guild.channels ?? []).length > count.current) onClose();
+    count.current = (guild.channels ?? []).length;
+  }, [(guild.channels ?? []).length]);
+  return (
+    <SheetFrame title={channel ? `#${channel.name ?? 'channel'} settings` : 'Create a channel'} exiting={exiting} onClose={onClose} wide={tab === 'perms'}>
+      {channel && canPerms ? (
+        <view className="SbSheetTabs">
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'general', label: 'General' },
+              { value: 'perms', label: 'Permissions' },
+            ]}
+          />
+        </view>
+      ) : null}
+      {channel && canPerms && tab === 'perms' ? (
+        <PermsEditor guild={guild} channel={channel} command={command} nameOf={nameOf ?? ((o) => o.id)} />
+      ) : (
+      <view className="SheetBody">
+        {channel ? null : (
+          <>
+            <text className="LoginLabel SetLabel-first">Type</text>
+            <Tabs
+              value={kind}
+              onChange={setKind}
+              options={[
+                { value: '0', label: 'Text' },
+                { value: '5', label: 'Announcements' },
+                { value: '4', label: 'Category' },
+              ]}
+            />
+          </>
+        )}
+        <text className={`LoginLabel ${channel ? 'SetLabel-first' : ''}`}>{kind === '4' ? 'Category name' : 'Channel name'}</text>
+        <Field id="sb-chan-name" icon={kind === '4' ? undefined : 'hash'} placeholder={kind === '4' ? 'New category' : 'new-channel'} defaultValue={form.current.name} autoFocus onInput={(v) => (form.current.name = v)} onConfirm={save} next={channel ? 'sb-chan-topic' : undefined} />
+        {channel && channel.kind !== 4 ? (
+          <>
+            <text className="LoginLabel">Topic</text>
+            <Field id="sb-chan-topic" placeholder="What this channel is for" defaultValue={form.current.topic} onInput={(v) => (form.current.topic = v)} onConfirm={save} prev="sb-chan-name" />
+          </>
+        ) : null}
+        {!channel && kind !== '4' && cats.length ? (
+          <>
+            <text className="LoginLabel">Category</text>
+            <view className="SbPickRow">
+              {[null, ...cats].map((c) => (
+                <view key={c?.id ?? '_'} className={`SbPick ${parent === (c?.id ?? null) ? 'SbPick-on' : ''}`} bindtap={() => setParent(c?.id ?? null)}>
+                  <text className={`SbPickText ${parent === (c?.id ?? null) ? 'SbPickText-on' : ''}`} text-maxline="1">
+                    {c ? c.name ?? 'category' : 'None'}
+                  </text>
+                </view>
+              ))}
+            </view>
+          </>
+        ) : null}
+        {err ? <text className="LoginError">{err}</text> : null}
+        <view className="LoginActions">
+          <Btn label={busy ? 'Saving…' : channel ? 'Save changes' : `Create ${KIND_LABEL[Number(kind)].toLowerCase()} ${kind === '4' ? '' : 'channel'}`.trim()} busy={busy} onTap={save} />
+          <view className="FootGap" />
+          {channel ? <Btn label={channel.kind === 4 ? 'Delete category' : 'Delete channel'} kind="danger" icon="trash" onTap={() => onDelete(channel)} /> : null}
+        </view>
+        {channel ? null : (
+          <view className="SbSheetNote">
+            <Icon name="info" color={p.text3} size={12} />
+            <text className="SetHint SbSheetNoteText">Voice channels aren't offered: Arkta can't do voice calls.</text>
+          </view>
+        )}
+      </view>
+      )}
+    </SheetFrame>
+  );
+}
+
+const SWATCHES = [0, 0x1abc9c, 0x2ecc71, 0x3498db, 0x9b59b6, 0xe91e63, 0xf1c40f, 0xe67e22, 0xe74c3c, 0x95a5a6, 0x607d8b, 0x11806a];
+
+/** Edit one role: name, colour, listed separately, permissions, delete. */
+export function RoleEditor({
+  s,
+  guild,
+  role,
+  onBack,
+  onDelete,
+  command,
+}: {
+  s: SbState;
+  guild: SbGuild;
+  role: SbRole;
+  onBack: () => void;
+  onDelete: (r: SbRole) => void;
+  command: (c: Command) => void;
+}) {
+  const p = usePalette();
+  const everyone = role.id === guild.id;
+  // You can only edit roles below your own highest one (the owner edits all).
+  const locked = role.position >= myTopRole(s, guild) && guild.owner_id !== s.me?.id;
+  const name = useRef(role.name);
+  const update = (patch: { name?: string; color?: number; hoist?: boolean; permissions?: string }) =>
+    command({ type: 'sb_update_role', guild_id: guild.id, role_id: role.id, ...patch });
+  const saveName = () => {
+    const n = name.current.trim();
+    if (n && n !== role.name && Array.from(n).length <= 100) update({ name: n });
+  };
+  return (
+    <scroll-view className={`SbRolesList ${mo('enter-fade')}`} scroll-orientation="vertical">
+      <view className="SbRoleEdit">
+        <view className="SbRoleEditHead" bindtap={onBack}>
+          <view className="SbBackChevron">
+            <Icon name="chevronDown" color={p.text2} size={13} />
+          </view>
+          <text className="SbRoleBack">All roles</text>
+        </view>
+        {locked ? (
+          <view className="SbSheetNote">
+            <Icon name="shield" color={p.text3} size={12} />
+            <text className="SetHint SbSheetNoteText">This role is at or above your highest role, so you can't change it.</text>
+          </view>
+        ) : null}
+        {everyone ? (
+          <text className="ExplainText">@everyone: the permissions every member has, before other roles add to them.</text>
+        ) : (
+          <>
+            <text className="LoginLabel SetLabel-first">Role name</text>
+            <Field key={role.id} id="sb-role-name" placeholder="Role name" defaultValue={role.name} onInput={(v) => (name.current = v)} onConfirm={saveName} />
+            <view className="LoginActions SbRoleNameSave">
+              <Btn label="Save name" kind="secondary" disabled={locked} onTap={saveName} />
+            </view>
+            <text className="LoginLabel">Colour</text>
+            <view className="SbSwatches">
+              {SWATCHES.map((c) => (
+                <view
+                  key={c}
+                  className={`SbSwatch ${role.color === c ? 'SbSwatch-on' : ''}`}
+                  style={{ backgroundColor: c ? hex(c) : p.ring }}
+                  bindtap={() => !locked && role.color !== c && update({ color: c })}
+                >
+                  {role.color === c ? <Icon name="check" color={c ? '#ffffff' : p.text} size={13} stroke={2.4} /> : null}
+                </view>
+              ))}
+            </view>
+            <view className="SbRoleToggle">
+              <Checkbox on={role.hoist} label="Show members with this role separately" hint="They get their own group in the member list." onChange={(v) => !locked && update({ hoist: v })} />
+            </view>
+          </>
+        )}
+        <text className="LoginLabel">Permissions</text>
+        {ROLE_PERMS.map((x) => (
+          <view key={x.bit} className="SbRoleToggle">
+            <Checkbox
+              on={roleHas(role.permissions, x.bit)}
+              label={x.label}
+              hint={x.hint || undefined}
+              onChange={(v) => !locked && update({ permissions: setBit(role.permissions, x.bit, v) })}
+            />
+          </view>
+        ))}
+        <text className="SetHint">Changes save as you make them. Other permissions keep their current values.</text>
+        {!everyone && !locked ? (
+          <view className="SbServerLeave">
+            <Btn label="Delete role" kind="danger" icon="trash" onTap={() => onDelete(role)} />
+          </view>
+        ) : null}
+        <view className="ListPad" />
+      </view>
+    </scroll-view>
+  );
+}
+
+const TRI: { v: Tri; icon: string; label: string }[] = [
+  { v: 'deny', icon: 'x', label: 'Deny' },
+  { v: 'inherit', icon: 'chevronUpDown', label: 'Inherit' },
+  { v: 'allow', icon: 'check', label: 'Allow' },
+];
+
+/** Channel permission overwrites: who gets what here, on top of their roles. */
+function PermsEditor({ guild, channel, command, nameOf }: { guild: SbGuild; channel: SbChannel; command: (c: Command) => void; nameOf: (o: SbOverwrite) => string }) {
+  const p = usePalette();
+  const list = channel.overwrites ?? [];
+  // @everyone first, then roles by position, then members.
+  const pos = (o: SbOverwrite) => (o.id === guild.id ? -1e9 : o.kind === 0 ? -(guild.roles?.find((r) => r.id === o.id)?.position ?? 0) : 1e9);
+  const sorted = [...list].sort((a, b) => pos(a) - pos(b));
+  const [sel, setSel] = useState<string>(sorted[0]?.id ?? guild.id);
+  const [adding, setAdding] = useState(false);
+  // Edits in progress, per overwrite, until saved.
+  const [draft, setDraft] = useState<Record<string, { allow: string; deny: string; kind: 0 | 1 }>>({});
+  const [busy, setBusy] = useBusy(JSON.stringify(list));
+  const cur = sorted.find((o) => o.id === sel);
+  const d = draft[sel] ?? (cur ? { allow: cur.allow, deny: cur.deny, kind: cur.kind as 0 | 1 } : sel === guild.id ? { allow: '0', deny: '0', kind: 0 as const } : null);
+  const dirty = !!draft[sel] && (!cur || draft[sel].allow !== cur.allow || draft[sel].deny !== cur.deny);
+  const set = (index: number, v: Tri) => d && setDraft({ ...draft, [sel]: { ...withOverwriteBit(d, index, v), kind: d.kind } });
+  const addable = (guild.roles ?? []).filter((r) => r.id !== guild.id && !list.some((o) => o.id === r.id) && !draft[r.id]);
+  const rows: { id: string; name: string; kind: number; pending: boolean }[] = [
+    ...(sorted.some((o) => o.id === guild.id) || draft[guild.id] ? [] : [{ id: guild.id, name: '@everyone', kind: 0, pending: true }]),
+    ...sorted.map((o) => ({ id: o.id, name: nameOf(o), kind: o.kind, pending: false })),
+    ...Object.keys(draft)
+      .filter((id) => id !== guild.id && !list.some((o) => o.id === id))
+      .map((id) => ({ id, name: guild.roles?.find((r) => r.id === id)?.name ?? 'Role', kind: 0, pending: true })),
+  ];
+  const save = () => {
+    if (!d) return;
+    setBusy(true);
+    command({ type: 'sb_set_overwrite', channel_id: channel.id, id: sel, kind: d.kind, allow: d.allow, deny: d.deny });
+    const { [sel]: _, ...rest } = draft;
+    setDraft(rest);
+  };
+  return (
+    <view className="SbPerms">
+      <scroll-view className="SbPermsWho" scroll-orientation="vertical">
+        {rows.map((r) => (
+          <view key={r.id} className={`SbPermsWhoRow ${sel === r.id ? 'SbPermsWhoRow-on' : ''}`} bindtap={() => setSel(r.id)}>
+            <Icon name={r.kind === 1 ? 'user' : 'shield'} color={sel === r.id ? p.accent : p.text3} size={13} />
+            <text className={`SbPermsWhoName ${sel === r.id ? 'SbPermsWhoName-on' : ''}`} text-maxline="1">
+              {r.name}
+            </text>
+          </view>
+        ))}
+        <view className="SbPermsWhoRow" bindtap={() => setAdding(!adding)}>
+          <Icon name="plus" color={p.text2} size={13} />
+          <text className="SbPermsWhoName">Add a role</text>
+        </view>
+        {adding ? (
+          <RolePicker
+            roles={addable}
+            onPick={(r) => {
+              setDraft({ ...draft, [r.id]: { allow: '0', deny: '0', kind: 0 } });
+              setSel(r.id);
+              setAdding(false);
+            }}
+            onClose={() => setAdding(false)}
+          />
+        ) : null}
+      </scroll-view>
+      <view className="SbPermsMain">
+        <scroll-view className="SbPermsList" scroll-orientation="vertical">
+          {d
+            ? OVERWRITE_PERMS.map((x) => {
+                const v = overwriteBit(d, x.index);
+                return (
+                  <view key={x.index} className="SbPermRow">
+                    <text className="SbPermLabel" text-maxline="1">
+                      {x.label}
+                    </text>
+                    <view className="SbTri">
+                      {TRI.map((t) => (
+                        <view
+                          key={t.v}
+                          accessibility-label={`${x.label}: ${t.label}`}
+                          className={`SbTriBtn ${v === t.v ? `SbTriBtn-${t.v}` : ''}`}
+                          bindtap={() => set(x.index, t.v)}
+                        >
+                          <Icon name={t.icon} color={v === t.v ? (t.v === 'inherit' ? p.text : '#ffffff') : p.text3} size={12} />
+                        </view>
+                      ))}
+                    </view>
+                  </view>
+                );
+              })
+            : null}
+        </scroll-view>
+        <view className="SbPermsFoot">
+          {cur && sel !== guild.id ? (
+            <Btn label="Remove" kind="secondary" icon="trash" onTap={() => (setBusy(true), command({ type: 'sb_delete_overwrite', channel_id: channel.id, id: sel }))} />
+          ) : null}
+          <view className="FootGap" />
+          <Btn label={busy ? 'Saving…' : 'Save'} busy={busy} disabled={!dirty} onTap={save} />
+        </view>
+      </view>
+    </view>
+  );
+}
+
+/** A small "add a role" picker for the profile card. */
+export function RolePicker({ roles, onPick, onClose }: { roles: SbRole[]; onPick: (r: SbRole) => void; onClose: () => void }) {
+  const p = usePalette();
+  return (
+    <view className={`SbRolePicker ${mo('enter-drop')}`}>
+      {roles.length === 0 ? (
+        <text className="SectionEmpty">No other roles you can give.</text>
+      ) : (
+        roles.map((r) => (
+          <view key={r.id} className="SbRolePick" bindtap={() => onPick(r)}>
+            <view className="SbRoleDot" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
+            <text className="SbRoleName SbRolePickName" text-maxline="1">
+              {r.name}
+            </text>
+          </view>
+        ))
+      )}
+      <view className="SbRolePick" bindtap={onClose}>
+        <text className="SbRoleName SbRoleCancel">Cancel</text>
+      </view>
+    </view>
+  );
+}
+
+export function BusyRow({ text }: { text: string }) {
+  return (
+    <view className="SbTopRow">
+      <Spinner size={12} />
+      <text className="SbTopText">{text}</text>
+    </view>
+  );
+}

@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+//! XMPP message history saved on this computer, so conversations are there
+//! again after a restart. Off until the UI sends `history_settings {keep: true}`.
+//!
+//! Layout: `<app data>/history/<account>/<conversation>.jsonl`, where both
+//! names are SHA-1 hex of the address (no address ever becomes a path). The
+//! first line of a file says which conversation it is; every other line is one
+//! `SavedMsg`. Directories are 0700 and files 0600. Messages are not encrypted
+//! on disk. Passwords are never here, and Spacebar is never stored.
+//!
+//! The store sees every event on its way to the UI (`observe`) and keeps what
+//! belongs to the signed-in XMPP account. All file work runs on one thread.
+
+use crate::ipc::{Command, ConnState, Event, HistoryItem, SavedMsg};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::mpsc as smpsc;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+/// Messages kept per conversation (newest).
+pub const KEEP: usize = 500;
+/// Messages sent to the UI per conversation after sign-in.
+pub const EMIT: usize = 50;
+/// Conversations sent to the UI after sign-in (most recently changed).
+pub const EMIT_CONVERSATIONS: usize = 100;
+/// How long changes wait before they're written (they're batched).
+const FLUSH_EVERY: Duration = Duration::from_secs(2);
+/// Conversations untouched this long leave memory (they stay on disk).
+const EVICT_AFTER: Duration = Duration::from_secs(60);
+
+/// The first line of a conversation file.
+#[derive(Serialize, Deserialize)]
+struct Header {
+    chat: String,
+    room: bool,
+}
+
+/// What the store thread is asked to do.
+enum Op {
+    Stop,
+    Keep(bool),
+    Clear,
+    Online(String),
+    Ev(Box<Event>),
+}
+
+static TX: OnceLock<smpsc::Sender<Op>> = OnceLock::new();
+static THREAD: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// Start the store thread. `out` carries `cached` events (and problems) to the UI.
+pub fn init(out: mpsc::UnboundedSender<Event>) {
+    let Some(root) = default_root() else { return };
+    let (tx, rx) = smpsc::channel();
+    if TX.set(tx).is_err() {
+        return;
+    }
+    let handle = std::thread::Builder::new()
+        .name("history".into())
+        .spawn(move || Store::new(root).run(rx, out))
+        .ok();
+    if let Ok(mut t) = THREAD.lock() {
+        *t = handle;
+    }
+}
+
+/// Write what's pending and end the store thread, dropping its event sender
+/// (blocking; at most a moment).
+pub fn shutdown() {
+    send(Op::Stop);
+    let handle = THREAD.lock().ok().and_then(|mut t| t.take());
+    if let Some(h) = handle {
+        let _ = h.join();
+    }
+}
+
+fn default_root() -> Option<PathBuf> {
+    // The Android app passes its private files folder (there is no HOME).
+    if let Some(dir) = std::env::var_os("ARKTA_DATA_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        return Some(dir.join("history"));
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support").join("Arkta")
+    } else {
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local").join("share")).join("arkta")
+    };
+    Some(base.join("history"))
+}
+
+fn send(op: Op) {
+    if let Some(tx) = TX.get() {
+        let _ = tx.send(op);
+    }
+}
+
+/// `history_settings` and `clear_history`, which work signed in or not.
+pub fn on_command(cmd: Command, _out: &mpsc::UnboundedSender<Event>) {
+    match cmd {
+        Command::HistorySettings { keep } => send(Op::Keep(keep)),
+        Command::ClearHistory => send(Op::Clear),
+        _ => {}
+    }
+}
+
+/// Every event on its way to the UI: keep the XMPP messages.
+pub fn observe(ev: &Event) {
+    let Some(tx) = TX.get() else { return };
+    let op = match ev {
+        Event::ConnectionState { state: ConnState::Online, jid: Some(j) } => Op::Online(bare(j).to_string()),
+        Event::MessageReceived { .. }
+        | Event::MessageSent { .. }
+        | Event::RoomMessage { .. }
+        | Event::History { .. }
+        | Event::Reactions { .. }
+        | Event::Retracted { .. } => Op::Ev(Box::new(ev.clone())),
+        _ => return,
+    };
+    let _ = tx.send(op);
+}
+
+fn bare(j: &str) -> &str {
+    j.split('/').next().unwrap_or(j)
+}
+
+fn hash(s: &str) -> String {
+    // The label predates the rename to Arkta; changing it would orphan saved history.
+    let d = Sha1::digest(format!("rel\u{61}y-history:{}", s.to_lowercase()).as_bytes());
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+struct Conv {
+    room: bool,
+    msgs: Vec<SavedMsg>,
+    dirty: bool,
+    touched: Instant,
+}
+
+pub struct Store {
+    root: PathBuf,
+    keep: bool,
+    account: Option<String>,
+    convs: HashMap<String, Conv>,
+}
+
+/// Same message? (By id, archive id, room id, or same text from the same side within two minutes.)
+#[allow(clippy::too_many_arguments)]
+fn same(m: &SavedMsg, id: Option<&str>, aid: Option<&str>, sid: Option<&str>, own: bool, sender: &str, body: &str, ts: u64) -> bool {
+    (aid.is_some() && m.aid.as_deref() == aid)
+        || (sid.is_some() && m.sid.as_deref() == sid)
+        || (id.is_some() && m.id.as_deref() == id && m.own == own)
+        || (m.own == own && m.sender == sender && m.body == body && m.ts.abs_diff(ts) < 120_000)
+}
+
+impl Store {
+    pub fn new(root: PathBuf) -> Self {
+        Store { root, keep: false, account: None, convs: HashMap::new() }
+    }
+
+    fn run(mut self, rx: smpsc::Receiver<Op>, out: mpsc::UnboundedSender<Event>) {
+        let mut last_flush = Instant::now();
+        loop {
+            match rx.recv_timeout(FLUSH_EVERY) {
+                Ok(Op::Stop) => {
+                    self.flush();
+                    return;
+                }
+                Ok(Op::Keep(k)) => self.set_keep(k),
+                Ok(Op::Clear) => {
+                    if let Err(e) = self.clear() {
+                        let _ = out.send(Event::error("history", e));
+                    }
+                }
+                Ok(Op::Online(acct)) => {
+                    for ev in self.sign_in(&acct) {
+                        let _ = out.send(ev);
+                    }
+                }
+                Ok(Op::Ev(ev)) => self.apply(*ev),
+                Err(smpsc::RecvTimeoutError::Timeout) => {}
+                Err(smpsc::RecvTimeoutError::Disconnected) => {
+                    self.flush();
+                    return;
+                }
+            }
+            if last_flush.elapsed() >= FLUSH_EVERY {
+                self.flush();
+                self.evict();
+                last_flush = Instant::now();
+            }
+        }
+    }
+
+    pub fn set_keep(&mut self, keep: bool) {
+        if !keep {
+            // Stop: what is already saved stays until it's deleted.
+            self.flush();
+            self.convs.clear();
+        }
+        self.keep = keep;
+    }
+
+    /// Delete everything saved, for every account.
+    pub fn clear(&mut self) -> Result<(), String> {
+        self.convs.clear();
+        match std::fs::remove_dir_all(&self.root) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("Could not delete the saved XMPP history.".into()),
+        }
+    }
+
+    fn account_dir(&self) -> Option<PathBuf> {
+        self.account.as_ref().map(|a| self.root.join(hash(a)))
+    }
+
+    /// Signed in as `acct`: the saved conversations to show (newest messages of each).
+    pub fn sign_in(&mut self, acct: &str) -> Vec<Event> {
+        if self.account.as_deref() != Some(acct) {
+            self.flush();
+            self.convs.clear();
+            self.account = Some(acct.to_string());
+        }
+        if !self.keep {
+            return vec![];
+        }
+        let Some(dir) = self.account_dir() else { return vec![] };
+        let Ok(entries) = std::fs::read_dir(&dir) else { return vec![] };
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+            .collect();
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
+        files.truncate(EMIT_CONVERSATIONS);
+        let mut out = Vec::new();
+        for (_, p) in files {
+            if let Some((h, msgs)) = read_file(&p) {
+                let start = msgs.len().saturating_sub(EMIT);
+                out.push(Event::Cached { jid: h.chat, room: h.room, messages: msgs[start..].to_vec() });
+            }
+        }
+        out
+    }
+
+    fn conv(&mut self, chat: &str, room: bool) -> Option<&mut Conv> {
+        let dir = self.account_dir()?;
+        if !self.convs.contains_key(chat) {
+            let path = dir.join(format!("{}.jsonl", hash(chat)));
+            let (room, msgs) = read_file(&path).map(|(h, m)| (h.room, m)).unwrap_or((room, vec![]));
+            self.convs.insert(chat.to_string(), Conv { room, msgs, dirty: false, touched: Instant::now() });
+        }
+        let c = self.convs.get_mut(chat)?;
+        c.touched = Instant::now();
+        Some(c)
+    }
+
+    /// Only touch a conversation already saved or loaded (reactions, retractions).
+    fn existing(&mut self, chat: &str) -> Option<&mut Conv> {
+        let dir = self.account_dir()?;
+        if !self.convs.contains_key(chat) && !dir.join(format!("{}.jsonl", hash(chat))).exists() {
+            return None;
+        }
+        self.conv(chat, false)
+    }
+
+    pub fn apply(&mut self, ev: Event) {
+        if !self.keep || self.account.is_none() {
+            return;
+        }
+        match ev {
+            Event::MessageReceived { id, from, body, timestamp, own, replace, reply, attachment, muc_pm, .. } => {
+                let chat = if muc_pm { from } else { bare(&from).to_string() };
+                let sender = if own { self.account.clone().unwrap_or_default() } else { chat.clone() };
+                self.add(&chat, false, SavedMsg { id, sender, own, body, ts: timestamp, reply, attachment, ..Default::default() }, replace);
+            }
+            Event::MessageSent { id, to, body, timestamp, attachment, replace, reply, .. } => {
+                let sender = self.account.clone().unwrap_or_default();
+                self.add(&to, false, SavedMsg { id: Some(id), sender, own: true, body, ts: timestamp, reply, attachment, ..Default::default() }, replace);
+            }
+            Event::RoomMessage { room, nick, body, sid, occupant_id, replace, reply, attachment, id, timestamp, own, .. } => {
+                self.add(&room, true, SavedMsg { id, sid, occ: occupant_id, sender: nick, own, body, ts: timestamp, reply, attachment, ..Default::default() }, replace);
+            }
+            Event::History { jid, messages, room, .. } => self.add_history(&jid, room, messages),
+            Event::Reactions { chat, sender, id, emojis, .. } => {
+                let Some(c) = self.existing(&chat) else { return };
+                let room = c.room;
+                if let Some(m) = c.msgs.iter_mut().rev().find(|m| if room { m.sid.as_deref() == Some(&id) } else { m.id.as_deref() == Some(&id) }) {
+                    if emojis.is_empty() {
+                        m.reactions.remove(&sender);
+                    } else {
+                        m.reactions.insert(sender, emojis);
+                    }
+                    c.dirty = true;
+                }
+            }
+            Event::Retracted { chat, sender, id, occupant_id, .. } => {
+                let Some(c) = self.existing(&chat) else { return };
+                let room = c.room;
+                if let Some(m) = c.msgs.iter_mut().rev().find(|m| {
+                    (if room { m.sid.as_deref() == Some(&id) } else { m.id.as_deref() == Some(&id) })
+                        && m.sender == sender
+                        && (m.occ.is_none() || occupant_id.is_none() || m.occ == occupant_id)
+                }) {
+                    m.retracted = true;
+                    m.body.clear();
+                    m.attachment = None;
+                    m.reactions.clear();
+                    m.reply = None;
+                    c.dirty = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn add(&mut self, chat: &str, room: bool, m: SavedMsg, replace: Option<String>) {
+        if chat.is_empty() {
+            return;
+        }
+        let Some(c) = self.conv(chat, room) else { return };
+        if let Some(r) = replace
+            && let Some(t) = c.msgs.iter_mut().rev().find(|x| x.id.as_deref() == Some(&r) && x.own == m.own && x.sender == m.sender)
+        {
+            t.body = m.body;
+            t.edited = true;
+            c.dirty = true;
+            return;
+        }
+        // A copy we have (the room's echo of our message, a carbon): fill in what it adds.
+        if let Some(x) = c.msgs.iter_mut().rev().take(200).find(|x| same(x, m.id.as_deref(), m.aid.as_deref(), m.sid.as_deref(), m.own, &m.sender, &m.body, m.ts)) {
+            if x.sid.is_none() && m.sid.is_some() {
+                x.sid = m.sid;
+                c.dirty = true;
+            }
+            if x.attachment.is_none() && m.attachment.is_some() {
+                x.attachment = m.attachment;
+                c.dirty = true;
+            }
+            return;
+        }
+        insert_sorted(&mut c.msgs, m);
+        if c.msgs.len() > KEEP {
+            let cut = c.msgs.len() - KEEP;
+            c.msgs.drain(..cut);
+        }
+        c.dirty = true;
+    }
+
+    fn add_history(&mut self, chat: &str, room: bool, items: Vec<HistoryItem>) {
+        if items.is_empty() {
+            return;
+        }
+        let Some(c) = self.conv(chat, room) else { return };
+        for h in items {
+            if let Some(r) = &h.replace
+                && let Some(t) = c.msgs.iter_mut().rev().find(|x| x.id.as_deref() == Some(r) && x.own == h.own && x.sender == h.sender)
+            {
+                t.body = h.body;
+                t.edited = true;
+                c.dirty = true;
+                continue;
+            }
+            let sid = room.then(|| h.id.clone());
+            if let Some(x) = c.msgs.iter_mut().find(|x| same(x, h.msg_id.as_deref(), Some(&h.id), sid.as_deref(), h.own, &h.sender, &h.body, h.timestamp)) {
+                if x.aid.is_none() {
+                    x.aid = Some(h.id);
+                    c.dirty = true;
+                }
+                continue;
+            }
+            insert_sorted(
+                &mut c.msgs,
+                SavedMsg {
+                    id: h.msg_id,
+                    aid: Some(h.id),
+                    sid,
+                    sender: h.sender,
+                    own: h.own,
+                    body: h.body,
+                    ts: h.timestamp,
+                    edited: h.replace.is_some(),
+                    reply: h.reply,
+                    attachment: h.attachment,
+                    ..Default::default()
+                },
+            );
+            c.dirty = true;
+        }
+        if c.msgs.len() > KEEP {
+            let cut = c.msgs.len() - KEEP;
+            c.msgs.drain(..cut);
+        }
+    }
+
+    pub fn flush(&mut self) {
+        let Some(dir) = self.account_dir() else { return };
+        let dirty: Vec<String> = self.convs.iter().filter(|(_, c)| c.dirty).map(|(k, _)| k.clone()).collect();
+        if dirty.is_empty() {
+            return;
+        }
+        if make_private_dir(&self.root).is_err() || make_private_dir(&dir).is_err() {
+            return;
+        }
+        for chat in dirty {
+            let Some(c) = self.convs.get_mut(&chat) else { continue };
+            let path = dir.join(format!("{}.jsonl", hash(&chat)));
+            if write_file(&path, &Header { chat: chat.clone(), room: c.room }, &c.msgs).is_ok() {
+                c.dirty = false;
+            }
+        }
+    }
+
+    fn evict(&mut self) {
+        self.convs.retain(|_, c| c.dirty || c.touched.elapsed() < EVICT_AFTER);
+    }
+}
+
+fn insert_sorted(list: &mut Vec<SavedMsg>, m: SavedMsg) {
+    let at = list.iter().rposition(|x| x.ts <= m.ts).map(|i| i + 1).unwrap_or(0);
+    list.insert(at, m);
+}
+
+fn make_private_dir(p: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(p)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn write_file(path: &Path, header: &Header, msgs: &[SavedMsg]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let f = o.open(&tmp)?;
+        let mut w = std::io::BufWriter::new(f);
+        serde_json::to_writer(&mut w, header)?;
+        w.write_all(b"\n")?;
+        for m in msgs {
+            serde_json::to_writer(&mut w, m)?;
+            w.write_all(b"\n")?;
+        }
+        w.flush()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// A conversation file: its header and messages (bad lines are skipped).
+fn read_file(path: &Path) -> Option<(Header, Vec<SavedMsg>)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    let header: Header = serde_json::from_str(lines.next()?).ok()?;
+    let mut msgs: Vec<SavedMsg> = lines.filter_map(|l| serde_json::from_str(l).ok()).collect();
+    if msgs.len() > KEEP {
+        msgs.drain(..msgs.len() - KEEP);
+    }
+    Some((header, msgs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        let p = std::env::temp_dir().join(format!("arkta-store-test-{}-{}", std::process::id(), crate::ipc::now_ms() ^ rand_bits()));
+        let _ = std::fs::remove_dir_all(&p);
+        p
+    }
+
+    fn rand_bits() -> u64 {
+        use std::hash::{BuildHasher, Hasher};
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u8(1);
+        h.finish()
+    }
+
+    fn received(from: &str, id: &str, body: &str, ts: u64) -> Event {
+        Event::MessageReceived {
+            id: Some(id.into()),
+            from: from.into(),
+            body: body.into(),
+            timestamp: ts,
+            delayed: false,
+            own: false,
+            carbon: false,
+            replace: None,
+            reply: None,
+            attachment: None,
+            muc_pm: false,
+        }
+    }
+
+    #[test]
+    fn keeps_nothing_until_asked() {
+        let root = tmp();
+        let mut s = Store::new(root.clone());
+        assert!(s.sign_in("me@example.org").is_empty());
+        s.apply(received("ana@example.org/x", "a", "hi", 1));
+        s.flush();
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn saves_edits_reactions_retractions_and_reloads() {
+        let root = tmp();
+        let mut s = Store::new(root.clone());
+        s.set_keep(true);
+        s.sign_in("me@example.org");
+        s.apply(received("ana@example.org/x", "a", "hi", 1000));
+        s.apply(received("ana@example.org/x", "a", "hi", 1000)); // a repeat
+        s.apply(Event::MessageSent { id: "b".into(), client_id: None, to: "ana@example.org".into(), body: "yo".into(), timestamp: 2000, attachment: None, replace: None, reply: None });
+        s.apply(Event::MessageSent { id: "c".into(), client_id: None, to: "ana@example.org".into(), body: "yo!".into(), timestamp: 3000, attachment: None, replace: Some("b".into()), reply: None });
+        s.apply(Event::Reactions { chat: "ana@example.org".into(), sender: "ana@example.org".into(), id: "b".into(), emojis: vec!["👍".into()], own: false });
+        // Someone else can't delete ana's message.
+        s.apply(Event::Retracted { chat: "ana@example.org".into(), sender: "eve@example.org".into(), id: "a".into(), own: false, occupant_id: None });
+        s.flush();
+        // Private: 0700 directories, 0600 files, and no address in any name.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let acct = root.join(hash("me@example.org"));
+            assert_eq!(std::fs::metadata(&acct).unwrap().permissions().mode() & 0o777, 0o700);
+            let f = std::fs::read_dir(&acct).unwrap().next().unwrap().unwrap().path();
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+            assert!(!f.to_string_lossy().contains("ana"));
+        }
+        let mut again = Store::new(root.clone());
+        again.set_keep(true);
+        let evs = again.sign_in("me@example.org");
+        let Some(Event::Cached { jid, room, messages }) = evs.first() else { panic!("{evs:?}") };
+        assert_eq!((jid.as_str(), *room, messages.len()), ("ana@example.org", false, 2));
+        assert_eq!(messages[1].body, "yo!");
+        assert!(messages[1].edited);
+        assert_eq!(messages[1].reactions.get("ana@example.org").map(|v| v.len()), Some(1));
+        assert!(!messages[0].retracted);
+        // The real sender can.
+        again.apply(Event::Retracted { chat: "ana@example.org".into(), sender: "ana@example.org".into(), id: "a".into(), own: false, occupant_id: None });
+        again.flush();
+        let mut third = Store::new(root.clone());
+        third.set_keep(true);
+        let Some(Event::Cached { messages, .. }) = third.sign_in("me@example.org").into_iter().next() else { panic!() };
+        assert!(messages[0].retracted && messages[0].body.is_empty());
+        // Another account sees nothing of this one.
+        assert!(third.sign_in("other@example.org").is_empty());
+        third.clear().unwrap();
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn rooms_merge_echoes_and_archive_and_cap() {
+        let root = tmp();
+        let mut s = Store::new(root.clone());
+        s.set_keep(true);
+        s.sign_in("me@example.org");
+        let rm = |sid: &str, body: &str, ts: u64| Event::RoomMessage {
+            room: "team@conf.example.org".into(),
+            nick: "ana".into(),
+            body: body.into(),
+            sid: Some(sid.into()),
+            occupant_id: None,
+            replace: None,
+            reply: None,
+            attachment: None,
+            id: None,
+            client_id: None,
+            timestamp: ts,
+            own: false,
+            delayed: false,
+        };
+        for i in 0..(KEEP + 20) as u64 {
+            s.apply(rm(&format!("s{i}"), &format!("m{i}"), 1000 + i));
+        }
+        // The archive's copy of one we have (its archive id is the room's id).
+        s.apply(Event::History {
+            jid: "team@conf.example.org".into(),
+            before: None,
+            messages: vec![HistoryItem { id: format!("s{}", KEEP + 19), msg_id: None, sender: "ana".into(), own: false, body: "x".into(), timestamp: 1, replace: None, reply: None, attachment: None }],
+            complete: true,
+            room: true,
+            error: None,
+        });
+        s.flush();
+        let mut again = Store::new(root.clone());
+        again.set_keep(true);
+        let Some(Event::Cached { room, messages, .. }) = again.sign_in("me@example.org").into_iter().next() else { panic!() };
+        assert!(room);
+        assert_eq!(messages.len(), EMIT);
+        assert_eq!(messages.last().unwrap().body, format!("m{}", KEEP + 19));
+        let all = read_file(&root.join(hash("me@example.org")).join(format!("{}.jsonl", hash("team@conf.example.org")))).unwrap().1;
+        assert_eq!(all.len(), KEEP);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

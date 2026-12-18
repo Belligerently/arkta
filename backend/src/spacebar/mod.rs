@@ -1,0 +1,588 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Arkta contributors
+
+//! Spacebar session: sign-in over REST, then a JSON gateway (WebSocket) for
+//! live events. Runs next to the XMPP session, fully independent of it.
+//!
+//! Spacebar is a free re-implementation of the Discord API. Arkta talks to
+//! Spacebar instances only. Like XMPP here, messages are protected by TLS on
+//! the way to the instance, not end to end.
+
+mod actions;
+pub mod api;
+mod gateway;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::sync::{Semaphore, mpsc};
+
+use crate::ipc::{ConnState, Event, SbUser};
+use api::{LoginResult, Origin, Rest, SbError};
+
+pub enum SbCmd {
+    Mfa(String),
+    Send {
+        channel_id: String,
+        body: String,
+        client_id: Option<String>,
+        reply_to: Option<String>,
+    },
+    /// Any of the other Spacebar UI commands (see `actions.rs`).
+    Ui(crate::ipc::Command),
+    History {
+        channel_id: String,
+        before: Option<String>,
+        around: Option<String>,
+    },
+    Members {
+        guild_id: String,
+        channel_id: String,
+        start: u32,
+    },
+    Profile {
+        user_id: String,
+        guild_id: Option<String>,
+    },
+    CreateInvite {
+        channel_id: String,
+    },
+    LeaveGuild {
+        guild_id: String,
+    },
+    UpdateGuild {
+        guild_id: String,
+        name: Option<String>,
+        description: Option<String>,
+    },
+    OpenDm {
+        user_id: String,
+    },
+    Close {
+        logout: bool,
+    },
+}
+
+/// What the gateway loop should do after a command.
+pub(crate) enum Next {
+    Continue,
+    /// Write this payload to the gateway socket.
+    Gateway(Value),
+    Close { logout: bool },
+}
+
+pub struct SbHandle {
+    pub tx: mpsc::Sender<SbCmd>,
+}
+
+pub struct Params {
+    pub instance: String,
+    pub login: String,
+    pub password: String,
+    pub remember: bool,
+    pub use_saved: bool,
+    /// Off in tests, so they never touch the real Keychain.
+    pub keychain: bool,
+}
+
+fn err_event(e: SbError) -> Event {
+    Event::error(e.code, e.message)
+}
+
+fn state(state: ConnState, user: Option<SbUser>, instance: Option<String>) -> Event {
+    Event::SbState { state, user, instance }
+}
+
+/// Validate input and spawn the session.
+#[allow(clippy::result_large_err)]
+pub fn start(p: Params, out: mpsc::UnboundedSender<Event>) -> Result<SbHandle, Event> {
+    let origin = api::parse_instance(&p.instance).map_err(|m| Event::error("sb_invalid_input", m))?;
+    let login = p.login.trim().to_string();
+    if login.is_empty() {
+        return Err(Event::error("sb_invalid_input", "Enter the email or phone number on your account."));
+    }
+    if !p.use_saved && p.password.is_empty() {
+        return Err(Event::error("sb_invalid_input", "Enter your password."));
+    }
+    let (tx, rx) = mpsc::channel(64);
+    tokio::spawn(run(origin, login, p, rx, out));
+    Ok(SbHandle { tx })
+}
+
+/// Shared by the gateway loop and the REST tasks it spawns.
+#[derive(Clone)]
+pub(crate) struct Ctx {
+    pub rest: Rest,
+    pub out: mpsc::UnboundedSender<Event>,
+    pub me: Arc<Mutex<Option<String>>>,
+    /// key (`u:<id>` / `g:<id>`) → hash last sent to the UI.
+    sent: Arc<Mutex<HashMap<String, String>>>,
+    fetches: Arc<Semaphore>,
+    /// The status chosen with `sb_set_status`; identify sends it after a reconnect.
+    pub status: Arc<Mutex<String>>,
+}
+
+impl Ctx {
+    fn new(rest: Rest, out: mpsc::UnboundedSender<Event>) -> Self {
+        Ctx {
+            rest,
+            out,
+            me: Arc::new(Mutex::new(None)),
+            sent: Arc::new(Mutex::new(HashMap::new())),
+            fetches: Arc::new(Semaphore::new(4)),
+            status: Arc::new(Mutex::new("online".into())),
+        }
+    }
+
+    pub fn me(&self) -> Option<String> {
+        self.me.lock().ok().and_then(|m| m.clone())
+    }
+
+    pub fn emit(&self, ev: Event) {
+        let _ = self.out.send(ev);
+    }
+
+    /// Fetch an image once per hash: user avatar (`u`), guild icon (`g`),
+    /// guild banner (`gb`) or user banner (`ub`).
+    pub fn want_image(&self, kind: &'static str, id: &str, hash: Option<&str>) {
+        let Some(hash) = hash else { return };
+        let key = format!("{kind}:{id}");
+        {
+            let Ok(mut sent) = self.sent.lock() else { return };
+            if sent.get(&key).map(String::as_str) == Some(hash) {
+                return;
+            }
+            sent.insert(key.clone(), hash.to_string());
+        }
+        let (ctx, id, hash) = (self.clone(), id.to_string(), hash.to_string());
+        tokio::spawn(async move {
+            let Ok(_permit) = ctx.fetches.acquire().await else { return };
+            let path = match kind {
+                "g" => "icons",
+                "gb" | "ub" => "banners",
+                _ => "avatars",
+            };
+            let banner = path == "banners";
+            let Some(bytes) = ctx.rest.image(path, &id, &hash).await else { return };
+            let convert = move || {
+                if banner {
+                    crate::avatar::banner_to_data_uri(&bytes)
+                } else {
+                    crate::avatar::incoming_to_data_uri(&bytes)
+                }
+            };
+            if let Ok(Ok(uri)) = tokio::task::spawn_blocking(convert).await {
+                ctx.emit(Event::SbAvatar { key, data: Some(uri) });
+            }
+        });
+    }
+
+    fn fail(&self, code: &'static str, e: SbError, room: Option<String>) {
+        self.emit(Event::Error { code, message: e.message, client_id: None, room, condition: None });
+    }
+
+    /// Run a UI command. REST ones work while the gateway is down; gateway
+    /// ones (member list) are handed back to the loop.
+    pub fn handle(&self, cmd: SbCmd) -> Next {
+        match cmd {
+            SbCmd::Close { logout } => return Next::Close { logout },
+            SbCmd::Mfa(_) => {}
+            SbCmd::Ui(cmd) => return self.ui(cmd),
+            SbCmd::Members { guild_id, channel_id, start } => {
+                if api::is_snowflake(&guild_id) && api::is_snowflake(&channel_id) && start <= 100_000 {
+                    // Three pages of 100, as Spacebar's LazyRequest pages them.
+                    let s = start / 100 * 100;
+                    let mut channels = serde_json::Map::new();
+                    channels.insert(channel_id, json!([[s, s + 99], [s + 100, s + 199], [s + 200, s + 299]]));
+                    return Next::Gateway(json!({
+                        "op": 14,
+                        "d": { "guild_id": guild_id, "channels": channels, "typing": true, "activities": true, "threads": false }
+                    }));
+                }
+            }
+            SbCmd::Profile { user_id, guild_id } => {
+                if !api::is_snowflake(&user_id) || guild_id.as_deref().is_some_and(|g| !api::is_snowflake(g)) {
+                    return Next::Continue;
+                }
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    let mut q = vec![("with_mutual_guilds", "false".to_string())];
+                    if let Some(g) = &guild_id {
+                        q.push(("guild_id", g.clone()));
+                    }
+                    match ctx.rest.get(&format!("users/{user_id}/profile"), &q).await {
+                        Ok(v) => {
+                            let Some(user) = v.get("user").and_then(api::user_from) else { return };
+                            let up = v.get("user_profile").unwrap_or(&Value::Null);
+                            let text = |k: &str| up.get(k).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+                            let banner = text("banner").filter(|h| h.len() <= 80 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+                            let member = guild_id
+                                .as_deref()
+                                .and_then(|g| v.get("guild_member").and_then(|m| api::member_from(m, Some(g))));
+                            ctx.want_image("u", &user.id, user.avatar.as_deref());
+                            ctx.want_image("ub", &user.id, banner.as_deref());
+                            if let Some(m) = &member {
+                                ctx.emit(Event::SbMember { member: m.clone() });
+                            }
+                            ctx.emit(Event::SbProfile {
+                                user_id,
+                                guild_id,
+                                bio: text("bio").unwrap_or_default(),
+                                pronouns: text("pronouns"),
+                                accent_color: up.get("accent_color").and_then(Value::as_u64).map(|c| c.min(0xFF_FFFF) as u32),
+                                banner,
+                                member,
+                                user,
+                            });
+                        }
+                        Err(e) => ctx.fail("sb_profile", e, None),
+                    }
+                });
+            }
+            SbCmd::CreateInvite { channel_id } => {
+                if !api::is_snowflake(&channel_id) {
+                    return Next::Continue;
+                }
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    let body = json!({ "max_age": 86400, "max_uses": 0, "temporary": false, "unique": true });
+                    match ctx.rest.post(&format!("channels/{channel_id}/invites"), &body).await {
+                        Ok(v) => match v.get("code").and_then(Value::as_str).filter(|c| c.len() <= 64 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
+                            Some(code) => ctx.emit(Event::SbInvite {
+                                channel_id,
+                                code: code.to_string(),
+                                expires_at: v.get("expires_at").and_then(Value::as_str).map(str::to_string),
+                            }),
+                            None => ctx.fail("sb_invite", SbError::new("sb_invite", "The instance didn't return an invite."), None),
+                        },
+                        Err(e) => ctx.fail("sb_invite", e, None),
+                    }
+                });
+            }
+            SbCmd::LeaveGuild { guild_id } => {
+                if !api::is_snowflake(&guild_id) {
+                    return Next::Continue;
+                }
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    match ctx.rest.delete(&format!("users/@me/guilds/{guild_id}")).await {
+                        Ok(_) => ctx.emit(Event::SbGuildRemoved { guild_id }),
+                        Err(e) => ctx.fail("sb_guild", e, None),
+                    }
+                });
+            }
+            SbCmd::UpdateGuild { guild_id, name, description } => {
+                if !api::is_snowflake(&guild_id) {
+                    return Next::Continue;
+                }
+                let mut body = serde_json::Map::new();
+                if let Some(n) = name.map(|n| n.trim().to_string()) {
+                    if n.is_empty() || n.chars().count() > 100 {
+                        self.fail("sb_guild", SbError::new("sb_guild", "A server name needs 1 to 100 characters."), None);
+                        return Next::Continue;
+                    }
+                    body.insert("name".into(), json!(n));
+                }
+                if let Some(d) = description {
+                    if d.chars().count() > 300 {
+                        self.fail("sb_guild", SbError::new("sb_guild", "The description can be at most 300 characters."), None);
+                        return Next::Continue;
+                    }
+                    body.insert("description".into(), json!(d.trim()));
+                }
+                if body.is_empty() {
+                    return Next::Continue;
+                }
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    match ctx.rest.patch(&format!("guilds/{guild_id}"), &Value::Object(body)).await {
+                        Ok(v) => {
+                            if let Some(mut g) = api::guild_from(&v) {
+                                // The answer may leave these out; keep what the UI has.
+                                g.channels = None;
+                                if v.get("roles").is_none() {
+                                    g.roles = None;
+                                }
+                                ctx.emit(Event::SbGuild { guild: g });
+                            }
+                        }
+                        Err(e) => ctx.fail("sb_guild", e, None),
+                    }
+                });
+            }
+            SbCmd::OpenDm { user_id } => {
+                if !api::is_snowflake(&user_id) {
+                    return Next::Continue;
+                }
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    match ctx.rest.post("users/@me/channels", &json!({ "recipients": [user_id] })).await {
+                        Ok(v) => match api::channel_from(&v, None) {
+                            Some(channel) => {
+                                for r in &channel.recipients {
+                                    ctx.want_image("u", &r.id, r.avatar.as_deref());
+                                }
+                                ctx.emit(Event::SbDmOpened { channel });
+                            }
+                            None => ctx.fail("sb_dm", SbError::new("sb_dm", "The instance didn't open the conversation."), None),
+                        },
+                        Err(e) => ctx.fail("sb_dm", e, None),
+                    }
+                });
+            }
+            SbCmd::Send { channel_id, body, client_id, reply_to } => {
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    let res = if api::is_snowflake(&channel_id) && reply_to.as_deref().is_none_or(api::is_snowflake) {
+                        let mut b = json!({ "content": body, "tts": false });
+                        if let Some(r) = &reply_to {
+                            b["message_reference"] = json!({ "message_id": r, "channel_id": channel_id });
+                        }
+                        ctx.rest.post(&format!("channels/{channel_id}/messages"), &b).await
+                    } else {
+                        Err(SbError::new("sb_invalid_input", "Unknown channel."))
+                    };
+                    match res.map(|v| api::message_from(&v, ctx.me().as_deref())) {
+                        Ok(Some(message)) => ctx.emit(Event::SbMessage { message, client_id }),
+                        Ok(None) => ctx.emit(Event::Error {
+                            code: "sb_send_failed",
+                            message: "The instance didn't confirm the message.".into(),
+                            client_id,
+                            room: Some(channel_id),
+                            condition: None,
+                        }),
+                        Err(e) => ctx.emit(Event::Error {
+                            code: "sb_send_failed",
+                            message: e.message,
+                            client_id,
+                            room: Some(channel_id),
+                            condition: None,
+                        }),
+                    }
+                });
+            }
+            SbCmd::History { channel_id, before, around } => {
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    let bad = |x: &Option<String>| x.as_deref().is_some_and(|b| !api::is_snowflake(b));
+                    if !api::is_snowflake(&channel_id) || bad(&before) || bad(&around) {
+                        return;
+                    }
+                    let mut q = vec![("limit", "50".to_string())];
+                    if let Some(a) = &around {
+                        q.push(("around", a.clone()));
+                    } else if let Some(b) = &before {
+                        q.push(("before", b.clone()));
+                    }
+                    match ctx.rest.get(&format!("channels/{channel_id}/messages"), &q).await {
+                        Ok(Value::Array(items)) => {
+                            let me = ctx.me();
+                            let mut messages: Vec<_> = items.iter().filter_map(|m| api::message_from(m, me.as_deref())).collect();
+                            messages.sort_by_key(|m| m.id.parse::<u64>().unwrap_or(0));
+                            for m in &messages {
+                                ctx.want_image("u", &m.author.id, m.author.avatar.as_deref());
+                            }
+                            // A page around a message says nothing about whether older ones exist.
+                            let complete = around.is_none() && items.len() < 50;
+                            ctx.emit(Event::SbHistory { complete, channel_id, before, around, messages });
+                        }
+                        Ok(_) => ctx.emit(Event::SbHistory { complete: around.is_none(), channel_id, before, around, messages: vec![] }),
+                        Err(e) => ctx.emit(Event::Error {
+                            code: "sb_history",
+                            message: e.message,
+                            client_id: None,
+                            room: Some(channel_id),
+                            condition: None,
+                        }),
+                    }
+                });
+            }
+        }
+        Next::Continue
+    }
+}
+
+async fn keychain<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err("The Keychain request failed.".into()))
+}
+
+async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<SbCmd>, out: mpsc::UnboundedSender<Event>) {
+    let instance = origin.key.clone();
+    let account = crate::keychain::sb_account(&login, &instance);
+    let emit = |ev: Event| {
+        let _ = out.send(ev);
+    };
+    let fail = |e: SbError| {
+        let _ = out.send(err_event(e));
+        let _ = out.send(state(ConnState::Disconnected, None, Some(instance.clone())));
+    };
+    let token_saved = |saved: bool| Event::SbTokenSaved {
+        instance: instance.clone(),
+        login: login.to_lowercase(),
+        saved,
+    };
+    let progress = |s: String| {
+        let _ = out.send(Event::SbProgress { step: s });
+    };
+
+    emit(state(ConnState::Connecting, None, Some(instance.clone())));
+    // A saved sign-in is checked first: no need to go online without one.
+    let saved_token = if p.use_saved {
+        let a = account.clone();
+        let found = if p.keychain { keychain(move || crate::keychain::sb_load(&a)).await } else { Ok(None) };
+        match found {
+            Ok(Some(t)) => Some(t),
+            Ok(None) => {
+                emit(token_saved(false));
+                return fail(SbError::new(
+                    "sb_no_saved",
+                    "There is no saved sign-in for this account. Type your password.",
+                ));
+            }
+            Err(m) => return fail(SbError::new("sb_keychain", m)),
+        }
+    } else {
+        None
+    };
+    let http = match api::http_client() {
+        Ok(h) => h,
+        Err(e) => return fail(e),
+    };
+    progress(format!("Looking up {instance}"));
+    let ep = match api::discover(&http, &origin).await {
+        Ok(ep) => ep,
+        Err(e) => return fail(e),
+    };
+    progress(format!(
+        "Found the API at {}",
+        ep.api.host_str().unwrap_or("the instance")
+    ));
+    let rest = Rest::new(http, ep, instance.clone());
+
+    let token = if let Some(t) = saved_token {
+        progress("Using the sign-in saved in your Keychain".into());
+        t
+    } else {
+        progress(format!("Signing in as {login}"));
+        let password = p.password;
+        let first = rest.login(&login, &password).await;
+        drop(password);
+        match first {
+            Ok(LoginResult::Token(t)) => t,
+            Ok(LoginResult::Mfa { ticket }) => {
+                progress("Waiting for your authenticator code".into());
+                emit(Event::SbMfaRequired {});
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+                loop {
+                    let cmd = tokio::time::timeout_at(deadline, rx.recv()).await;
+                    match cmd {
+                        Ok(Some(SbCmd::Mfa(code))) => {
+                            let code: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+                            match rest.totp(&ticket, &code).await {
+                                Ok(t) => break t,
+                                Err(e) if e.message.starts_with("The sign-in took too long") => return fail(e),
+                                Err(e) => {
+                                    emit(err_event(e));
+                                    emit(Event::SbMfaRequired {});
+                                }
+                            }
+                        }
+                        Ok(Some(SbCmd::Close { .. })) | Ok(None) => {
+                            return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
+                        }
+                        Ok(Some(_)) => {}
+                        Err(_) => return fail(SbError::new("sb_mfa", "The sign-in took too long. Start again.")),
+                    }
+                }
+            }
+            Err(e) => return fail(e),
+        }
+    };
+
+    // The instance accepted the password: save the token it gave us, or drop
+    // an old one if "Remember" was unticked.
+    if p.keychain && !p.use_saved {
+        let (a, t) = (account.clone(), token.clone());
+        if p.remember {
+            match keychain(move || crate::keychain::sb_store(&a, &t)).await {
+                Ok(()) => emit(token_saved(true)),
+                Err(m) => emit(Event::error("sb_keychain", m)),
+            }
+        } else if keychain(move || crate::keychain::sb_forget(&a)).await.is_ok() {
+            emit(token_saved(false));
+        }
+    }
+
+    let ctx = Ctx::new(rest.with_token(token), out.clone());
+    // Sign out: end the session on the instance and drop the saved token.
+    let sign_out = async |ctx: &Ctx| {
+        ctx.rest.logout().await;
+        if p.keychain {
+            let a = account.clone();
+            if keychain(move || crate::keychain::sb_forget(&a)).await.is_ok() {
+                emit(token_saved(false));
+            }
+        }
+    };
+    let mut ever_ready = false;
+    let mut backoff = Duration::from_secs(2);
+    progress("Connecting to the gateway".into());
+    loop {
+        let mut ready_now = false;
+        let end = gateway::run_once(&ctx, &mut rx, &mut ready_now).await;
+        if ready_now {
+            ever_ready = true;
+            backoff = Duration::from_secs(2);
+        }
+        match end {
+            gateway::End::Closed { logout } => {
+                if logout {
+                    sign_out(&ctx).await;
+                }
+                return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
+            }
+            gateway::End::AuthFailed => {
+                if p.keychain {
+                    let a = account.clone();
+                    if keychain(move || crate::keychain::sb_forget(&a)).await.is_ok() {
+                        emit(token_saved(false));
+                    }
+                }
+                return fail(SbError::new(
+                    "sb_auth",
+                    if p.use_saved && !ever_ready {
+                        "Your saved sign-in has expired. Type your password to sign in again."
+                    } else {
+                        "The instance ended this sign-in. Sign in again."
+                    },
+                ));
+            }
+            gateway::End::Fatal(e) => return fail(e),
+            gateway::End::Retry(e) if !ever_ready => return fail(e),
+            gateway::End::Retry(_) => {
+                emit(state(ConnState::Reconnecting, None, Some(instance.clone())));
+                let wake = tokio::time::Instant::now() + backoff;
+                backoff = (backoff * 2).min(Duration::from_secs(60));
+                loop {
+                    match tokio::time::timeout_at(wake, rx.recv()).await {
+                        Err(_) => break,
+                        Ok(None) => return emit(state(ConnState::Disconnected, None, Some(instance.clone()))),
+                        Ok(Some(cmd)) => {
+                            if let Next::Close { logout } = ctx.handle(cmd) {
+                                if logout {
+                                    sign_out(&ctx).await;
+                                }
+                                return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod mock_tests;

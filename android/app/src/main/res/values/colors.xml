@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The UI chrome colour (app/src/app/App.css .light / .dark), so there is no white flash. -->
+    <color name="window_bg">#EBE8E2</color>
+    <color name="launcher_bg">#D9481F</color>
+    <color name="launcher_fg">#FFFFFF</color>
+</resources>
