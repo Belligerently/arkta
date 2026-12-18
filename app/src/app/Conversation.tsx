@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
-import { useEffect, useMemo, useRef, useState } from '@lynx-js/react';
+import { useEffect, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
+import { claimProps, type Claim, type GestureProps } from './gestures';
+import { viewImage, viewerReady } from './viewer';
 import { Avatar, Btn, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
 import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
 import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
@@ -10,6 +12,9 @@ import { sizeLabel } from './sbmodel';
 export interface ConvoProps {
   /** Phones: back to the list (shows a back button in the header). */
   onBack?: () => void;
+  /** Phones: swipe a bubble to reply (the swipe itself is handled by the panel around this). */
+  claim?: MainThreadRef<Claim>;
+  replyHook?: { current: ((key: string) => void) | null };
   id: string;
   kind: 'dm' | 'room';
   title: string;
@@ -98,6 +103,8 @@ interface BubbleCtx {
   toolsFor?: string | null;
   /** Phones: long-press a bubble for its action sheet (`null` closes it). */
   onHold?: (key: string | null) => void;
+  /** Phones: lets a swipe left on a bubble reply to it (see gestures.tsx). */
+  claim?: MainThreadRef<Claim>;
   /** Phones: the bubble whose action sheet is open. */
   held?: string | null;
   pickFor?: string | null;
@@ -130,7 +137,7 @@ function XImage({ url, name, auto, ctx }: { url: string; name: string; auto: boo
     );
   }
   return (
-    <view className="SbMedia XMedia" bindtap={() => openUrl(url)}>
+    <view className="SbMedia XMedia" bindtap={data && viewerReady() ? () => viewImage({ src: data, url, name }) : () => openUrl(url)}>
       {data ? (
         <image src={data} mode="aspectFill" className={`SbMediaImg ${mo('enter-fade')}`} />
       ) : data === '' ? (
@@ -219,8 +226,14 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
       id={`xm-${m.key}`}
       className={`XBubbleWrap XBubbleWrap-${side}`}
       {...hov.bind}
+      {...claimProps(ctx.claim, m.key, reply)}
       bindlongpress={isTouch() && tools > 0 && !m.retracted ? () => ctx.onHold?.(m.key) : undefined}
     >
+      {ctx.claim && reply ? (
+        <view className="SwipeReply">
+          <Icon name="reply" color={p.text2} size={18} />
+        </view>
+      ) : null}
       {bubble ? (
         <view
           className={`Bubble Bubble-${side} ${m.status === 'pending' ? 'Bubble-pending' : ''} ${m.status === 'failed' ? 'Bubble-failed' : ''} ${m.retracted ? 'XBubble-deleted' : ''} ${ctx.flash === m.key ? 'XBubble-flash' : ''} ${fresh ? mo(`enter-item-${side}`) : ''}`}
@@ -694,9 +707,12 @@ export function Members({
   onSubject,
   initialOpen,
   onClose,
+  gesture,
 }: {
   /** Phones: close the panel (shows a back button). */
   onClose?: () => void;
+  /** Phones: swipe right to close (see gestures.tsx). */
+  gesture?: GestureProps;
   id: string;
   room: Room;
   avatars: Record<string, string | null>;
@@ -753,13 +769,13 @@ export function Members({
   if (info?.public) chips.push({ label: 'Listed' });
   if (info?.nonanonymous) chips.push({ label: 'Addresses visible to all', tone: 'warn' });
   return (
-    <view className={`Members ${className ?? ''}`}>
+    <view {...gesture} className={`Members ${className ?? ''}`}>
       <view className="PanelTop">
         <DragBar className="DragFill" />
         {onClose ? <IconBtn icon="back" onTap={onClose} size={36} title="Back" /> : null}
         <text className="PanelTitle">Details</text>
       </view>
-      <scroll-view className="MembersScroll" scroll-orientation="vertical">
+      <scroll-view className="MembersScroll SwipeScroll" scroll-orientation="vertical">
         <view className="About">
           <text className="AboutAddr" text-maxline="2" word-break="break-all">
             {id}
@@ -877,9 +893,12 @@ export function ContactPanel({
   onRemove,
   pm,
   onClose,
+  gesture,
 }: {
   /** Phones: close the panel (shows a back button). */
   onClose?: () => void;
+  /** Phones: swipe right to close (see gestures.tsx). */
+  gesture?: GestureProps;
   id: string;
   name: string;
   /** A room occupant's private conversation: no contact to add. */
@@ -901,13 +920,13 @@ export function ContactPanel({
     setDirty(false);
   };
   return (
-    <view className={`Members ${className ?? ''}`}>
+    <view {...gesture} className={`Members ${className ?? ''}`}>
       <view className="PanelTop">
         <DragBar className="DragFill" />
         {onClose ? <IconBtn icon="back" onTap={onClose} size={36} title="Back" /> : null}
         <text className="PanelTitle">Details</text>
       </view>
-      <scroll-view className="MembersScroll" scroll-orientation="vertical">
+      <scroll-view className="MembersScroll SwipeScroll" scroll-orientation="vertical">
         <view className="About">
           <text className="AboutAddr" text-maxline="2" word-break="break-all">
             {id}
@@ -1012,6 +1031,7 @@ export function Conversation(props: ConvoProps) {
   }
 
   const ctx: BubbleCtx = {
+    claim: props.claim,
     quote: (m) => {
       const t = findReply(messages, m.reply);
       return t ? { name: nameFor(t), text: msgText(t), key: t.key } : null;
@@ -1053,6 +1073,12 @@ export function Conversation(props: ConvoProps) {
     held: held ?? (pv.includes('hold') ? [...messages].reverse().find((m) => !m.own && !m.retracted && m.body)?.key ?? null : null),
     toolsFor: held ?? (pv.includes('xtools') ? [...messages].reverse().find((m) => m.own && !m.retracted)?.key ?? null : pv.includes('xpick') ? [...messages].reverse().find((m) => !m.own && !m.retracted)?.key ?? null : null),
   };
+  // A swipe left on a bubble (seen by the panel around this conversation) replies to it.
+  if (props.replyHook)
+    props.replyHook.current = (key) => {
+      const m = messages.find((x) => x.key === key);
+      if (m && ctx.canReply(m)) ctx.onReply(m);
+    };
 
   const heldMsg = ctx.held && isTouch() ? messages.find((m) => m.key === ctx.held && !m.retracted) ?? null : null;
 
@@ -1164,7 +1190,7 @@ export function Conversation(props: ConvoProps) {
         </view>
       ) : null}
 
-      <scroll-view id="timeline" className="Timeline" scroll-orientation="vertical" {...stick.view} bindtap={held ? () => hold(null) : undefined}>
+      <scroll-view id="timeline" className="Timeline SwipeScroll" scroll-orientation="vertical" {...stick.view} bindtap={held ? () => hold(null) : undefined}>
         <view className="TimelineContent" {...stick.content}>
         {top ? <view className="XHistTop">{top}</view> : null}
         {items.length === 0 && !h?.loading ? (

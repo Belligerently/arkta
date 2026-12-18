@@ -100,6 +100,14 @@ only, certificates a user installed are not trusted, no iOS.
   host reports Shift in `keydown` is **not verified** (typed input couldn't be automated).
   No link detection. Messages are capped at 4,000 characters. On phones the keyboard shows a
   send key rather than Enter, so a line break can only be pasted in, not typed.
+- **Phone gestures** (`app/src/app/gestures.tsx`, `viewer.tsx`): swipe the chat right to the
+  list and the list left back to the last chat; swipe a message left to reply (anywhere else,
+  left opens the member list or details, which swipe right to close); drag the long-press
+  sheet down to close it; pictures open full screen with double-tap zoom, drag when zoomed and
+  swipe down to close. Tried on the Android emulator with single-finger input only:
+  **pinch-to-zoom is untested**, as is everything on a real phone. A swipe left on a message
+  always means reply, so the member list opens from a swipe on space between messages, the
+  header, or its button.
 - **Backend restarts:** if the host restarts the backend, the session is lost and the
   user must press Reconnect.
 

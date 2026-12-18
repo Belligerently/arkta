@@ -1,3 +1,5 @@
+<p align="center"><img src="brand/arkta.svg" width="112" alt="Arkta logo: a faceted blue mountain"></p>
+
 # Arkta — XMPP and Spacebar desktop client prototype (Lynxtron + Rust)
 
 Arkta is an XMPP client for macOS with one-to-one chats, group rooms (MUC) and profile
@@ -6,6 +8,8 @@ pictures. Everything you see is rendered by **Lynx** (ReactLynx + TypeScript) in
 6.0.0 on Tokio). The two talk over newline-delimited JSON on the backend's stdin/stdout.
 There is no Swift, AppKit, Electron, WebView, HTML/DOM rendering, FFI code of our own, or
 Node addon. (Rust crates such as the Keychain one call Apple's C APIs internally.)
+
+The logo lives in `brand/`; `python3 scripts/make-brand.py` rebuilds the app icons from it.
 
 It also signs in to **Spacebar** instances (the open-source, Discord-compatible chat
 server). You can be signed in to both at once; Arkta shows one platform's screens at a

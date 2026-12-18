@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Arkta</title>
+  <path fill="#327BA5" d="M17 210 67 120 91 143 141 36 239 210Z"/>
+  <path fill="#205278" d="M141 36 239 210 132 210 126 148Z"/>
+  <path fill="#164366" d="M67 120 91 143 126 148 132 210 82 210Z"/>
+  <path fill="#4D9FC0" d="M17 210 67 120 82 210Z"/>
+  <path fill="#C5E9F1" d="M116 90 141 36 175 96 157 112 143 96 129 116Z"/>
+  <path fill="#7CB5D1" d="M141 36 175 96 157 112 143 96 138 91Z"/>
+</svg>

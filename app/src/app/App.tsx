@@ -2,7 +2,9 @@
 // Copyright (C) 2026 The Arkta contributors
 // Based on the create-lynxtron project template (MIT, The Lynxtron Authors); see THIRD_PARTY_NOTICES.md.
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from '@lynx-js/react';
+import { useCallback, useEffect, useMainThreadRef, useMemo, useReducer, useRef, useState } from '@lynx-js/react';
+import { hideKeyboard, useSwipe, type Claim } from './gestures';
+import { ImageViewer, setViewer, type Viewing } from './viewer';
 import './App.css';
 import './xmpp-extra.css';
 import { DEFAULT_SETTINGS, bare, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings } from './xmpp';
@@ -10,7 +12,7 @@ import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, type SbMsg } from './
 import { SbShell, type SbCreds } from './Spacebar';
 import { sbNotice, xmppNotice } from './notifications';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
-import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, DEVICE } from './ui';
+import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, DEVICE, isTouch } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -78,6 +80,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState<SettingsPage | null>(null);
   const lastSettingsPage = useRef<SettingsPage>('appearance');
   const [width, setWidth] = useState(1180);
+  const [height, setHeight] = useState(800);
   const [query, setQuery] = useState('');
   const [sheet, setSheet] = useState<SheetReq | null>(null);
   const lastSheet = useRef<SheetReq>({ tab: 'address' });
@@ -108,6 +111,51 @@ export function App() {
   // `room` unset: a person's details.
   const lastMembers = useRef<{ id: string; room?: import('./model').Room } | null>(null);
   const membersP = usePresence(!!(s.signedIn && s.active && (compact ? mobileDetails : membersOpen)), MOTION.base);
+  // Phone gestures, as in Discord's app (gestures.tsx): the chat slides right to show the list
+  // under it, the list slides left back to the last chat, a swipe left on a bubble replies to it
+  // and elsewhere opens the details, which slide right to close.
+  const gestures = compact && isTouch();
+  const claim = useMainThreadRef<Claim>(null);
+  const replyHook = useRef<((key: string) => void) | null>(null);
+  const lastChat = useRef<{ id: string; kind: 'dm' | 'room' } | null>(null);
+  if (s.active) lastChat.current = { id: s.active, kind: s.chats[s.active]?.kind ?? (s.rooms[s.active] ? 'room' : 'dm') };
+  const chatSwipe = useSwipe({
+    on: gestures && !!s.signedIn && !!s.active,
+    width,
+    onRight: () => {
+      hideKeyboard();
+      setTimeout(() => dispatch({ t: 'close' }), 170);
+    },
+    followsRight: true,
+    onLeft: s.active && !mobileDetails ? () => setMobileDetails(true) : undefined,
+    claim,
+    onReply: (key) => replyHook.current?.(key),
+  });
+  const listSwipe = useSwipe({
+    on: gestures && !!s.signedIn && !s.active && !!lastChat.current,
+    width,
+    onLeft: () => lastChat.current && open(lastChat.current.id, lastChat.current.kind),
+  });
+  const [detailsSwiped, setDetailsSwiped] = useState(false);
+  useEffect(() => {
+    if (mobileDetails) setDetailsSwiped(false);
+  }, [mobileDetails]);
+  const detailsSwipe = useSwipe({
+    on: gestures && mobileDetails,
+    width,
+    onRight: () => {
+      setDetailsSwiped(true);
+      setTimeout(() => setMobileDetails(false), 170);
+    },
+    followsRight: true,
+    catches: true,
+  });
+  // Phones: pictures open full screen (viewer.tsx) instead of in the browser.
+  const [viewing, setViewing] = useState<Viewing | null>(null);
+  const lastViewing = useRef<Viewing | null>(null);
+  if (viewing) lastViewing.current = viewing;
+  const viewerP = usePresence(!!viewing, MOTION.base);
+  setViewer(compact && isTouch() ? setViewing : null);
   // Typing notices sent for the open DM: when the last "composing" went, and the pause timer.
   // Your chosen availability. The backend keeps it across automatic reconnects;
   // after "Go offline" and "Reconnect" (a new session) it is sent again.
@@ -761,6 +809,7 @@ export function App() {
   const [sbCanBack, setSbCanBack] = useState(false);
   const xmppScreen = platform !== 'spacebar' && s.signedIn;
   const canGoBack =
+    !!viewing ||
     !!confirm ||
     settingsOpen !== null ||
     !!sheet ||
@@ -769,7 +818,8 @@ export function App() {
     (xmppScreen ? compact && !!s.active : platform === 'spacebar' && sb.signedIn && sbCanBack);
   const goBack = useRef<() => void>(() => {});
   goBack.current = () => {
-    if (confirm) setConfirm(null);
+    if (viewing) setViewing(null);
+    else if (confirm) setConfirm(null);
     else if (settingsOpen !== null) setSettingsOpen(null);
     else if (sheet) setSheet(null);
     else if (account) setAccount(false);
@@ -797,6 +847,8 @@ export function App() {
   const layout = (e: any) => {
     const w = e?.detail?.width;
     if (typeof w === 'number' && Math.abs(w - width) > 1) setWidth(w);
+    const h = e?.detail?.height;
+    if (typeof h === 'number' && Math.abs(h - height) > 1) setHeight(h);
   };
 
   const settingsSheet = settingsP.mounted ? (
@@ -985,6 +1037,7 @@ export function App() {
           onSubject={(subject) => send({ type: 'set_subject', room: members.id, subject })}
           initialOpen={preview.includes('xmod') ? 'guest42' : null}
           onClose={compact ? () => setMobileDetails(false) : undefined}
+          gesture={compact ? detailsSwipe : undefined}
         />
       ) : (
         <ContactPanel
@@ -1000,6 +1053,7 @@ export function App() {
           onRename={(name) => send({ type: 'rename_contact', jid: members.id, name })}
           onRemove={() => send({ type: 'remove_contact', jid: members.id })}
           onClose={compact ? () => setMobileDetails(false) : undefined}
+          gesture={compact ? detailsSwipe : undefined}
         />
       );
     const canOlder =
@@ -1008,8 +1062,9 @@ export function App() {
       ((kind === 'dm' && !isPm(active)) || (room?.status === 'joined' && !!room.info?.archived));
 
     body = (
-      <view className={`Shell ${mo('enter-shell')}`}>
-        {compact && active ? null : (
+      <view className={`Shell ${compact ? 'Shell-phone' : ''} ${mo('enter-shell')}`}>
+        {/* Phones keep the list under the chat, so sliding the chat away shows it. */}
+        {((list: JSX.Element) => (compact ? <view {...listSwipe} className="PhoneList">{list}</view> : list))(
         <Sidebar
           width={compact ? width : sidebarW}
           rooms={rooms}
@@ -1047,7 +1102,7 @@ export function App() {
             <Toasts notices={s.notices} onDismiss={closeNotice} />
           </view>
         ) : (
-        <view className={`Main ${compact ? 'Main-compact' : ''}`}>
+        <view {...chatSwipe} className={`Main ${compact ? `Main-compact Main-over ${mo('enter-page')}` : ''}`}>
           {preview ? (
             <view className="PreviewBar">
               <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
@@ -1087,6 +1142,8 @@ export function App() {
                 membersOpen={showMembers}
                 onToggleMembers={() => (compact ? setMobileDetails((v) => !v) : setMembersOpen((v) => !v))}
                 onBack={compact ? () => dispatch({ t: 'close' }) : undefined}
+                claim={gestures ? claim : undefined}
+                replyHook={replyHook}
                 onSend={sendMsg}
                 onEdit={editMsg}
                 preview={preview}
@@ -1123,7 +1180,7 @@ export function App() {
                     {detailPanel(`Members-inline ${membersP.state === 'exit' ? mo('exit-dock') : mo('enter-dock')}`)}
                   </Dock>
                 ) : (
-                  detailPanel(`Members-float ${compact ? 'Members-full' : ''} ${membersP.state === 'exit' ? mo('exit-slide') : mo('enter-slide')}`)
+                  detailPanel(`Members-float ${compact ? 'Members-full' : ''} ${membersP.state === 'exit' ? (compact && detailsSwiped ? '' : mo('exit-slide')) : mo('enter-slide')}`)
                 )
               ) : null}
             </view>
@@ -1245,6 +1302,9 @@ export function App() {
       bindlayoutchange={layout}
     >
       {body}
+      {viewerP.mounted && lastViewing.current ? (
+        <ImageViewer v={lastViewing.current} width={width} height={height} leaving={viewerP.state === 'exit'} onClose={() => setViewing(null)} />
+      ) : null}
     </view>
   );
   return (

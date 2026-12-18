@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from '@lynx-js/react';
 import { loginArt } from './art';
+import { MARK_SVG } from './brand';
 import { Btn, Checkbox, Field, IconBtn, Tabs, mo, usePalette, DragBar, isCompact, VAULT, VAULT_SHORT, IS_MOBILE } from './ui';
 import type { IconName } from './icons';
 import type { ConnState, Platform, SavedAccount, SavedSbAccount } from './xmpp';
@@ -138,7 +139,7 @@ export function Login({
   const pane = (
     <view className={`LoginPane ${wide ? '' : 'LoginPane-full'} ${isCompact() ? 'LoginPane-compact' : ''}`}>
       <view className="LoginWord">
-        <view className="BrandDot" />
+        <svg className="LoginMark" content={MARK_SVG} />
         <text className="LoginWordText">arkta</text>
       </view>
 

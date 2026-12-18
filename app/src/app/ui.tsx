@@ -3,6 +3,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from '@lynx-js/react';
 import { iconSvg, type IconName } from './icons';
+import { useSheetDrag } from './gestures';
 import { glyphs, hue, initials, type Show } from './xmpp';
 
 export type Mode = 'light' | 'dark';
@@ -786,16 +787,29 @@ export function ActionSheet({
 }) {
   const p = usePalette();
   const { mounted, state } = usePresence(open, MOTION.base);
+  // Drag the sheet down to close it; it then leaves from where the finger let go.
+  const [dragged, setDragged] = useState(false);
+  useEffect(() => {
+    if (open) setDragged(false);
+  }, [open]);
+  const drag = useSheetDrag({
+    on: isTouch(),
+    onClose: () => {
+      setDragged(true);
+      onClose();
+    },
+  });
   if (!mounted) return null;
   const leaving = state === 'exit';
+  const out = leaving && dragged;
   const pick = (f: () => void) => () => {
     onClose(true);
     f();
   };
   return (
     <view className="ActScrimWrap">
-      <view className={`ActScrim ${mo(leaving ? 'exit-fade' : 'enter-fade')}`} bindtap={() => onClose()} />
-      <view className={`ActSheet ${mo(leaving ? 'exit-sheet' : 'enter-sheet')}`} catchtap={() => {}}>
+      <view {...drag.scrim} className={`ActScrim ${out ? '' : mo(leaving ? 'exit-fade' : 'enter-fade')}`} bindtap={() => onClose()} />
+      <view {...drag.sheet} {...drag.wrap} className={`ActSheet ${out ? '' : mo(leaving ? 'exit-sheet' : 'enter-sheet')}`} catchtap={() => {}}>
         <view className="ActGrab" />
         {reactions?.length && onReact ? (
           <view className="ActReacts">

@@ -367,7 +367,6 @@
 
 .Spinner { border-width: 1.5px; border-style: solid; animation: kf-spin 700ms linear infinite; flex-shrink: 0; }
 
-.BrandDot { width: 7px; height: 7px; border-radius: 4px; background-color: var(--signal); }
 
 /* Avatar */
 .Avatar { position: relative; display: flex; flex-shrink: 0; }
@@ -477,7 +476,9 @@
 .LoginPane { display: flex; flex-direction: column; justify-content: center; width: 420px; padding: 52px 56px 24px 64px; }
 .LoginPane-full { width: 100%; max-width: 520px; }
 .LoginWord { display: flex; flex-direction: row; align-items: center; margin-bottom: 40px; }
-.LoginWordText { color: var(--text); font-size: 14px; font-weight: 700; letter-spacing: -0.4px; margin-left: 6px; }
+/* The mark is 222x174: 23x18 at this size. */
+.LoginMark { width: 23px; height: 18px; }
+.LoginWordText { color: var(--text); font-size: 15px; font-weight: 700; letter-spacing: -0.4px; margin-left: 7px; }
 .LoginHead { color: var(--text); font-size: var(--fs-login); font-weight: 700; letter-spacing: -1px; }
 .LoginSub { color: var(--text-2); font-size: 13px; line-height: 19px; margin-top: 6px; margin-bottom: 10px; }
 .LoginLabel { color: var(--text); font-size: 12px; font-weight: 600; margin: 16px 0px 6px 0px; }
@@ -1356,3 +1357,22 @@
 /* One-line text. Lynx's text-maxline doesn't stop wrapping on Android 4.3, so every text
    marked text-maxline="1" also gets this class. */
 .L1 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+
+/* ============================================================
+   Phone gestures (gestures.tsx)
+   ============================================================ */
+.Shell-phone { position: relative; }
+.PhoneList { display: flex; flex-direction: row; flex: 1; height: 100%; }
+/* The chat over the list it slides away to show. */
+.Main-over { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
+@keyframes kf-page-in { 0% { transform: translateX(100%); } 100% { transform: translateX(0px); } }
+.enter-page { animation: kf-page-in 260ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+/* Revealed as a message slides left to reply. */
+.SwipeReply { position: absolute; top: 0px; bottom: 0px; right: -44px; width: 36px; display: flex; align-items: center; justify-content: center; opacity: 0; }
+/* Phones: a picture full screen (viewer.tsx). */
+.Viewer { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; z-index: 80; }
+.ViewerBg { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; background-color: #000000; }
+.ViewerStage { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; overflow: hidden; }
+.ViewerPic { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
+.ViewerImg { width: 100%; height: 100%; }
+.ViewerBar { position: absolute; top: 0px; left: 0px; right: 0px; display: flex; flex-direction: row; align-items: center; padding: 8px 10px 8px 10px; }

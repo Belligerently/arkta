@@ -5,9 +5,11 @@
 // Same theme and motion as the XMPP screens, laid out the way Spacebar
 // (Discord-style) communities are organised: guilds → categories → channels.
 
-import { useEffect, useMemo, useRef, useState } from '@lynx-js/react';
+import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
+import { viewImage, viewerReady } from './viewer';
+import { claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
 import { MenuItem, Toasts } from './Overlays';
 import {
   copyText,
@@ -572,6 +574,8 @@ interface MsgCtx {
   media: (key: string, url: string) => void;
   /** Open the full emoji picker for this message. */
   onMoreEmoji: (m: SbMsg) => void;
+  /** Phones: lets a swipe left on a message reply to it (see gestures.tsx). */
+  claim?: MainThreadRef<Claim>;
 }
 
 /** A custom emoji's image, fetched from the instance's CDN the first time it shows. */
@@ -662,7 +666,11 @@ function MediaImage({ ctx, k, url, w, h, name, open }: { ctx: MsgCtx; k: string;
   bw = Math.max(80, Math.round(bw));
   bh = Math.max(60, Math.round(bh));
   return (
-    <view className="SbMedia" style={{ width: `${bw}px`, height: `${bh}px` }} bindtap={open ? () => openUrl(open) : undefined}>
+    <view
+      className="SbMedia"
+      style={{ width: `${bw}px`, height: `${bh}px` }}
+      bindtap={data && viewerReady() ? () => viewImage({ src: data, url: open ?? url, name }) : open ? () => openUrl(open) : undefined}
+    >
       {data ? (
         <image src={data} mode="aspectFill" className={`SbMediaImg ${mo('enter-fade')}`} />
       ) : data === '' ? (
@@ -812,10 +820,16 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
   return (
     <view
       {...bind}
+      {...claimProps(ctx.claim, m.key, live && ctx.canWrite)}
       bindlongpress={isTouch() && live ? () => ctx.onHold?.(m.key) : undefined}
       id={m.id ? `sbm-${m.id}` : undefined}
       className={`SbLine ${m.status === 'pending' ? 'SbLine-pending' : ''} ${(hover && live && !isTouch()) || ctx.held === m.key ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
     >
+      {ctx.claim && live && ctx.canWrite ? (
+        <view className="SwipeReply">
+          <Icon name="reply" color={p.text2} size={18} />
+        </view>
+      ) : null}
       {m.forwarded ? (
         <view className="SbFwd">
           <Icon name="chevronRight" color={p.text3} size={11} />
@@ -940,7 +954,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
   const replyName = reply?.author ? memberName(s, guild?.id, reply.author) : null;
   const replyColor = reply?.author && guild ? roleColor(guild, s.members[guild.id]?.[reply.author.id]) : null;
   return (
-    <view className="SbGroup">
+    <view {...groupClaimProps(ctx.claim, first.key, ctx.canWrite)} className="SbGroup">
       {reply ? (
         <view className="SbReply" bindtap={reply.id ? () => ctx.onJump(reply.id!) : undefined} accessibility-element accessibility-label="Show the message this replies to">
           <view className="SbReplyHook" />
@@ -1131,9 +1145,14 @@ function SbConvo({
   onAskDelete,
   onAskThread,
   onBack,
+  claim,
+  replyHook,
 }: {
   /** Phones: back to the channel list (shows a back button). */
   onBack?: () => void;
+  /** Phones: swipe a message to reply (the swipe itself is handled by the panel around this). */
+  claim?: MainThreadRef<Claim>;
+  replyHook?: { current: ((key: string) => void) | null };
   s: SbState;
   id: string;
   membersOpen: boolean;
@@ -1223,6 +1242,7 @@ function SbConvo({
     setHeld(key);
   }
   const ctx: MsgCtx = {
+    claim,
     held,
     onHold: hold,
     s,
@@ -1296,6 +1316,12 @@ function SbConvo({
     },
     flash,
   };
+  // A swipe left on a message (seen by the panel around this conversation) replies to it.
+  if (replyHook)
+    replyHook.current = (key) => {
+      const m = msgs.find((x) => x.key === key && x.status === 'sent' && !!x.id);
+      if (m && writable) ctx.onReply(m);
+    };
 
   // Mark the channel read on the instance (so other devices agree) a moment after new messages show.
   const newestId = useMemo(() => msgs.reduce<string | null>((a, m) => (m.id && (!a || idCmp(m.id, a) > 0) ? m.id : a), null), [msgs]);
@@ -1488,7 +1514,7 @@ function SbConvo({
 
       <scroll-view
         id="sbtimeline"
-        className="Timeline SbTimeline"
+        className="Timeline SbTimeline SwipeScroll"
         scroll-orientation="vertical"
         bindlayoutchange={(e: any) => {
           setViewH(heightOf(e));
@@ -1742,9 +1768,12 @@ function MemberPanel({
   onProfile,
   onMore,
   onClose,
+  gesture,
 }: {
   /** Phones: close the panel (shows a back button). */
   onClose?: () => void;
+  /** Phones: swipe right to close (see gestures.tsx). */
+  gesture?: GestureProps;
   s: SbState;
   guild: SbGuild;
   className: string;
@@ -1776,7 +1805,7 @@ function MemberPanel({
   }, [guild.id, !!list]);
   let i = 0;
   return (
-    <view className={`Members SbMembers ${className}`}>
+    <view {...gesture} className={`Members SbMembers ${className}`}>
       <view className="PanelTop">
         {onClose ? <IconBtn icon="back" onTap={onClose} size={36} title="Back" /> : null}
         <text className="PanelTitle">Members</text>
@@ -1790,7 +1819,7 @@ function MemberPanel({
           </view>
         ) : null}
       </view>
-      <scroll-view className="MembersScroll" scroll-orientation="vertical" lower-threshold={240} bindscrolltolower={loadMore}>
+      <scroll-view className="MembersScroll SwipeScroll" scroll-orientation="vertical" lower-threshold={240} bindscrolltolower={loadMore}>
         {!list ? (
           <view className="SbSideNote">
             {late ? null : <Spinner size={12} />}
@@ -2605,6 +2634,46 @@ export function SbShell({
   const panelGuild = lastMembersGuild.current;
   const inline = width >= 1080;
 
+  // Phone gestures, as in Discord's app (gestures.tsx): the chat slides right to show the channel
+  // list under it, and the list slides left back to the last channel; a swipe left starting on a
+  // message replies to it, elsewhere in a server channel it opens the member list, which slides
+  // right to close.
+  const gestures = compact && isTouch();
+  const claim = useMainThreadRef<Claim>(null);
+  const replyHook = useRef<((key: string) => void) | null>(null);
+  const lastHere = s.lastIn[s.view];
+  const toList = () => {
+    hideKeyboard();
+    setTimeout(() => {
+      if (s.active) act({ t: 'close' });
+      else setFriendsShown(false);
+    }, 170);
+  };
+  const mainSwipe = useSwipe({
+    on: gestures && mainShown,
+    width,
+    onRight: toList,
+    followsRight: true,
+    onLeft: activeGuild && s.active && !mobileMembers ? () => setMobileMembers(true) : undefined,
+    claim,
+    onReply: (key) => replyHook.current?.(key),
+  });
+  const listSwipe = useSwipe({ on: gestures && !mainShown && !!lastHere, width, onLeft: () => lastHere && onOpen(lastHere) });
+  const [membersSwiped, setMembersSwiped] = useState(false);
+  useEffect(() => {
+    if (showMembers) setMembersSwiped(false);
+  }, [showMembers]);
+  const membersSwipe = useSwipe({
+    on: gestures && showMembers,
+    width,
+    onRight: () => {
+      setMembersSwiped(true);
+      setTimeout(() => setMobileMembers(false), 170);
+    },
+    followsRight: true,
+    catches: true,
+  });
+
   // Ask for the member list when the panel shows a guild we have no list for.
   const listKnown = !!(activeGuild && s.lists[activeGuild.id]);
   useEffect(() => {
@@ -2638,8 +2707,9 @@ export function SbShell({
   const menuInvite = viewGuild ? inviteChannel(viewGuild) : undefined;
 
   return (
-    <view className={`Shell ${mo('enter-shell')}`}>
-      {compact && mainShown ? null : (
+    <view className={`Shell ${compact ? 'Shell-phone' : ''} ${mo('enter-shell')}`}>
+      {(() => {
+        const list = (
         <>
       <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} />
       <ChannelPane
@@ -2657,13 +2727,22 @@ export function SbShell({
         onToggleCollapsed={onToggleCollapsed}
       />
         </>
-      )}
+        );
+        // Phones keep the list under the chat, so sliding the chat away shows it.
+        return compact ? (
+          <view {...listSwipe} className="PhoneList">
+            {list}
+          </view>
+        ) : (
+          list
+        );
+      })()}
       {compact && !mainShown ? (
         <view className="MainHidden">
           <Toasts notices={s.notices} onDismiss={onDismiss} />
         </view>
       ) : (
-      <view className={`Main ${compact ? 'Main-compact' : ''}`}>
+      <view {...mainSwipe} className={`Main ${compact ? `Main-compact Main-over ${mo('enter-page')}` : ''}`}>
         {preview ? (
           <view className="PreviewBar">
             <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
@@ -2693,6 +2772,8 @@ export function SbShell({
               preview={preview}
               onAskDelete={(channelId, m) => setConfirm({ kind: 'msg', channelId, m })}
               onAskThread={(channelId, m) => setThreadAsk({ channelId, m })}
+              claim={gestures ? claim : undefined}
+              replyHook={replyHook}
             />
           ) : s.view === HOME ? (
             <FriendsPage
@@ -2721,8 +2802,9 @@ export function SbShell({
               <MemberPanel
                 s={s}
                 guild={panelGuild}
-                className={`Members-float ${compact ? 'Members-full' : ''} ${membersP.state === 'exit' ? mo('exit-slide') : mo('enter-slide')}`}
+                className={`Members-float ${compact ? 'Members-full' : ''} ${membersP.state === 'exit' ? (membersSwiped ? '' : mo('exit-slide')) : mo('enter-slide')}`}
                 onClose={compact ? () => setMobileMembers(false) : undefined}
+                gesture={membersSwipe}
                 onProfile={profile}
                 onMore={(start) => activeGuild && s.active && command({ type: 'sb_members', guild_id: activeGuild.id, channel_id: s.active, start })}
               />
