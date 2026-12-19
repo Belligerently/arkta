@@ -125,8 +125,9 @@ only, certificates a user installed are not trusted, no iOS.
   (and, unless switched off, so does each start). A release offers an update only if
   it carries `update.json` (see README, Making a release). The APK's checksum, package,
   version and signing certificate are checked before Android's installer asks you.
-  Checking was tried against GitHub from the emulator; downloading and installing
-  needs a release that offers an update, so it is untested until one exists.
+  Tested on the emulator: a release-signed older build found 0.2.0-alpha, downloaded and
+  checked it, and installed it after Android's confirmation. Google Play Protect may ask
+  to scan the app first. Android closes Arkta to update it; open it again afterwards.
 
 ## Proposed next milestones
 
