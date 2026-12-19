@@ -326,6 +326,15 @@ pub enum Command {
         channel_id: String,
         message_id: String,
     },
+    /// Mark many channels read at once (Mark all as read).
+    SbAckBulk {
+        read_states: Vec<SbAckEntry>,
+    },
+    /// Recent messages that mention you, across servers (answered by `sb_mentions`).
+    SbMentions {
+        #[serde(default)]
+        before: Option<String>,
+    },
     /// List a channel's pinned messages (answered by `sb_pins`).
     SbPins {
         channel_id: String,
@@ -441,6 +450,11 @@ pub enum Command {
     },
     /// Delete the XMPP history saved on this computer.
     ClearHistory,
+    /// Spacebar link previews: load their pictures from any public site (true),
+    /// or only from the instance and GIF services (false).
+    MediaSettings {
+        any_site: bool,
+    },
     /// Android host only (never from the UI): the saved passwords and sign-in
     /// tokens it keeps encrypted with the Android Keystore, handed over once
     /// at start. They stay in this process's memory; see `keychain.rs`.
@@ -679,6 +693,15 @@ pub struct SbChannel {
     /// Who started a thread (they may archive it without Manage Threads).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<String>,
+    /// The channel's own icon (an image hash on the CDN's channel-icons).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone, PartialEq)]
+pub struct SbAckEntry {
+    pub channel_id: String,
+    pub message_id: String,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -751,6 +774,18 @@ pub struct SbEmbed {
     /// Its size, when the instance gives it (for the shape of the preview).
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// The embed's type: rich, image, video, gifv, article or link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The site it's from ("YouTube").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// A small picture beside the text (a link preview's thumbnail), when `image` isn't used for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
+    /// It's a video: the picture is its still, and tapping opens `url`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -1180,6 +1215,13 @@ pub enum Event {
         channel_id: String,
         message_id: String,
     },
+    /// Recent mentions, newest first (`before`: the page asked for). `error` when it failed.
+    SbMentions {
+        before: Option<String>,
+        messages: Vec<SbMessage>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// A channel's pinned messages, newest pin first.
     SbPins {
         channel_id: String,
@@ -1312,6 +1354,8 @@ pub enum Event {
         banner: Option<String>,
         accent_color: Option<u32>,
         member: Option<SbMember>,
+        /// Servers you both are in (ids; the instance's list).
+        mutual_guilds: Vec<String>,
     },
     SbInvite {
         channel_id: String,

@@ -481,6 +481,8 @@ async fn run() {
             | Command::SbSetStatus { .. }
             | Command::SbGroupDm { .. }
             | Command::SbAck { .. }
+            | Command::SbAckBulk { .. }
+            | Command::SbMentions { .. }
             | Command::SbPins { .. }
             | Command::SbPin { .. }
             | Command::SbKick { .. }
@@ -540,6 +542,7 @@ async fn run() {
             }
             // ---- XMPP second round: owned by the XMPP work (session/extras.rs, store.rs) ----
             cmd @ (Command::HistorySettings { .. } | Command::ClearHistory) => store::on_command(cmd, &out_tx),
+            Command::MediaSettings { any_site } => spacebar::api::set_media_any_site(any_site),
             #[cfg(target_os = "android")]
             Command::HostSecrets { items } => keychain::android_seed(items),
             #[cfg(not(target_os = "android"))]

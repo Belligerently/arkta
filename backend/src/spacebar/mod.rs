@@ -149,7 +149,7 @@ impl Ctx {
     }
 
     /// Fetch an image once per hash: user avatar (`u`), guild icon (`g`),
-    /// guild banner (`gb`) or user banner (`ub`).
+    /// guild banner (`gb`), user banner (`ub`) or channel icon (`ci`).
     pub fn want_image(&self, kind: &'static str, id: &str, hash: Option<&str>) {
         let Some(hash) = hash else { return };
         let key = format!("{kind}:{id}");
@@ -166,6 +166,7 @@ impl Ctx {
             let path = match kind {
                 "g" => "icons",
                 "gb" | "ub" => "banners",
+                "ci" => "channel-icons",
                 _ => "avatars",
             };
             let banner = path == "banners";
@@ -213,7 +214,7 @@ impl Ctx {
                 }
                 let ctx = self.clone();
                 tokio::spawn(async move {
-                    let mut q = vec![("with_mutual_guilds", "false".to_string())];
+                    let mut q = vec![("with_mutual_guilds", "true".to_string())];
                     if let Some(g) = &guild_id {
                         q.push(("guild_id", g.clone()));
                     }
@@ -231,7 +232,9 @@ impl Ctx {
                             if let Some(m) = &member {
                                 ctx.emit(Event::SbMember { member: m.clone() });
                             }
+                            let mutual_guilds = api::mutual_guilds(&v);
                             ctx.emit(Event::SbProfile {
+                                mutual_guilds,
                                 user_id,
                                 guild_id,
                                 bio: text("bio").unwrap_or_default(),

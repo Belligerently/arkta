@@ -397,6 +397,18 @@ export function SettingsSheet({
                       value={sb?.tokenSaved ? `the instance's sign-in token, in your ${VAULT}; never the password` : 'nothing; the password is used once and dropped'}
                     />
                   </view>
+                  <text className="SetLabel">Spacebar link previews</text>
+                  <Tabs
+                    value={settings.previews ?? 'any'}
+                    onChange={(v) => set('previews', v)}
+                    options={[
+                      { value: 'any', label: 'Any site' },
+                      { value: 'instance', label: 'Server only' },
+                    ]}
+                  />
+                  <text className="SetHint">
+                    Pictures in link previews (a video's still, an article's thumbnail) usually come from the site linked, which then sees your IP address, as when you open a page. Arkta fetches them only over HTTPS from public addresses, never from your network. Server only loads them from your Spacebar instance and GIF services; other previews show their text.
+                  </text>
                   <text className="SetHint">
                     Messages are protected between Arkta and your server, and between servers, but the servers involved can
                     read them. End-to-end encryption (OMEMO) is planned and not available in this prototype.

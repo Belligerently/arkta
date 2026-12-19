@@ -1378,3 +1378,88 @@
 .ViewerPic { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
 .ViewerImg { width: 100%; height: 100%; }
 .ViewerBar { position: absolute; top: 0px; left: 0px; right: 0px; display: flex; flex-direction: row; align-items: center; padding: 8px 10px 8px 10px; }
+
+/* ============================================================
+   Spacebar: pings, mentions, unread dots, channel icons, inbox,
+   and permissions / mutual servers on profiles.
+   ============================================================ */
+/* A message that mentions you (or @everyone, or one of your roles). */
+.SbGroup-ping { background-color: var(--warn-tint); border-left-width: 2px; border-left-style: solid; border-left-color: var(--warn); padding-left: 16px; }
+.SbMentionTag { color: var(--signal); background-color: var(--signal-tint); font-weight: 600; }
+.SbMentionTag-chan { font-weight: 600; }
+.SbUnreadDot { width: 7px; height: 7px; border-radius: 4px; background-color: var(--text); margin-left: 6px; flex-shrink: 0; }
+.SbCatDot { margin-left: 4px; margin-right: 6px; }
+.SbChanIcon { width: 18px; height: 18px; border-radius: 5px; flex-shrink: 0; margin-left: -1px; }
+.SbChanIcon-quiet { opacity: 0.72; }
+.SbCatIcon { width: 14px; height: 14px; border-radius: 4px; margin-right: 6px; flex-shrink: 0; }
+.SbBell { position: relative; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; margin-right: 4px; cursor: pointer; transition: background-color 160ms cubic-bezier(0.2, 0, 0, 1); }
+.SbBell-on { background-color: var(--hover); }
+.SbBellCount { position: absolute; top: -2px; right: -3px; display: flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0px 4px; border-radius: 9px; background-color: var(--signal); border-width: 2px; border-style: solid; border-color: var(--chrome); }
+.SbBellCountText { color: var(--on-signal); font-size: 9.5px; font-family: Menlo; font-weight: 700; }
+
+.SbInboxLayer { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; z-index: 40; }
+.SbInbox { position: absolute; left: 80px; bottom: 66px; width: 400px; height: 520px; max-height: 86%; display: flex; flex-direction: column; padding-top: 10px; border-radius: var(--r-card); background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 14px 40px var(--shadow-soft); overflow: hidden; }
+.SbInbox-full { left: 0px; right: 0px; top: 0px; bottom: 0px; width: 100%; height: 100%; max-height: 100%; border-radius: 0px; border-width: 0px; box-shadow: none; background-color: var(--canvas); }
+.SbInboxHead { padding: 0px 8px 8px 16px; }
+.SbInboxTitle { font-size: 14px; }
+.SbInboxAll { display: flex; flex-direction: row; align-items: center; height: 26px; padding: 0px 10px; margin-right: 4px; border-radius: 13px; background-color: var(--signal-tint); cursor: pointer; }
+.SbInboxAllText { color: var(--signal); font-size: 12px; font-weight: 600; margin-left: 5px; }
+.SbInboxTabs { display: flex; flex-direction: row; padding: 10px 12px 6px 12px; }
+.SbInboxList { flex: 1; }
+.SbInboxRow { display: flex; flex-direction: row; align-items: center; padding: 8px 10px 8px 10px; margin: 0px 6px; border-radius: 10px; cursor: pointer; }
+.SbInboxMain { display: flex; flex-direction: column; flex: 1; margin-left: 11px; margin-right: 8px; }
+.SbInboxTitleRow { display: flex; flex-direction: row; align-items: center; }
+.SbInboxChanIcon { width: 14px; height: 14px; border-radius: 4px; }
+.SbInboxName { flex-shrink: 1; color: var(--text); font-size: 13.5px; font-weight: 650; margin-left: 5px; }
+.SbInboxSub { color: var(--text-3); font-size: 11.5px; margin-top: 2px; }
+.SbInboxCount { margin-right: 8px; }
+.SbInboxAck { display: flex; align-items: center; height: 26px; padding: 0px 10px; border-radius: 13px; border-width: 1px; border-style: solid; border-color: var(--line-strong); cursor: pointer; }
+.SbInboxAckText { color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+.SbInboxEmpty { display: flex; flex-direction: column; align-items: center; padding: 44px 28px; }
+.SbInboxEmptyTitle { color: var(--text); font-size: 14px; font-weight: 650; margin-top: 10px; }
+.SbInboxEmptyText { text-align: center; padding: 6px 0px 0px 0px; }
+.SbInboxHit { margin: 0px 6px; border-radius: 10px; border-bottom-width: 0px; cursor: pointer; }
+.SbInboxMore { display: flex; flex-direction: row; justify-content: center; padding: 10px; }
+
+.SbPermHead { display: flex; flex-direction: row; align-items: center; cursor: pointer; }
+.SbPermText { flex: 1; color: var(--text); font-size: 13px; margin-left: 8px; }
+.SbPermList { margin-top: 10px; }
+.SbPermName { margin-left: 0px; font-weight: 550; }
+.SbPermHint { margin-top: 2px; }
+.SbMutual { display: flex; flex-direction: row; align-items: center; height: 34px; cursor: pointer; }
+.SbMutualName { flex: 1; color: var(--text); font-size: 13px; margin-left: 10px; }
+.SbMutualMore { margin-top: 4px; }
+.SbInboxName-dm { margin-left: 0px; }
+
+/* ---- Spacebar markdown ---- */
+.SbMd { display: flex; flex-direction: column; align-items: stretch; }
+.SbMd-b { font-weight: 700; }
+.SbMd-i { font-style: italic; }
+.SbMd-u { text-decoration: underline; }
+.SbMd-s { text-decoration: line-through; }
+.SbCode { font-family: Menlo; font-size: 12.5px; background-color: var(--sunken); color: var(--text); }
+.SbLink { color: var(--signal); }
+.SbSpoiler { background-color: var(--text-3); color: var(--text-3); }
+.SbSpoiler-open { background-color: var(--sunken); color: var(--text); }
+.SbH { color: var(--text); font-weight: 700; margin-top: 4px; }
+.SbH1 { font-size: 21px; line-height: 28px; }
+.SbH2 { font-size: 18px; line-height: 24px; }
+.SbH3 { font-size: 15.5px; line-height: 21px; }
+.SbSub { color: var(--text-3); font-size: 11.5px; line-height: 16px; }
+.SbCodeBlock { display: flex; flex-direction: column; align-self: stretch; max-width: 620px; margin: 4px 0px; padding: 8px 11px; border-radius: var(--r-field); background-color: var(--sunken); border-width: 1px; border-style: solid; border-color: var(--line); }
+.SbCodeLang { color: var(--text-3); font-size: 10px; font-family: Menlo; letter-spacing: 0.4px; margin-bottom: 3px; }
+.SbCodeBlockText { color: var(--text); font-family: Menlo; font-size: 12.5px; line-height: 18px; }
+.SbQuote { display: flex; flex-direction: column; padding-left: 11px; margin: 2px 0px; border-left-width: 3px; border-style: solid; border-color: var(--line-strong); }
+.SbList { display: flex; flex-direction: column; margin: 1px 0px; }
+.SbLi { display: flex; flex-direction: row; align-items: flex-start; }
+.SbLiMark { min-width: 18px; color: var(--text-2); }
+.SbLiText { flex: 1; }
+
+/* ---- Link previews ---- */
+.SbEmbedRow { display: flex; flex-direction: row; align-items: flex-start; }
+.SbEmbedBody { display: flex; flex-direction: column; flex: 1; min-width: 0px; }
+.SbEmbedProvider { color: var(--text-3); font-size: 11px; margin-bottom: 3px; }
+.SbEmbedThumb { width: 76px; height: 76px; margin-left: 12px; border-radius: 6px; overflow: hidden; background-color: var(--line); cursor: pointer; }
+.SbEmbedThumbImg { width: 76px; height: 76px; }
+.SbEmbedMedia { display: flex; flex-direction: column; }
+.SbPlay { position: absolute; width: 48px; height: 48px; border-radius: 24px; background-color: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; padding-left: 3px; }

@@ -51,11 +51,14 @@ export function ConfirmSheet({
   onConfirm,
   extra,
   disabled,
+  safe,
 }: {
   title: string;
   body: string;
   action: string;
   icon?: 'trash' | 'ban' | 'door' | 'x';
+  /** The action isn't destructive (opening a link): an ordinary button. */
+  safe?: boolean;
   exiting: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -71,7 +74,7 @@ export function ConfirmSheet({
         <view className="SbLeaveActions">
           <Btn label="Cancel" kind="secondary" onTap={onClose} />
           <view className="FootGap" />
-          <Btn label={action} kind="danger" icon={icon} disabled={disabled} onTap={onConfirm} />
+          <Btn label={action} kind={safe ? 'primary' : 'danger'} icon={icon} disabled={disabled} onTap={onConfirm} />
         </view>
       </view>
     </SheetFrame>

@@ -70,7 +70,11 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
   click a name or avatar for a profile card (banner, bio, pronouns, member-since dates,
   roles) with a *Message* button that opens a DM.
 - **Messages:** text with mentions, role mentions, channel links and timestamps shown as
-  names; embeds (title, description, fields, footer, image); replies with the quoted author;
+  names; markdown (bold, italics, underline, strikethrough, spoilers, inline code and
+  code blocks, quotes, headers, `-#` small text, lists, links; a masked link asks before
+  it opens); messages that mention you, @everyone/@here or one of your roles are
+  highlighted; embeds (title, description, fields, footer, image) and link previews
+  (site name, side thumbnail, a play button on videos that opens them); replies with the quoted author;
   forwarded messages; polls you can vote in; sticker names; system messages (joins, pins,
   boosts…); live new/edited/deleted messages. Hover a message for a toolbar: react
   (quick emoji), reply, start a thread, and edit or delete your own (delete others'
@@ -81,12 +85,17 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
   which uploads it). Images in attachments and embeds are fetched by the backend
   **only from the instance's hosts** (API, CDN, the address you signed in with, and
   their subdomains, such as the instance's image proxy) **and the GIF services Tenor,
-  Giphy and Klipy**, without your token and without following redirects. Those GIF
-  services see your IP address when one of their GIFs shows; every other site's images
-  show as a link instead. Pictures are scaled down to 480×360; GIFs up to 4 MB and
+  Giphy and Klipy**, without your token and without following redirects. Link-preview
+  pictures from other sites load too, by default, over HTTPS and only from public
+  addresses (never your local network); that site then sees your IP address.
+  *Settings → Privacy & security → Spacebar link previews → Server only* turns this off,
+  and those pictures show as a link instead. Pictures are scaled down to 480×360; GIFs up to 4 MB and
   1024 px stay animated (bigger ones show their first frame). A message that is only a
   GIF link shows the GIF alone.
   Tapping a file or image opens it in your browser (https links only).
+- **Inbox:** the bell lists unread channels (mark one or all read) and your recent
+  mentions. Channels with unread messages get a white dot; channel icons show.
+  Profile cards show permissions and mutual servers.
 - **Friends:** the *Friends* page in Direct messages, with Online / All / Pending /
   Blocked tabs and *Add friend* by `name#1234` (Spacebar needs the four digits).
   Accept, ignore, cancel, remove, block and unblock; profile cards have the same
@@ -298,9 +307,9 @@ variable is set.
 ## Tests
 
 ```bash
-cd backend && cargo test          # 87 tests: IPC contract, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
+cd backend && cargo test          # 94 tests: IPC contract, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
                                   #   Spacebar discovery/sign-in/message/member parsing and a mock-instance session test
-cd app && npm test                # 118 tests: both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
+cd app && npm test                # 140 tests: markdown, inbox, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
                                   #   Spacebar permissions (hidden channels, read-only channels, owner/admin/timeout), roles, member grouping and presence,
                                   #   reactions, friends tabs, name#tag and invite parsing, permission bits, typing, failed images
 cd backend && cargo test --release live_discovery -- --ignored   # real network, no account: spacebar.chat discovery + gateway hello

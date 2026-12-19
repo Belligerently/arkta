@@ -6,7 +6,7 @@
 
 import placeholder from '@assets/placeholder.png?inline';
 import type { BackendEvent, Command, SbChannel, SbGuild, SbListEntry, SbMember, SbRole, SbUser } from './xmpp';
-import { HOME, sbInitial, toWire, type SbMsg, type SbState } from './sbmodel';
+import { HOME, mentionsYou, sbInitial, toWire, type SbMsg, type SbState } from './sbmodel';
 
 const MIN = 60000;
 
@@ -96,6 +96,9 @@ export function previewSbState(which: string): SbState {
     { id: '71', kind: 1, position: 0, recipients: [jun] },
     { id: '72', kind: 3, name: 'Release crew', position: 0, recipients: [theo, priya] },
   ];
+  // The unread channels' newest message (what "Mark read" marks up to).
+  for (const g of guilds) g.channels = g.channels?.map((c) => (['32', '33', '40'].includes(c.id) ? { ...c, last_message_id: '1000000000000000900' } : c));
+  dms[1].last_message_id = '1000000000000000900';
   let n = BigInt('1000000000000000000');
   const m = (author: SbUser, content: string, minsAgo: number, extra: Partial<SbMsg> = {}): SbMsg => {
     const id = String(++n);
@@ -152,6 +155,26 @@ export function previewSbState(which: string): SbState {
     ? m(ana, 'https://tenor.com/view/sliding-block', 2, { embeds: [{ url: 'https://tenor.com/view/sliding-block', media: true, image: 'https://cdn.chat.example/proxy/sliding.gif', width: 160, height: 100, fields: [] }] })
     : null;
   if (gifMsg) general.push(gifMsg);
+  // sbping: someone pings you, and you ping yourself.
+  if (which.includes('sbping')) {
+    general.push(m(theo, '<@100> could you look at the title bar PR before the release?', 3), m(me, 'Note for <@100>: redo the screenshots after the colour change.', 2), m(jun, 'Merged, thanks!', 1));
+  }
+  // sbmd: markdown and link previews.
+  const mdMsgs: SbMsg[] = which.includes('sbmd')
+    ? [
+        m(jun, 'https://www.youtube.com/watch?v=dQw4', 9, {
+          embeds: [{ kind: 'video', video: true, provider: 'YouTube', color: 0xff0000, author: 'Lynx Conf', title: 'Building desktop apps with Lynx', url: 'https://www.youtube.com/watch?v=dQw4', description: 'A tour of Lynxtron: windows, menus and the bridge.', media: true, image: 'https://i.ytimg.com/vi/dQw4/hqdefault.jpg', width: 480, height: 270, fields: [] }],
+        }),
+        m(priya, 'Good write-up: https://blog.example/lynx-layout', 8, {
+          embeds: [{ kind: 'article', provider: 'Example Blog', title: 'How Lynx lays out text', url: 'https://blog.example/lynx-layout', description: 'Inline text, **nested** spans and why `line-height` matters.', media: true, thumb: 'https://blog.example/t.jpg', fields: [] }],
+        }),
+        m(theo, '# Release 0.4\nShipping **today**, ~~Friday~~. Notes are *nearly* done; __really__.\n- Title bar drag regions\n  - including `-webkit-app-region` quirks\n- Small window sizes\n1. Tag\n2. Build\n-# posted from the train', 5),
+        m(me, '> Can we keep the old flag for one more release?\nYes, behind `--legacy`. See [the migration notes](https://docs.example/migrate) or https://lynxjs.org/guide.\n```ts\nconst win = new Window({ titleBar: "hidden" });\nwin.show();\n```\nEnding: ||Jun wins the sweepstake||', 4),
+      ]
+    : [];
+  general.push(...mdMsgs);
+  // sbicons: channel icons on the Info category and its channels.
+  if (which.includes('sbicons')) guilds[0].channels = guilds[0].channels!.map((c) => (['20', '21', '22'].includes(c.id) ? { ...c, icon: `h${c.id}` } : c));
   const friends = which.includes('sbfriends');
   const home = which.includes('sbhome') || friends;
   const active = friends ? null : home ? '70' : which.includes('sbrules') ? '22' : which.includes('sbthread') ? '35' : '31';
@@ -187,6 +210,7 @@ export function previewSbState(which: string): SbState {
       '31': { messages: general, loaded: true, loading: false, complete: true, unread: 0, newAfter: which.includes('sbnew') ? general[general.length - 3]?.id ?? null : null },
       '22': { messages: [m(theo, 'Be kind. Keep threads on topic. Ask in <#33> before DMing people.', 3000)], loaded: true, loading: false, complete: true, unread: 0 },
       '33': { messages: [], loaded: false, loading: false, complete: false, unread: 2 },
+      '32': { messages: [], loaded: false, loading: false, complete: false, unread: 3 },
       '70': { messages: dmMsgs, loaded: true, loading: false, complete: true, unread: 0 },
       '35': {
         messages: [m(theo, 'At 760px wide the member list floats over the chat; looks fine.', 28), m(priya, 'And the composer still fits. Closing this one.', 25)],
@@ -204,6 +228,8 @@ export function previewSbState(which: string): SbState {
       'e:800': placeholder,
       'e:801': SLIDING_GIF,
       'e:802': placeholder,
+      ...(which.includes('sbicons') ? { 'ci:20': placeholder, 'ci:21': placeholder, 'ci:22': placeholder } : {}),
+      ...Object.fromEntries(mdMsgs.flatMap((x) => (x.embeds ?? []).flatMap((_, i) => [[`m:e:${x.id}:${i}`, placeholder], [`m:e:${x.id}:${i}:t`, placeholder]]))),
       ...(which.includes('sbbanner') ? { 'gb:7': placeholder } : {}),
       // A small animated GIF (a sliding block) standing in for a Tenor embed.
       ...(gifMsg ? { [`m:e:${gifMsg.id}:0`]: SLIDING_GIF } : {}),
@@ -274,6 +300,7 @@ function previewProfile(id: string) {
     pronouns: 'she/her',
     accent_color: 0x6c5ce7,
     member: e.member as SbMember,
+    mutual_guilds: ['7', '9', '10'],
   };
 }
 
@@ -326,6 +353,12 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
     }
     case 'sb_profile':
       return { type: 'sb_profile', ...previewProfile(c.user_id) };
+    case 'sb_mentions': {
+      const pings = (s.chans['31']?.messages ?? []).filter((x) => x.id && !x.own && mentionsYou(s, x, '7')).reverse();
+      return { type: 'sb_mentions', before: c.before ?? null, messages: c.before ? [] : pings.map((x) => toWire(x, '31')) };
+    }
+    case 'sb_ack_bulk':
+      return c.read_states.map((e) => ({ type: 'sb_ack', ...e }));
     case 'sb_create_invite':
       return { type: 'sb_invite', channel_id: c.channel_id, code: 'lynx-7Kq2Wd', expires_at: null };
     case 'sb_open_dm': {

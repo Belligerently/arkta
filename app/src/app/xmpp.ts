@@ -176,6 +176,8 @@ export interface SbChannel {
   archived?: boolean;
   /** Who started a thread. */
   owner_id?: string | null;
+  /** The channel's own icon (an image hash; shown via `ci:<id>`). */
+  icon?: string | null;
 }
 
 export interface SbOverwrite {
@@ -258,6 +260,14 @@ export interface SbEmbed {
   image?: string | null;
   width?: number | null;
   height?: number | null;
+  /** rich, image, video, gifv, article or link. */
+  kind?: string;
+  /** The site it's from ("YouTube"). */
+  provider?: string;
+  /** A small picture beside the text (an article's thumbnail). */
+  thumb?: string;
+  /** A video: the picture is its still; tapping opens the link. */
+  video?: boolean;
 }
 
 export interface SbReply {
@@ -275,6 +285,8 @@ export interface SbProfile {
   banner?: string | null;
   accent_color?: number | null;
   member?: SbMember | null;
+  /** Servers you both are in (ids). */
+  mutual_guilds?: string[];
 }
 
 export interface SbMessage {
@@ -321,6 +333,7 @@ export type SbEvent =
   | { type: 'sb_ready'; user: SbUser; guilds: SbGuild[]; dms: SbChannel[]; members?: SbMember[]; relationships?: SbRelationship[]; read_states?: SbReadState[] }
   /** A channel was marked read (here or on another device). */
   | { type: 'sb_ack'; channel_id: string; message_id: string }
+  | { type: 'sb_mentions'; before?: string | null; messages: SbMessage[]; error?: string | null }
   | { type: 'sb_pins'; channel_id: string; messages: SbMessage[] }
   | { type: 'sb_pins_changed'; channel_id: string }
   | { type: 'sb_search'; guild_id: string; query: string; offset: number; total: number; messages: SbMessage[]; error?: string | null }
@@ -480,6 +493,7 @@ export type Command =
   | { type: 'moderate'; room: string; nick: string; action: 'kick' | 'ban' | 'mute' | 'unmute'; reason?: string }
   | { type: 'set_subject'; room: string; subject: string }
   | { type: 'history_settings'; keep: boolean }
+  | { type: 'media_settings'; any_site: boolean }
   | { type: 'clear_history' }
   | { type: 'sb_connect'; instance: string; login: string; password: string; remember?: boolean; use_saved?: boolean }
   | { type: 'sb_mfa'; code: string }
@@ -509,6 +523,8 @@ export type Command =
   | { type: 'sb_group_dm'; user_ids: string[] }
   | { type: 'sb_history'; channel_id: string; before?: string; around?: string }
   | { type: 'sb_ack'; channel_id: string; message_id: string }
+  | { type: 'sb_ack_bulk'; read_states: { channel_id: string; message_id: string }[] }
+  | { type: 'sb_mentions'; before?: string | null }
   | { type: 'sb_pins'; channel_id: string }
   | { type: 'sb_pin'; channel_id: string; message_id: string; pin: boolean }
   | { type: 'sb_kick'; guild_id: string; user_id: string }
@@ -546,6 +562,8 @@ export interface Settings {
   notify: 'off' | 'names' | 'text';
   /** Keep XMPP message history on this computer between sessions. */
   history: 'keep' | 'off';
+  /** Spacebar link previews: pictures from any site, or only the instance and GIF services. */
+  previews?: 'any' | 'instance';
 }
 export const DEFAULT_SETTINGS: Settings = { look: 'arkta', mode: 'system', motion: 'full', platform: 'xmpp', notify: 'text', history: 'keep' };
 

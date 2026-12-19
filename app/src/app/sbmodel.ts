@@ -4,6 +4,7 @@
 // Spacebar UI state. A separate pure reducer from the XMPP one: the two
 // sessions run side by side and never share state.
 
+import { mdPlain } from './markdown';
 import { dayLabel, nextSeq, type Notice } from './model';
 import type {
   BackendEvent,
@@ -51,8 +52,11 @@ export interface SbMsg {
   /** Counted as a new message (and `ping`: as a mention) when it arrived; undone if it is deleted unread. */
   counted?: boolean;
   ping?: boolean;
-  /** Search results only: the channel it was posted in. */
+  /** Search results and mentions: the channel it was posted in. */
   channel?: string;
+  /** What the instance says it pinged: @everyone/@here, and which roles (absent: read the text). */
+  everyone?: boolean;
+  roles?: string[];
 }
 
 export interface SbMemberList {
@@ -136,7 +140,22 @@ export interface SbState {
   pins: { channel: string; messages: SbMsg[] | null; error?: string | null; version: number } | null;
   /** Message search in one server: the results page showing (null while loading). */
   search: SbSearch | null;
+  /** The inbox's Mentions tab: recent messages that mention you (null while closed). */
+  mentionList: SbMentionList | null;
 }
+
+export interface SbMentionList {
+  /** null while the first page loads. */
+  messages: SbMsg[] | null;
+  /** Nothing older to load. */
+  done: boolean;
+  /** An older page is loading. */
+  more: boolean;
+  error?: string | null;
+}
+
+/** Mentions per page (what the backend asks the instance for). */
+export const MENTION_PAGE = 25;
 
 export const sbInitial: SbState = {
   conn: 'disconnected',
@@ -167,6 +186,7 @@ export const sbInitial: SbState = {
   goGuild: null,
   pins: null,
   search: null,
+  mentionList: null,
   hidden: false,
 };
 
@@ -176,6 +196,8 @@ export type SbAction =
   | { t: 'pins'; channel: string | null }
   /** Search a server (offset pages by 25); null query closes the panel. */
   | { t: 'search'; guild: string; query: string | null; offset?: number }
+  /** Load the inbox's mentions (`before` null: the first page); `close` forgets them. */
+  | { t: 'mentions'; before?: string | null; close?: boolean }
   /** Open a channel at a message; `fetch`: its page is being loaded. */
   | { t: 'openAt'; channel: string; id: string; fetch: boolean }
   /** The jump target has been scrolled to. */
@@ -287,6 +309,8 @@ function fromWire(m: import('./xmpp').SbMessage): SbMsg {
     reactions: m.reactions ?? [],
     thread: m.thread ?? null,
     pinned: !!m.pinned,
+    ...(m.mention_everyone != null ? { everyone: m.mention_everyone } : {}),
+    ...(m.mention_roles ? { roles: m.mention_roles } : {}),
   };
 }
 
@@ -298,7 +322,7 @@ export function mentionCandidates(s: SbState, channelId: string, q: string, rece
   const query = q.toLowerCase();
   const seen = new Map<string, SbUser>();
   const add = (u: SbUser | null | undefined) => {
-    if (u && u.id !== s.me?.id && !seen.has(u.id)) seen.set(u.id, u);
+    if (u && !seen.has(u.id)) seen.set(u.id, u);
   };
   const dm = s.dms.find((d) => d.id === channelId);
   const g = dm ? undefined : s.guilds.find((x) => x.channels?.some((c) => c.id === channelId));
@@ -308,6 +332,9 @@ export function mentionCandidates(s: SbState, channelId: string, q: string, rece
     for (const m of Object.values(s.members[g.id] ?? {})) add(m.user);
     for (const e of s.lists[g.id]?.entries ?? []) add(e.member.user);
   }
+  // You too (pinging yourself works), after everyone else.
+  if (s.me && seen.has(s.me.id)) seen.delete(s.me.id);
+  add(s.me);
   const scored: { u: SbUser; score: number }[] = [];
   for (const u of seen.values()) {
     const nick = g ? s.members[g.id]?.[u.id]?.nick : null;
@@ -738,6 +765,16 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       if (ev.data) return { ...s, images: { ...s.images, [ev.key]: ev.data } };
       // Same for custom emoji, so a missing one isn't asked for again and again.
       return (ev.key.startsWith('m:') || ev.key.startsWith('e:')) && s.images[ev.key] === undefined ? { ...s, images: { ...s.images, [ev.key]: '' } } : s;
+    case 'sb_mentions': {
+      const l = s.mentionList;
+      if (!l) return s;
+      if (ev.error) return { ...s, mentionList: ev.before ? { ...l, more: false } : { ...l, messages: [], done: true, error: ev.error } };
+      const page = ev.messages.map((w) => ({ ...fromWire(w), key: `mention-${w.id}`, channel: w.channel_id }));
+      const old = ev.before ? l.messages ?? [] : [];
+      const seen = new Set(old.map((m) => m.id));
+      const messages = [...old, ...page.filter((m) => !seen.has(m.id))];
+      return withUsers({ ...s, mentionList: { messages, done: page.length < MENTION_PAGE, more: false, error: null } }, ev.messages.flatMap(msgUsers));
+    }
     case 'sb_search': {
       const q = s.search;
       if (!q || q.guild !== ev.guild_id || q.query !== ev.query || q.offset !== ev.offset) return s;
@@ -853,6 +890,10 @@ function reduceInner(s: SbState, a: SbAction): SbState {
       const n = withChan(s, a.channel, (c) => ({ ...readNow(c), jumpTo: a.id, ...(a.fetch ? { loading: true, loaded: true, error: null } : {}) }));
       return { ...n, active: a.channel, lastIn: { ...s.lastIn, [s.view]: a.channel } };
     }
+    case 'mentions':
+      if (a.close) return s.mentionList ? { ...s, mentionList: null } : s;
+      if (a.before && s.mentionList) return { ...s, mentionList: { ...s.mentionList, more: true, error: null } };
+      return { ...s, mentionList: { messages: null, done: false, more: false, error: null } };
     case 'pins':
       return { ...s, pins: a.channel ? { channel: a.channel, messages: null, error: null, version: (s.pins?.version ?? 0) + 1 } : null };
     case 'jumpDone':
@@ -992,6 +1033,81 @@ export const ROLE_PERMS: { bit: number; label: string; hint: string }[] = [
   { bit: P.MENTION_EVERYONE, label: 'Mention @everyone', hint: '' },
   { bit: P.READ_MESSAGE_HISTORY, label: 'Read message history', hint: '' },
 ];
+
+/** Every permission's plain name, by bit (Discord's numbering, which Spacebar follows). */
+export const PERM_NAMES: Record<number, string> = {
+  0: 'Create invites',
+  1: 'Kick members',
+  2: 'Ban members',
+  3: 'Administrator',
+  4: 'Manage channels',
+  5: 'Manage server',
+  6: 'Add reactions',
+  7: 'View audit log',
+  8: 'Priority speaker',
+  9: 'Video',
+  10: 'View channels',
+  11: 'Send messages',
+  12: 'Send text-to-speech messages',
+  13: 'Manage messages',
+  14: 'Embed links',
+  15: 'Attach files',
+  16: 'Read message history',
+  17: 'Mention @everyone',
+  18: 'Use external emoji',
+  19: 'View server insights',
+  20: 'Connect to voice',
+  21: 'Speak',
+  22: 'Mute members',
+  23: 'Deafen members',
+  24: 'Move members',
+  25: 'Use voice activity',
+  26: 'Change nickname',
+  27: 'Manage nicknames',
+  28: 'Manage roles',
+  29: 'Manage webhooks',
+  30: 'Manage emoji and stickers',
+  31: 'Use application commands',
+  32: 'Request to speak',
+  33: 'Manage events',
+  34: 'Manage threads',
+  35: 'Create public threads',
+  36: 'Create private threads',
+  37: 'Use external stickers',
+  38: 'Send messages in threads',
+  39: 'Use activities',
+  40: 'Time out members',
+  42: 'Use soundboard',
+  44: 'Create events',
+  45: 'Use external sounds',
+  46: 'Send voice messages',
+  49: 'Send polls',
+  51: 'Pin messages',
+};
+
+/**
+ * Someone's server-wide permissions (roles only, before channel overrides), as names.
+ * `all`: the owner or an administrator, who have every permission. null: roles unknown.
+ */
+export function memberPerms(g: SbGuild, userId: string, roleIds: string[]): { all: 'owner' | 'admin' | null; names: string[] } | null {
+  if (g.owner_id && g.owner_id === userId) return { all: 'owner', names: [] };
+  if (!g.roles) return null;
+  const have = new Set([g.id, ...roleIds]);
+  let v = BigInt(0);
+  for (const r of g.roles) {
+    if (!have.has(r.id) || !r.permissions || !/^\d+$/.test(r.permissions)) continue;
+    try {
+      v |= BigInt(r.permissions);
+    } catch {
+      /* skip a malformed field */
+    }
+  }
+  const one = BigInt(1);
+  const names: string[] = [];
+  for (let bit = 0; bit < 64; bit++) if ((v >> BigInt(bit)) & one) names.push(PERM_NAMES[bit] ?? `Permission ${bit}`);
+  if ((v >> BigInt(3)) & one) return { all: 'admin', names };
+  return { all: null, names };
+}
 
 /** Set or clear one low bit in a decimal bitfield string, keeping the high bits. */
 export function setBit(dec: string | null | undefined, bit: number, on: boolean): string {
@@ -1276,12 +1392,39 @@ export function pingsMe(s: Pick<SbState, 'me' | 'dms' | 'guilds' | 'members'>, m
   return roles.some((r) => text.includes(`<@&${r}>`));
 }
 
-/** Show `<@id>`, `<#id>` and custom emoji as readable text. */
-export function readable(
+/**
+ * Whether a message mentions you: by name, @everyone/@here, or a role you have. Unlike
+ * `pingsMe` this counts your own messages too (a message pinging yourself is highlighted).
+ */
+export function mentionsYou(s: Pick<SbState, 'me' | 'members'>, m: Pick<SbMsg, 'content' | 'everyone' | 'roles'>, guildId?: string | null): boolean {
+  const me = s.me?.id;
+  const text = m.content ?? '';
+  if (!me || (!text && !m.everyone)) return false;
+  if (text.includes(`<@${me}>`) || text.includes(`<@!${me}>`)) return true;
+  if (m.everyone ?? /(^|[^\w`])@(everyone|here)\b/.test(text)) return true;
+  const roles = guildId ? s.members[guildId]?.[me]?.roles ?? [] : [];
+  return roles.some((r) => (m.roles ? m.roles.includes(r) : text.includes(`<@&${r}>`)));
+}
+
+/** A piece of message text: plain, or a mention (shown highlighted). */
+export interface TextPart {
+  text: string;
+  /** user / role / channel mention, or @everyone/@here. */
+  kind?: 'user' | 'role' | 'chan' | 'all';
+  id?: string;
+  /** A mention of you (or @everyone/@here). */
+  me?: boolean;
+}
+
+const TOKENS = /<@!?(\d+)>|<#(\d+)>|<@&(\d+)>|<t:(-?\d+)(?::[tTdDfFR])?>|<a?:(\w+):\d+>|@(everyone|here)\b/g;
+
+/** Message text in pieces, with `<@id>`, `<#id>`, `<@&id>`, times and custom emoji made readable. */
+export function readableParts(
   content: string,
-  s: Pick<SbState, 'dms' | 'guilds' | 'me'> & Partial<Pick<SbState, 'users'>>,
-  authors: SbUser[] = []
-): string {
+  s: Pick<SbState, 'dms' | 'guilds' | 'me'> & Partial<Pick<SbState, 'users' | 'members'>>,
+  authors: SbUser[] = [],
+  guildId?: string | null
+): TextPart[] {
   const users = new Map<string, SbUser>(Object.entries(s.users ?? {}));
   for (const u of authors) users.set(u.id, u);
   for (const d of s.dms) for (const u of d.recipients) users.set(u.id, u);
@@ -1292,15 +1435,79 @@ export function readable(
     for (const c of g.channels ?? []) if (c.name) chans.set(c.id, c.name);
     for (const r of g.roles ?? []) roles.set(r.id, r.name);
   }
-  return content
-    .replace(/<@!?(\d+)>/g, (_, id) => `@${users.has(id) ? userName(users.get(id)) : 'someone'}`)
-    .replace(/<#(\d+)>/g, (_, id) => `#${chans.get(id) ?? 'channel'}`)
-    .replace(/<@&(\d+)>/g, (_, id) => `@${roles.get(id) ?? 'role'}`)
-    .replace(/<t:(-?\d+)(?::[tTdDfFR])?>/g, (_, sec) => {
-      const d = new Date(Number(sec) * 1000);
-      return isNaN(d.getTime()) ? 'a time' : d.toLocaleString();
-    })
-    .replace(/<a?:(\w+):\d+>/g, ':$1:');
+  const me = s.me?.id;
+  const myRoles = guildId && me ? s.members?.[guildId]?.[me]?.roles ?? [] : [];
+  const out: TextPart[] = [];
+  const plain = (t: string) => {
+    if (!t) return;
+    const last = out[out.length - 1];
+    if (last && !last.kind) last.text += t;
+    else out.push({ text: t });
+  };
+  let at = 0;
+  TOKENS.lastIndex = 0;
+  for (let x = TOKENS.exec(content); x; x = TOKENS.exec(content)) {
+    // @everyone inside a word or code (`x@everyone`) stays text.
+    if (x[6] && x.index > 0 && /[\w`]/.test(content[x.index - 1])) continue;
+    plain(content.slice(at, x.index));
+    at = x.index + x[0].length;
+    if (x[1]) out.push({ text: `@${users.has(x[1]) ? userName(users.get(x[1])) : 'someone'}`, kind: 'user', id: x[1], me: x[1] === me });
+    else if (x[2]) out.push({ text: `#${chans.get(x[2]) ?? 'channel'}`, kind: 'chan', id: x[2] });
+    else if (x[3]) out.push({ text: `@${roles.get(x[3]) ?? 'role'}`, kind: 'role', id: x[3], me: myRoles.includes(x[3]) });
+    else if (x[4]) {
+      const d = new Date(Number(x[4]) * 1000);
+      plain(isNaN(d.getTime()) ? 'a time' : d.toLocaleString());
+    } else if (x[5]) plain(`:${x[5]}:`);
+    else out.push({ text: `@${x[6]}`, kind: 'all', me: true });
+  }
+  plain(content.slice(at));
+  return out;
+}
+
+/** Show `<@id>`, `<#id>` and custom emoji as readable text, without markdown (for previews and notifications). */
+export function readable(
+  content: string,
+  s: Pick<SbState, 'dms' | 'guilds' | 'me'> & Partial<Pick<SbState, 'users'>>,
+  authors: SbUser[] = []
+): string {
+  return readableParts(mdPlain(content), s, authors)
+    .map((p) => p.text)
+    .join('');
+}
+
+/** Channels with something unread, for the inbox: pings first, then the newest. */
+export interface InboxRow {
+  channel: SbChannel;
+  guild?: SbGuild;
+  unread: number;
+  mentions: number;
+}
+
+export function inboxUnread(s: Pick<SbState, 'guilds' | 'dms' | 'chans' | 'active' | 'hidden'>): InboxRow[] {
+  const rows: InboxRow[] = [];
+  const add = (c: SbChannel, guild?: SbGuild) => {
+    const x = s.chans[c.id];
+    if (!x?.unread || (c.id === s.active && !s.hidden)) return;
+    rows.push({ channel: c, guild, unread: x.unread, mentions: x.mentions ?? 0 });
+  };
+  for (const g of s.guilds) for (const c of g.channels ?? []) add(c, g);
+  for (const d of s.dms) add(d);
+  const newest = (r: InboxRow) => ackTarget(s, r.channel.id, r.channel) ?? '0';
+  return rows.sort((a, b) => (!!b.mentions !== !!a.mentions ? (b.mentions ? 1 : -1) : idCmp(newest(b), newest(a))));
+}
+
+/** The message to mark a channel read up to: the newest known there. */
+export function ackTarget(s: Pick<SbState, 'chans'>, channelId: string, c?: SbChannel): string | null {
+  let best = c?.last_message_id ?? null;
+  for (const m of s.chans[channelId]?.messages ?? []) if (m.id) best = newer(best, m.id);
+  return best;
+}
+
+/** Everything that pings you, across servers and DMs (the bell's badge). */
+export function totalMentions(s: Pick<SbState, 'chans'>): number {
+  let n = 0;
+  for (const c of Object.values(s.chans)) n += c.mentions ?? 0;
+  return n;
 }
 
 export type SbItem =
@@ -1309,7 +1516,7 @@ export type SbItem =
   | { t: 'group'; key: string; author: SbUser; own: boolean; msgs: SbMsg[] };
 
 /** Day separators, and runs by one author within 7 minutes. */
-export function sbTimeline(msgs: SbMsg[], now = Date.now(), newAfter: string | null = null): SbItem[] {
+export function sbTimeline(msgs: SbMsg[], now = Date.now(), newAfter: string | null = null, ping?: (m: SbMsg) => boolean): SbItem[] {
   const out: SbItem[] = [];
   let lastDay = '';
   let cur: Extract<SbItem, { t: 'group' }> | null = null;
@@ -1329,7 +1536,9 @@ export function sbTimeline(msgs: SbMsg[], now = Date.now(), newAfter: string | n
     }
     const prev = cur?.msgs[cur.msgs.length - 1];
     const plain = (x: SbMsg) => !x.kind || x.kind === 19 || x.kind === 20;
-    if (cur && prev && plain(m) && plain(prev) && !m.reply && cur.author.id === m.author.id && m.ts - prev.ts < 7 * 60000) {
+    // A message that mentions you gets its own (highlighted) group.
+    const alone = ping ? ping(m) || ping(prev ?? m) : false;
+    if (cur && prev && !alone && plain(m) && plain(prev) && !m.reply && cur.author.id === m.author.id && m.ts - prev.ts < 7 * 60000) {
       cur.msgs.push(m);
     } else {
       cur = { t: 'group', key: `g-${m.key}`, author: m.author, own: m.own, msgs: [m] };

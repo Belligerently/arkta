@@ -164,6 +164,9 @@ export function App() {
 
   const updateSettings = useCallback((next: Settings) => {
     // Keeping XMPP history on this computer: the backend's store follows the setting.
+    if (!previewMode && (next.previews ?? 'any') !== (settingsRef.current.previews ?? 'any')) {
+      sendCommand({ type: 'media_settings', any_site: (next.previews ?? 'any') === 'any' });
+    }
     if (!previewMode && (next.history ?? 'keep') !== (settingsRef.current.history ?? 'keep')) {
       sendCommand({ type: 'history_settings', keep: (next.history ?? 'keep') === 'keep' });
     }
@@ -218,6 +221,7 @@ export function App() {
       if (snap.settings) setSettings({ ...DEFAULT_SETTINGS, ...snap.settings });
       // Before any sign-in below, so saved history is there when it finishes.
       if (!snap.preview && snap.backend) sendCommand({ type: 'history_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.history ?? DEFAULT_SETTINGS.history) === 'keep' });
+      if (!snap.preview && snap.backend) sendCommand({ type: 'media_settings', any_site: ((snap.settings as Partial<Settings> | undefined)?.previews ?? 'any') === 'any' });
       if (snap.account) setSaved(snap.account, false);
       if (snap.sbAccount) setSbSaved(snap.sbAccount, false);
       if (Array.isArray(snap.collapsed)) setCollapsed(snap.collapsed);
@@ -250,7 +254,7 @@ export function App() {
         if (sbPv) sbDispatch({ t: 'replace', state: previewSbState(pv) });
         if (pv.includes('sbmenu')) setSbMenu(true);
         if (pv.includes('sbthreadshut')) setCollapsed(['t:31']);
-        if (pv.includes('settings')) setSettingsOpen(pv.includes('account') ? 'account' : 'appearance');
+        if (pv.includes('settings')) setSettingsOpen(pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : 'appearance');
         if (pv.includes('saved')) setSaved({ jid: 'mara@arkta.example', server: '', remember: true }, false);
         dispatch({ t: 'replace', state: previewState(snap.preview) });
         const m = /sheet(?:=([^,-]+))?/.exec(snap.preview);

@@ -267,6 +267,81 @@ pub fn is_snowflake(s: &str) -> bool {
 /// user chose this over leaving their GIFs as notes. Subdomains included.
 const GIF_HOSTS: [&str; 3] = ["tenor.com", "giphy.com", "klipy.com"];
 
+/// Load link-preview pictures from any public site (the user's choice in Settings).
+static MEDIA_ANY_SITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_media_any_site(on: bool) {
+    MEDIA_ANY_SITE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// An address on the public internet: not this machine, the local network, or a
+/// reserved range. Pictures from other sites are fetched only from these, so a
+/// message can't make Arkta knock on a router or another device on the network.
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, ..] = v.octets();
+            !(v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_broadcast()
+                || v.is_documentation()
+                || v.is_unspecified()
+                || v.is_multicast()
+                || a == 0
+                || a >= 240
+                || a == 100 && (64..128).contains(&b)
+                || a == 192 && b == 0
+                || a == 198 && (18..20).contains(&b))
+        }
+        IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let s0 = v.segments()[0];
+            !(v.is_loopback()
+                || v.is_unspecified()
+                || v.is_multicast()
+                || s0 & 0xfe00 == 0xfc00
+                || s0 & 0xffc0 == 0xfe80
+                || s0 == 0x2001 && v.segments()[1] == 0x0db8
+                || s0 == 0x64 && v.segments()[1] == 0xff9b)
+        }
+    }
+}
+
+/// Resolves names to public addresses only (see `is_public_ip`).
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 443)).await?.filter(|a| is_public_ip(a.ip())).collect();
+            if addrs.is_empty() {
+                return Err("no public address".into());
+            }
+            let addrs: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+/// A picture address on another site that may be fetched: https, a host name or
+/// a public IP address, the usual port.
+pub fn open_media_url(u: &str) -> bool {
+    let Some(url) = safe_url(u).and_then(|u| Url::parse(&u).ok()) else { return false };
+    if url.scheme() != "https" || url.port().is_some_and(|p| p != 443) {
+        return false;
+    }
+    let Some(host) = url.host_str() else { return false };
+    match host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>() {
+        Ok(ip) => is_public_ip(ip),
+        Err(_) => host.contains('.') && ![".local", ".internal", ".localhost", ".home.arpa", ".lan"].iter().any(|t| host.ends_with(t)),
+    }
+}
+
 pub fn safe_url(u: &str) -> Option<String> {
     if u.len() > 2000 {
         return None;
@@ -342,6 +417,8 @@ pub struct Rest {
     http: Client,
     /// For images from messages: never follows redirects (they could leave the instance).
     media: Option<Client>,
+    /// For link-preview pictures from other sites: public addresses only, no redirects.
+    media_open: Option<Client>,
     pub ep: Endpoints,
     /// Host name for messages.
     pub host: String,
@@ -415,7 +492,16 @@ impl Rest {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .ok();
-        Rest { http, media, ep, host, token: None }
+        let media_open = crate::tls::http_builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .https_only(true)
+            .dns_resolver(std::sync::Arc::new(PublicOnly))
+            .build()
+            .ok();
+        Rest { http, media, media_open, ep, host, token: None }
     }
 
     pub fn with_token(mut self, token: String) -> Self {
@@ -510,11 +596,10 @@ impl Rest {
         if status.is_success() { Ok(v) } else { Err(self.status_error(status, &v)) }
     }
 
-    /// Whether a message image may be fetched: from the instance (its address,
-    /// API or CDN, or a subdomain of one, such as its image proxy), or from the
-    /// GIF services Spacebar's GIF picker and link embeds use. Any other site
-    /// is never contacted.
-    pub fn media_allowed(&self, url: &str) -> bool {
+    /// Whether a message image comes from the instance (its address, API or CDN,
+    /// or a subdomain of one, such as its image proxy), or from the GIF services
+    /// Spacebar's GIF picker uses. These are fetched as they are.
+    pub fn media_trusted(&self, url: &str) -> bool {
         let Some(u) = safe_url(url).and_then(|u| Url::parse(&u).ok()) else { return false };
         let Some(h) = u.host_str().map(str::to_ascii_lowercase) else { return false };
         let under = |base: &str| {
@@ -530,6 +615,13 @@ impl Rest {
         own || GIF_HOSTS.iter().any(|g| under(g))
     }
 
+    /// Whether a message image may be fetched: a trusted one (above), or, when
+    /// the user allows it, one from any other site by https on a public address
+    /// (checked again for each address the name resolves to).
+    pub fn media_allowed(&self, url: &str) -> bool {
+        self.media_trusted(url) || MEDIA_ANY_SITE.load(std::sync::atomic::Ordering::Relaxed) && open_media_url(url)
+    }
+
     /// Fetch an image from the instance for a message (no token sent, no redirects).
     /// Where a custom emoji's image is (the CDN sniffs PNG/GIF itself).
     pub fn emoji_url(&self, id: &str) -> Option<String> {
@@ -540,7 +632,8 @@ impl Rest {
         if !self.media_allowed(url) {
             return None;
         }
-        let resp = self.media.as_ref()?.get(url).send().await.ok()?;
+        let client = if self.media_trusted(url) { self.media.as_ref()? } else { self.media_open.as_ref()? };
+        let resp = client.get(url).send().await.ok()?;
         if !resp.status().is_success() || resp.content_length().is_some_and(|n| n as usize > cap) {
             return None;
         }
@@ -597,7 +690,7 @@ impl Rest {
     }
 
     /// Fetch an avatar, guild icon or banner from the CDN.
-    /// `kind`: "avatars" | "icons" | "banners".
+    /// `kind`: "avatars" | "icons" | "banners" | "channel-icons".
     pub async fn image(&self, kind: &str, id: &str, hash: &str) -> Option<Vec<u8>> {
         if !is_snowflake(id) || !is_hash(hash) {
             return None;
@@ -717,6 +810,7 @@ pub fn channel_from(v: &Value, guild_id: Option<&str>) -> Option<SbChannel> {
             .unwrap_or_default(),
         archived: v.get("thread_metadata").and_then(|t| t.get("archived")).and_then(Value::as_bool).unwrap_or(false),
         owner_id: s(v, "owner_id").filter(|o| is_snowflake(o)),
+        icon: s(v, "icon").filter(|h| is_hash(h)),
         id,
     })
 }
@@ -1043,6 +1137,19 @@ pub fn message_from(v: &Value, me: Option<&str>) -> Option<SbMessage> {
     })
 }
 
+/// A profile's `mutual_guilds` (`[{id, nick}]`): the guild ids, at most 200.
+pub fn mutual_guilds(v: &Value) -> Vec<String> {
+    v.get("mutual_guilds")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|g| s(g, "id")).filter(|id| is_snowflake(id)).take(200).collect())
+        .unwrap_or_default()
+}
+
+/// The messages that mention you (`GET users/@me/mentions`): a bare list.
+pub fn mention_list(v: &Value, me: Option<&str>) -> Vec<SbMessage> {
+    v.as_array().map(|a| a.iter().take(100).filter_map(|m| message_from(m, me)).collect()).unwrap_or_default()
+}
+
 /// READY's `read_state`: `{entries: [...]}` (or a bare list on older servers).
 /// Each entry's `id` (or `channel_id`) is the channel.
 pub fn read_states_from(v: Option<&Value>) -> Vec<crate::ipc::SbReadState> {
@@ -1162,13 +1269,24 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
         .filter_map(|e| {
             let text = |k: &str| e.get(k).and_then(Value::as_str).filter(|t| !t.trim().is_empty());
             let sub = |k: &str, f: &str| e.get(k).and_then(|x| x.get(f)).and_then(Value::as_str).filter(|t| !t.trim().is_empty());
-            let picture = ["image", "thumbnail"].iter().find_map(|k| e.get(*k).filter(|m| m.is_object()));
+            let pic = |k: &str| e.get(k).filter(|m| m.is_object());
+            let pic_url = |m: &Value| s(m, "proxy_url").and_then(|u| safe_url(&u)).or_else(|| s(m, "url").and_then(|u| safe_url(&u)));
+            let dim = |m: &Value, k: &str| m.get(k).and_then(Value::as_u64).map(|n| n.min(10_000) as u32).filter(|n| *n > 0);
+            let kind = text("type").filter(|t| t.len() <= 16 && t.bytes().all(|b| b.is_ascii_lowercase())).map(str::to_string);
+            let video = kind.as_deref() == Some("video") || pic("video").is_some() && kind.as_deref() != Some("gifv");
+            let title = text("title").map(|t| clip(t, 256));
+            let description = text("description").map(|t| clip(t, 4000));
+            // The thumbnail is drawn large for pictures, videos and GIFs, and for a
+            // preview with no text; beside the text otherwise (an article's).
+            let thumb_big = matches!(kind.as_deref(), Some("image" | "gifv" | "video")) || video || title.is_none() && description.is_none();
+            let big = pic("image").or_else(|| pic("thumbnail").filter(|_| thumb_big));
+            let thumb = if big.is_none() || pic("image").is_some() && !thumb_big { pic("thumbnail").filter(|_| !thumb_big).and_then(pic_url) } else { None };
             let embed = SbEmbed {
                 color: e.get("color").and_then(Value::as_u64).map(|c| c.min(0xFF_FFFF) as u32),
                 author: sub("author", "name").map(|t| clip(t, 256)),
-                title: text("title").map(|t| clip(t, 256)),
+                title,
                 url: text("url").filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(|t| clip(t, 500)),
-                description: text("description").map(|t| clip(t, 4000)),
+                description,
                 fields: e
                     .get("fields")
                     .and_then(Value::as_array)
@@ -1186,9 +1304,13 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
                     .unwrap_or_default(),
                 footer: sub("footer", "text").map(|t| clip(t, 2048)),
                 media: ["image", "video", "thumbnail"].iter().any(|k| e.get(*k).is_some_and(Value::is_object)),
-                image: picture.and_then(|m| s(m, "proxy_url").and_then(|u| safe_url(&u)).or_else(|| s(m, "url").and_then(|u| safe_url(&u)))),
-                width: picture.and_then(|m| m.get("width")).and_then(Value::as_u64).map(|n| n.min(10_000) as u32).filter(|n| *n > 0),
-                height: picture.and_then(|m| m.get("height")).and_then(Value::as_u64).map(|n| n.min(10_000) as u32).filter(|n| *n > 0),
+                image: big.and_then(pic_url),
+                width: big.and_then(|m| dim(m, "width")),
+                height: big.and_then(|m| dim(m, "height")),
+                provider: sub("provider", "name").map(|t| clip(t, 256)),
+                thumb,
+                video,
+                kind,
             };
             let empty = embed.author.is_none()
                 && embed.title.is_none()
@@ -1196,6 +1318,7 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
                 && embed.fields.is_empty()
                 && embed.footer.is_none()
                 && embed.url.is_none()
+                && embed.provider.is_none()
                 && !embed.media;
             (!empty).then_some(embed)
         })
@@ -1205,6 +1328,72 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_sites_only_on_public_addresses() {
+        assert!(open_media_url("https://i.ytimg.com/vi/abc/hqdefault.jpg"));
+        assert!(open_media_url("https://93.184.215.14/a.png"));
+        for bad in [
+            "http://i.ytimg.com/a.jpg",
+            "https://i.ytimg.com:8443/a.jpg",
+            "https://192.168.1.1/a.png",
+            "https://10.0.0.8/a.png",
+            "https://127.0.0.1/a.png",
+            "https://169.254.169.254/latest",
+            "https://100.100.1.1/a.png",
+            "https://[::1]/a.png",
+            "https://[fd00::1]/a.png",
+            "https://[::ffff:192.168.0.1]/a.png",
+            "https://router/a.png",
+            "https://printer.local/a.png",
+            "https://u:p@example.com/a.png",
+        ] {
+            assert!(!open_media_url(bad), "{bad}");
+        }
+        assert!(is_public_ip("2606:4700::1".parse().unwrap()));
+        assert!(!is_public_ip("fe80::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn link_previews_place_their_pictures() {
+        let one = |e: Value| embeds_from(&json!({"embeds": [e]})).remove(0);
+        // An article: the thumbnail sits beside the text.
+        let e = one(json!({"type": "article", "title": "News", "description": "d", "url": "https://n.example/a",
+            "provider": {"name": "News Co"}, "thumbnail": {"url": "https://n.example/t.jpg", "width": 400, "height": 300}}));
+        assert_eq!((e.image, e.thumb.as_deref(), e.provider.as_deref(), e.video), (None, Some("https://n.example/t.jpg"), Some("News Co"), false));
+        // A video: the still is drawn large, and it's marked as a video.
+        let e = one(json!({"type": "video", "title": "Clip", "url": "https://www.youtube.com/watch?v=x", "provider": {"name": "YouTube"},
+            "thumbnail": {"url": "https://i.ytimg.com/vi/x/hq.jpg", "width": 480, "height": 360}, "video": {"url": "https://www.youtube.com/embed/x"}}));
+        assert_eq!((e.image.as_deref(), e.thumb, e.video, e.width), (Some("https://i.ytimg.com/vi/x/hq.jpg"), None, true, Some(480)));
+        // A picture link: large.
+        let e = one(json!({"type": "image", "url": "https://p.example/a.png", "thumbnail": {"url": "https://p.example/a.png"}}));
+        assert_eq!((e.image.as_deref(), e.kind.as_deref()), (Some("https://p.example/a.png"), Some("image")));
+        // Both: the image large, the thumbnail beside the text.
+        let e = one(json!({"type": "rich", "title": "T", "image": {"url": "https://p.example/big.png"}, "thumbnail": {"url": "https://p.example/small.png"}}));
+        assert_eq!((e.image.as_deref(), e.thumb.as_deref()), (Some("https://p.example/big.png"), Some("https://p.example/small.png")));
+        // A provider alone is still worth showing; an odd type is dropped.
+        let e = one(json!({"type": "Weird<Type>", "provider": {"name": "reddit"}}));
+        assert_eq!((e.kind, e.provider.as_deref()), (None, Some("reddit")));
+    }
+
+    #[test]
+    fn mutual_guilds_and_mentions_parse() {
+        let v = json!({"mutual_guilds": [{"id": "10", "nick": null}, {"id": "x"}, {"nick": "a"}]});
+        assert_eq!(mutual_guilds(&v), vec!["10".to_string()]);
+        assert!(mutual_guilds(&json!({})).is_empty());
+        let list = json!([{"id": "5", "channel_id": "7", "author": {"id": "1", "username": "a"}, "content": "<@2> hi", "timestamp": "2026-01-01T00:00:00Z"}, {"bad": true}]);
+        let m = mention_list(&list, Some("2"));
+        assert_eq!((m.len(), m[0].channel_id.as_str()), (1, "7"));
+        assert!(mention_list(&json!({"message": "x"}), None).is_empty());
+    }
+
+    #[test]
+    fn channel_icon_is_a_hash() {
+        let c = channel_from(&json!({"id": "8", "type": 0, "icon": "abc123"}), Some("1")).unwrap();
+        assert_eq!(c.icon.as_deref(), Some("abc123"));
+        let c = channel_from(&json!({"id": "8", "type": 0, "icon": "https://x/y.png"}), Some("1")).unwrap();
+        assert_eq!(c.icon, None);
+    }
 
     #[test]
     fn read_states_take_entries_or_a_bare_list() {
@@ -1280,7 +1469,7 @@ mod tests {
         assert_eq!(p.answers.iter().map(|a| (a.id.as_str(), a.count, a.me)).collect::<Vec<_>>(), [("1", 0, false), ("2", 3, true)]);
         let a = &m.attachments[0];
         assert_eq!((a.id.as_str(), a.width, a.content_type.as_deref()), ("7", Some(4), Some("image/png")));
-        assert_eq!(m.embeds[0].image.as_deref(), Some("https://cdn.example/proxy/t.png"));
+        assert_eq!(m.embeds[0].thumb.as_deref(), Some("https://cdn.example/proxy/t.png"), "beside the title");
         let r = relationship_from(&json!({"id": "3", "type": 2, "user": {"id": "3", "username": "x", "discriminator": "0420"}})).unwrap();
         assert_eq!((r.kind, r.user.unwrap().discriminator.as_deref()), (2, Some("0420")));
         assert!(relationship_from(&json!({"id": "3", "type": 5})).is_none());
@@ -1339,10 +1528,10 @@ mod tests {
         assert!(r.media_allowed("https://media1.tenor.com/m/abc/cat.gif"));
         assert!(r.media_allowed("https://media4.giphy.com/media/abc/giphy.gif"));
         assert!(r.media_allowed("https://static.klipy.com/x.gif"));
-        assert!(!r.media_allowed("https://nottenor.com/x.gif"));
-        assert!(!r.media_allowed("https://tenor.com.evil.example/x.gif"));
-        assert!(!r.media_allowed("https://evilspacebar.chat/x.png"));
-        assert!(!r.media_allowed("http://media.tenor.com/x.gif"), "never plain http");
+        assert!(!r.media_trusted("https://nottenor.com/x.gif"));
+        assert!(!r.media_trusted("https://tenor.com.evil.example/x.gif"));
+        assert!(!r.media_trusted("https://evilspacebar.chat/x.png"));
+        assert!(!r.media_trusted("http://media.tenor.com/x.gif"), "never plain http");
     }
 
     #[test]
@@ -1355,9 +1544,9 @@ mod tests {
         let r = Rest::new(http_client().unwrap(), ep, "chat.example".into());
         assert!(r.media_allowed("https://cdn.chat.example/attachments/1/2/a.png"));
         assert!(r.media_allowed("https://chat.example/x.png"));
-        assert!(!r.media_allowed("https://tracker.example/pixel.png"));
-        assert!(!r.media_allowed("http://cdn.chat.example/a.png"), "no plain http off this machine");
-        assert!(!r.media_allowed("https://cdn.chat.example.evil.example/a.png"));
+        assert!(!r.media_trusted("https://tracker.example/pixel.png"));
+        assert!(!r.media_trusted("http://cdn.chat.example/a.png"), "no plain http off this machine");
+        assert!(!r.media_trusted("https://cdn.chat.example.evil.example/a.png"));
     }
 
     #[test]

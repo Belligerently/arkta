@@ -158,6 +158,13 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
         | ("POST", "/api/v9/channels/10/typing")
         | ("POST", "/api/v9/users/@me/relationships") => respond(&mut s, "204 No Content", &Value::Null).await,
         ("POST", "/api/v9/invites/AbC-1") => respond(&mut s, "200 OK", &json!({"code": "AbC-1", "guild_id": "8", "guild": {"id": "8"}})).await,
+        ("GET", "/api/v9/users/@me/mentions?limit=25") => {
+            respond(&mut s, "200 OK", &json!([msg("320", "2", "<@1> look"), {"bad": true}])).await
+        }
+        ("POST", "/api/v9/read-states/ack-bulk") => respond(&mut s, "204 No Content", &Value::Null).await,
+        ("GET", "/api/v9/users/2/profile?with_mutual_guilds=true") => {
+            respond(&mut s, "200 OK", &json!({"user": {"id": "2", "username": "ana"}, "user_profile": {"bio": "hi"}, "mutual_guilds": [{"id": "8", "nick": null}]})).await
+        }
         ("POST", "/api/v9/channels/11/messages") => {
             respond(&mut s, "403 Forbidden", &json!({"message": "Missing Permissions", "code": 50013})).await
         }
@@ -574,6 +581,29 @@ async fn friends_reactions_files_and_more() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(m.find("WS", "3").as_deref(), Some("dnd"));
+
+    // The inbox: recent mentions, and marking several channels read at once.
+    h.tx.send(ui(Command::SbMentions { before: None })).await.unwrap();
+    let e = ev.until("mentions", |e| matches!(e, Event::SbMentions { .. })).await;
+    let Event::SbMentions { messages, error, before } = e else { unreachable!() };
+    assert_eq!((messages.len(), messages[0].id.as_str(), error, before), (1, "320", None, None));
+    h.tx.send(ui(Command::SbAckBulk {
+        read_states: vec![
+            crate::ipc::SbAckEntry { channel_id: "10".into(), message_id: "300".into() },
+            crate::ipc::SbAckEntry { channel_id: "x".into(), message_id: "1".into() },
+            crate::ipc::SbAckEntry { channel_id: "11".into(), message_id: "310".into() },
+        ],
+    }))
+    .await
+    .unwrap();
+    ev.until("acked", |e| matches!(e, Event::SbAck { channel_id, .. } if channel_id == "11")).await;
+    let bulk: Value = serde_json::from_str(&m.find("POST", "/api/v9/read-states/ack-bulk").unwrap()).unwrap();
+    assert_eq!(bulk["read_states"].as_array().map(Vec::len), Some(2), "a bad channel id is left out");
+    assert_eq!(bulk["read_states"][1], json!({"channel_id": "11", "message_id": "310", "read_state_type": 0}));
+    // Profiles ask for mutual servers.
+    h.tx.send(SbCmd::Profile { user_id: "2".into(), guild_id: None }).await.unwrap();
+    let e = ev.until("profile", |e| matches!(e, Event::SbProfile { .. })).await;
+    assert!(matches!(e, Event::SbProfile { ref mutual_guilds, .. } if mutual_guilds == &vec!["8".to_string()]), "{e:?}");
     assert!(m.find("PUT", "/api/v9/channels/10/messages/250/reactions/%F0%9F%91%8D/@me").is_some());
     assert!(m.find("POST", "/api/v9/channels/10/typing").is_some());
 

@@ -93,6 +93,46 @@ impl Ctx {
                     let _ = ctx.rest.post(&format!("channels/{channel_id}/messages/{message_id}/ack"), &json!({})).await;
                 });
             }
+            Command::SbAckBulk { read_states } => {
+                let entries: Vec<_> = read_states
+                    .into_iter()
+                    .filter(|e| is_snowflake(&e.channel_id) && is_snowflake(&e.message_id))
+                    .take(500)
+                    .collect();
+                if entries.is_empty() {
+                    return Next::Continue;
+                }
+                self.task("sb_ack", move |ctx| async move {
+                    for chunk in entries.chunks(100) {
+                        let body: Vec<_> = chunk.iter().map(|e| json!({ "channel_id": e.channel_id, "message_id": e.message_id, "read_state_type": 0 })).collect();
+                        ctx.rest.post("read-states/ack-bulk", &json!({ "read_states": body })).await?;
+                    }
+                    for e in entries {
+                        ctx.emit(Event::SbAck { channel_id: e.channel_id, message_id: e.message_id });
+                    }
+                    Ok(())
+                });
+            }
+            Command::SbMentions { before } => {
+                if before.as_deref().is_some_and(|b| !is_snowflake(b)) {
+                    return Next::Continue;
+                }
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    let mut q = vec![("limit", "25".to_string())];
+                    if let Some(b) = &before {
+                        q.push(("before", b.clone()));
+                    }
+                    let (messages, error) = match ctx.rest.get("users/@me/mentions", &q).await {
+                        Ok(v) => (api::mention_list(&v, ctx.me().as_deref()), None),
+                        Err(e) => (vec![], Some(e.message)),
+                    };
+                    for m in &messages {
+                        ctx.want_image("u", &m.author.id, m.author.avatar.as_deref());
+                    }
+                    ctx.emit(Event::SbMentions { before, messages, error });
+                });
+            }
             Command::SbPins { channel_id } => {
                 if !is_snowflake(&channel_id) {
                     return Next::Continue;
@@ -530,6 +570,13 @@ impl Ctx {
 
     /// Fetch a message image from the instance once per key (`m:…`).
     fn want_media(&self, key: String, url: String) {
+        // A channel's icon: key `ci:<channel id>`, url `chicon:<hash>`.
+        if let Some(id) = key.strip_prefix("ci:") {
+            if let Some(hash) = url.strip_prefix("chicon:").filter(|_| is_snowflake(id)) {
+                self.want_image("ci", id, Some(hash));
+            }
+            return;
+        }
         // Custom emoji: the UI asks with key `e:<id>` and url `emoji:<id>`, and
         // the address is built here from the instance's CDN.
         let url = match (key.strip_prefix("e:"), url.strip_prefix("emoji:")) {

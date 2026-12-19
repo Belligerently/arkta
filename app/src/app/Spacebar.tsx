@@ -59,6 +59,13 @@ import {
   memberName,
   memberRoles,
   readable,
+  readableParts,
+  memberPerms,
+  mentionsYou,
+  ackTarget,
+  totalMentions,
+  type InboxRow,
+  type TextPart,
   relationshipWith,
   roleColor,
   sbTimeline,
@@ -82,6 +89,8 @@ import {
 } from './sbmodel';
 import { ChannelSheet, ConfirmSheet, JoinSheet, NameSheet, RoleEditor, RolePicker, SheetFrame } from './SbSheets';
 import { FriendsPage } from './SbFriends';
+import { InboxPanel } from './SbInbox';
+import { inlinePlain, mayHaveMarkdown, parseMd, type Block, type Inline } from './markdown';
 
 const STATE_LABEL: Record<ConnState, string> = {
   disconnected: 'Offline',
@@ -243,9 +252,12 @@ function ChanRow({
   thread,
   badge,
   threads,
+  img,
 }: {
   label: string;
   icon?: 'hash' | 'info' | 'thread' | 'users';
+  /** The channel's own icon (an image), in place of the # icon. */
+  img?: string | null;
   avatar?: { id: string; src?: string | null };
   active: boolean;
   unread: number;
@@ -273,6 +285,8 @@ function ChanRow({
     >
       {avatar ? (
         <Avatar id={avatar.id} label={label} src={avatar.src} size={24} ring={active ? p.rowActive : undefined} />
+      ) : img ? (
+        <image src={img} mode="aspectFill" className={`SbChanIcon ${active || unread ? '' : 'SbChanIcon-quiet'}`} />
       ) : (
         <Icon name={icon ?? 'hash'} color={active || unread ? p.text : p.text3} size={15} />
       )}
@@ -296,6 +310,8 @@ function ChanRow({
         <view className={`Count ${mo('enter-badge')}`}>
           <text className="CountText">{count > 99 ? '99+' : count}</text>
         </view>
+      ) : unread && !active ? (
+        <view className={`SbUnreadDot ${mo('enter-badge')}`} />
       ) : null}
     </view>
   );
@@ -343,10 +359,17 @@ function ChannelPane({
   onCreateChannel,
   collapsed,
   onToggleCollapsed,
+  onMedia,
+  inboxOpen,
+  onInbox,
 }: {
   s: SbState;
   width: number;
   menuOpen: boolean;
+  /** Ask the backend for an image (channel icons). */
+  onMedia: (key: string, url: string) => void;
+  inboxOpen: boolean;
+  onInbox: () => void;
   guildMenuOpen: boolean;
   onOpen: (id: string) => void;
   onMenu: () => void;
@@ -366,6 +389,13 @@ function ChannelPane({
   const groups = useMemo(() => (guild ? channelGroups(guild, s) : []), [guild, s.members, s.me]);
   const shutSet = useMemo(() => new Set(collapsed), [collapsed]);
   const dot = s.conn === 'online' ? p.ok : s.conn === 'disconnected' ? p.text3 : p.away;
+  const bell = useHover();
+  const pings = totalMentions(s);
+  // Channel icons: fetched when their server is opened (the backend skips ones it has).
+  useEffect(() => {
+    for (const c of guild?.channels ?? []) if (c.icon) onMedia(`ci:${c.id}`, `chicon:${c.icon}`);
+  }, [guild?.id, guild?.channels]);
+  const unreadHere = (id: string) => (s.chans[id]?.unread ?? 0) > 0 && id !== s.active;
   let i = 0;
   return (
     <view className="Sidebar SbSide" style={{ width: `${width}px` }}>
@@ -407,6 +437,7 @@ function ChannelPane({
                   {g.category ? (
                     <view className="SectionHead">
                       <view className="SectionToggle" bindtap={() => onToggleCollapsed(`c:${key}`)}>
+                        {s.images[`ci:${g.category.id}`] ? <image src={s.images[`ci:${g.category.id}`]} mode="aspectFill" className="SbCatIcon" /> : null}
                         <text className="SectionTitle L1" text-maxline="1">
                           {(g.category.name ?? '').toUpperCase()}
                         </text>
@@ -414,6 +445,9 @@ function ChannelPane({
                           <Icon name="chevronDown" color={p.text3} size={11} />
                         </view>
                       </view>
+                      {g.channels.some((c) => unreadHere(c.id) || threadsOf(guild, c.id).some((t) => unreadHere(t.id))) ? (
+                        <view className={`SbUnreadDot SbCatDot ${mo('enter-badge')}`} />
+                      ) : null}
                       {manage ? (
                         <view className="SectionAdd" bindtap={() => onChannelSettings(g.category!)}>
                           <Icon name="settings" color={p.text3} size={11} />
@@ -441,6 +475,7 @@ function ChannelPane({
                           <ChanRow
                             label={c.name ?? 'channel'}
                             icon={c.kind === 5 ? 'info' : 'hash'}
+                            img={c.icon ? s.images[`ci:${c.id}`] : null}
                             active={s.active === c.id}
                             unread={(s.chans[c.id]?.unread ?? 0) + hiddenUnread}
                             badge={(s.chans[c.id]?.mentions ?? 0) + hiddenPings}
@@ -454,6 +489,7 @@ function ChannelPane({
                               key={t.id}
                               label={t.name ?? 'thread'}
                               icon="thread"
+                              img={t.icon ? s.images[`ci:${t.id}`] : null}
                               thread
                               active={s.active === t.id}
                               unread={s.chans[t.id]?.unread ?? 0}
@@ -505,6 +541,20 @@ function ChannelPane({
             </text>
           </view>
         </view>
+        <view
+          {...bell.bind}
+          className={`SbBell ${bell.hover || inboxOpen ? 'SbBell-on' : ''} ${bell.pressed ? 'Pressed-icon' : ''}`}
+          catchtap={onInbox}
+          accessibility-element
+          accessibility-label={pings ? `Inbox, ${pings} mentions` : 'Inbox'}
+        >
+          <Icon name="bell" color={bell.hover || inboxOpen ? p.text : p.text2} size={17} />
+          {pings ? (
+            <view className={`SbBellCount ${mo('enter-badge')}`}>
+              <text className="SbBellCountText">{pings > 99 ? '99+' : pings}</text>
+            </view>
+          ) : null}
+        </view>
         <Icon name="chevronUpDown" color={p.text3} size={14} />
       </view>
     </view>
@@ -554,6 +604,12 @@ interface MsgCtx {
   canReactExisting: boolean;
   editing: string | null;
   render: (t: string) => string;
+  /** Message text with mentions highlighted (tap a person to see their profile). */
+  rich: (t: string) => any;
+  /** Open a link; `masked` when its text hides where it goes, which is asked first. */
+  onLink: (url: string, masked: boolean) => void;
+  /** Whether a message mentions you (its group is highlighted). */
+  ping: (m: SbMsg) => boolean;
   onReply: (m: SbMsg) => void;
   onEdit: (m: SbMsg) => void;
   onDelete: (m: SbMsg) => void;
@@ -645,7 +701,26 @@ function EmojiPicker({ s, guild, media, onPick, onClose }: { s: SbState; guild?:
 }
 
 /** An image the backend fetches from the instance (attachment or embed). */
-function MediaImage({ ctx, k, url, w, h, name, open }: { ctx: MsgCtx; k: string; url: string; w?: number | null; h?: number | null; name?: string; open?: string | null }) {
+function MediaImage({
+  ctx,
+  k,
+  url,
+  w,
+  h,
+  name,
+  open,
+  play,
+}: {
+  ctx: MsgCtx;
+  k: string;
+  url: string;
+  w?: number | null;
+  h?: number | null;
+  name?: string;
+  open?: string | null;
+  /** A video's still: a play button on top, and a tap opens `open`. */
+  play?: boolean;
+}) {
   const p = usePalette();
   const data = ctx.s.images[k];
   // Also asks again if the image was dropped to save memory while this stayed on screen.
@@ -669,7 +744,7 @@ function MediaImage({ ctx, k, url, w, h, name, open }: { ctx: MsgCtx; k: string;
     <view
       className="SbMedia"
       style={{ width: `${bw}px`, height: `${bh}px` }}
-      bindtap={data && viewerReady() ? () => viewImage({ src: data, url: open ?? url, name }) : open ? () => openUrl(open) : undefined}
+      bindtap={play && open ? () => openUrl(open) : data && viewerReady() ? () => viewImage({ src: data, url: open ?? url, name }) : open ? () => openUrl(open) : undefined}
     >
       {data ? (
         <image src={data} mode="aspectFill" className={`SbMediaImg ${mo('enter-fade')}`} />
@@ -683,51 +758,90 @@ function MediaImage({ ctx, k, url, w, h, name, open }: { ctx: MsgCtx; k: string;
           <Spinner size={12} />
         </view>
       )}
+      {play ? (
+        <view className="SbPlay">
+          <Icon name="play" color="#ffffff" size={22} />
+        </view>
+      ) : null}
     </view>
   );
 }
 
 function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
   const p = usePalette();
-  const render = ctx.render;
-  if (imageOnly(e)) {
-    const host = e.url ? e.url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0] : undefined;
-    return <MediaImage ctx={ctx} k={k} url={e.image!} w={e.width} h={e.height} name={host} open={e.url ?? e.image} />;
+  const host = e.url ? e.url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0] : undefined;
+  if (imageOnly(e) && !e.provider) {
+    return <MediaImage ctx={ctx} k={k} url={e.image!} w={e.width} h={e.height} name={host} open={e.url ?? e.image} play={e.video && !!e.url} />;
   }
+  const blocked = e.media && !e.image && !e.thumb;
+  const side = e.thumb ? <SideThumb ctx={ctx} k={`${k}:t`} url={e.thumb} open={e.url} /> : null;
   return (
-    <view className="SbEmbed" style={{ borderLeftColor: e.color ? hex(e.color) : p.text3 }}>
-      {e.author ? (
-        <text className="SbEmbedAuthor L1" text-maxline="1">
-          {e.author}
-        </text>
-      ) : null}
-      {e.title ? (
-        <text className={`SbEmbedTitle ${e.url ? 'SbEmbedTitle-link' : ''}`} bindtap={e.url ? () => openUrl(e.url!) : undefined}>
-          {render(e.title)}
-        </text>
-      ) : null}
-      {e.url && !e.title && !e.description ? (
-        <text className="SbEmbedUrl" text-maxline="2" bindtap={() => openUrl(e.url!)}>
-          {e.url}
-        </text>
-      ) : null}
-      {e.description ? <text className="SbEmbedText">{render(e.description)}</text> : null}
-      {e.fields.map((f, i) => (
-        <view key={i} className="SbEmbedField">
-          <text className="SbEmbedFieldName">{render(f.name)}</text>
-          <text className="SbEmbedText">{render(f.value)}</text>
+    <view className={`SbEmbed ${e.video ? 'SbEmbed-video' : ''}`} style={{ borderLeftColor: e.color ? hex(e.color) : p.text3 }}>
+      <view className="SbEmbedRow">
+        <view className="SbEmbedBody">
+          {e.provider ? (
+            <text className="SbEmbedProvider L1" text-maxline="1">
+              {e.provider}
+            </text>
+          ) : null}
+          {e.author ? (
+            <text className="SbEmbedAuthor L1" text-maxline="1">
+              {e.author}
+            </text>
+          ) : null}
+          {e.title ? (
+            <text className={`SbEmbedTitle ${e.url ? 'SbEmbedTitle-link' : ''}`} bindtap={e.url ? () => openUrl(e.url!) : undefined}>
+              {e.url ? ctx.render(e.title) : inlineNodes(mdLine(e.title), ctx)}
+            </text>
+          ) : null}
+          {e.url && !e.title && !e.description ? (
+            <text className="SbEmbedUrl" text-maxline="2" bindtap={() => openUrl(e.url!)}>
+              {e.url}
+            </text>
+          ) : null}
+          {e.description ? <Md text={e.description} ctx={ctx} cls="SbEmbedText" /> : null}
+          {e.fields.map((f, i) => (
+            <view key={i} className="SbEmbedField">
+              <text className="SbEmbedFieldName">{ctx.render(f.name)}</text>
+              <Md text={f.value} ctx={ctx} cls="SbEmbedText" />
+            </view>
+          ))}
         </view>
-      ))}
+        {side}
+      </view>
       {e.image ? (
-        <MediaImage ctx={ctx} k={k} url={e.image} w={e.width} h={e.height} open={e.url ?? e.image} />
-      ) : e.media ? (
-        <text className="SbEmbedNote">Image or video from another site (Arkta only loads images from {ctx.s.instance} and GIF services)</text>
+        <view className="SbEmbedMedia">
+          <MediaImage ctx={ctx} k={k} url={e.image} w={e.width} h={e.height} name={host} open={e.url ?? e.image} play={e.video && !!e.url} />
+        </view>
+      ) : blocked ? (
+        <text className="SbEmbedNote">{e.video ? 'Video' : 'Picture'} from another site. Arkta loads these only from {ctx.s.instance} and GIF services; Settings › Privacy & security can allow any site.</text>
       ) : null}
       {e.footer ? (
         <text className="SbEmbedFoot" text-maxline="2">
           {e.footer}
         </text>
       ) : null}
+    </view>
+  );
+}
+
+/** One line of markdown (an embed's title): its inline spans. */
+function mdLine(t: string): Inline[] {
+  const b = mayHaveMarkdown(t) ? parseMd(t) : [];
+  return b.length === 1 && b[0].t === 'p' ? b[0].kids : [{ t: 'text', text: t }];
+}
+
+/** A link preview's small picture, beside its text. */
+function SideThumb({ ctx, k, url, open }: { ctx: MsgCtx; k: string; url: string; open?: string | null }) {
+  const data = ctx.s.images[k];
+  const missing = data === undefined;
+  useEffect(() => {
+    if (missing) ctx.media(k, url);
+  }, [k, missing]);
+  if (data === '') return null;
+  return (
+    <view className="SbEmbedThumb" bindtap={open ? () => openUrl(open) : undefined}>
+      {data ? <image src={data} mode="aspectFill" className={`SbEmbedThumbImg ${mo('enter-fade')}`} /> : null}
     </view>
   );
 }
@@ -803,6 +917,127 @@ function Reactions({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
   );
 }
 
+/** Text pieces as inline text: mentions get their own colour; tapping a person opens them. */
+function richNodes(parts: TextPart[], onUser?: (id: string) => void): any {
+  if (!parts.some((x) => x.kind)) return parts.map((x) => x.text).join('');
+  return parts.map((x, i) =>
+    x.kind && x.kind !== 'chan' ? (
+      <text key={i} className={`SbMentionTag`} bindtap={x.kind === 'user' && onUser ? () => onUser(x.id!) : undefined}>
+        {x.text}
+      </text>
+    ) : x.kind === 'chan' ? (
+      <text key={i} className="SbMentionTag SbMentionTag-chan">
+        {x.text}
+      </text>
+    ) : (
+      x.text
+    )
+  );
+}
+
+/** Code's typeface: Menlo on the Mac; Android has none by that name. */
+const MONO = { fontFamily: IS_MOBILE ? 'monospace' : 'Menlo' };
+
+/** A spoiler: hidden until tapped. */
+function Spoiler({ plain, children }: { plain: string; children: any }) {
+  const [open, setOpen] = useState(false);
+  return open ? (
+    <text className="SbSpoiler SbSpoiler-open">{children}</text>
+  ) : (
+    <text className="SbSpoiler" accessibility-label="Spoiler, tap to show" bindtap={() => setOpen(true)}>
+      {plain}
+    </text>
+  );
+}
+
+/** Inline markdown as nested text; plain runs go through `leaf` (mentions, emoji). */
+function inlineNodes(kids: Inline[], ctx: MsgCtx, k = ''): any[] {
+  return kids.map((n, i) => {
+    const key = `${k}${i}`;
+    if (n.t === 'text') return ctx.rich(n.text);
+    if (n.t === 'code')
+      return (
+        <text key={key} className="SbCode" style={MONO}>
+          {n.text}
+        </text>
+      );
+    if (n.t === 'link') {
+      const shown = inlinePlain(n.kids);
+      const masked = shown.trim().replace(/\/$/, '') !== n.url.replace(/\/$/, '');
+      return (
+        <text key={key} className="SbLink" bindtap={() => ctx.onLink(n.url, masked)}>
+          {inlineNodes(n.kids, ctx, `${key}.`)}
+        </text>
+      );
+    }
+    if (n.t === 'spoiler')
+      return (
+        <Spoiler key={key} plain={ctx.render(inlinePlain(n.kids))}>
+          {inlineNodes(n.kids, ctx, `${key}.`)}
+        </Spoiler>
+      );
+    return (
+      <text key={key} className={`SbMd-${n.t}`}>
+        {inlineNodes(n.kids, ctx, `${key}.`)}
+      </text>
+    );
+  });
+}
+
+function MdBlocks({ blocks, ctx, cls }: { blocks: Block[]; ctx: MsgCtx; cls: string }) {
+  return (
+    <>
+      {blocks.map((b, i) => {
+        if (b.t === 'p') return <text key={i} className={cls}>{inlineNodes(b.kids, ctx)}</text>;
+        if (b.t === 'h') return <text key={i} className={`${cls} SbH SbH${b.level}`}>{inlineNodes(b.kids, ctx)}</text>;
+        if (b.t === 'sub') return <text key={i} className={`${cls} SbSub`}>{inlineNodes(b.kids, ctx)}</text>;
+        if (b.t === 'code')
+          return (
+            <view key={i} className="SbCodeBlock">
+              {b.lang ? (
+                <text className="SbCodeLang" style={MONO}>
+                  {b.lang}
+                </text>
+              ) : null}
+              <text className="SbCodeBlockText" style={MONO}>
+                {b.text}
+              </text>
+            </view>
+          );
+        if (b.t === 'quote')
+          return (
+            <view key={i} className="SbQuote">
+              <MdBlocks blocks={b.blocks} ctx={ctx} cls={cls} />
+            </view>
+          );
+        return (
+          <view key={i} className="SbList">
+            {b.items.map((x, j) => (
+              <view key={j} className="SbLi" style={{ paddingLeft: `${x.depth * 18}px` }}>
+                <text className={`${cls} SbLiMark`}>{x.mark}</text>
+                <text className={`${cls} SbLiText`}>{inlineNodes(x.kids, ctx)}</text>
+              </view>
+            ))}
+          </view>
+        );
+      })}
+    </>
+  );
+}
+
+/** Message (or embed) text with Spacebar's markdown. */
+function Md({ text, ctx, cls }: { text: string; ctx: MsgCtx; cls: string }) {
+  const blocks = useMemo(() => (mayHaveMarkdown(text) ? parseMd(text) : null), [text]);
+  if (!blocks) return <text className={cls}>{ctx.rich(text)}</text>;
+  if (!blocks.length) return null;
+  if (blocks.length === 1 && blocks[0].t === 'p') return <text className={cls}>{inlineNodes(blocks[0].kids, ctx)}</text>;
+  return (
+    <view className="SbMd">
+      <MdBlocks blocks={blocks} ctx={ctx} cls={cls} />
+    </view>
+  );
+}
+
 function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
   const p = usePalette();
   const fresh = useRef(Date.now() - m.ts < FRESH_MS).current;
@@ -811,7 +1046,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
   const embeds = m.embeds ?? [];
   // Only custom emoji: shown large, as images.
   const jumbo = m.content && !m.attachments.length ? emojiOnly(m.content) : null;
-  const text = m.content && !jumbo && !linkShownAsImage(m.content, embeds) ? ctx.render(m.content) : '';
+  const text = m.content && !jumbo && !linkShownAsImage(m.content, embeds) ? m.content : '';
   const stickers = m.stickers ?? [];
   const empty = !text && !jumbo && !embeds.length && !stickers.length && !m.poll && !m.attachments.length;
   const live = m.status === 'sent' && !!m.id;
@@ -836,7 +1071,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
           <text className="SbFwdText">Forwarded</text>
         </view>
       ) : null}
-      {text ? <text className={`SbText ${m.status === 'failed' ? 'SbText-failed' : ''} ${m.forwarded ? 'SbText-fwd' : ''}`}>{text}</text> : null}
+      {text ? <Md text={text} ctx={ctx} cls={`SbText ${m.status === 'failed' ? 'SbText-failed' : ''} ${m.forwarded ? 'SbText-fwd' : ''}`} /> : null}
       {jumbo ? (
         <view className="SbJumbo">
           {jumbo.map((e, i) => (
@@ -954,7 +1189,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
   const replyName = reply?.author ? memberName(s, guild?.id, reply.author) : null;
   const replyColor = reply?.author && guild ? roleColor(guild, s.members[guild.id]?.[reply.author.id]) : null;
   return (
-    <view {...groupClaimProps(ctx.claim, first.key, ctx.canWrite)} className="SbGroup">
+    <view {...groupClaimProps(ctx.claim, first.key, ctx.canWrite)} className={`SbGroup ${ctx.ping(first) ? 'SbGroup-ping' : ''}`}>
       {reply ? (
         <view className="SbReply" bindtap={reply.id ? () => ctx.onJump(reply.id!) : undefined} accessibility-element accessibility-label="Show the message this replies to">
           <view className="SbReplyHook" />
@@ -1143,6 +1378,7 @@ function SbConvo({
   act,
   preview,
   onAskDelete,
+  onAskLink,
   onAskThread,
   onBack,
   claim,
@@ -1166,6 +1402,8 @@ function SbConvo({
   /** The design preview's flags ('' when live). */
   preview: string;
   onAskDelete: (channelId: string, m: SbMsg) => void;
+  /** A link whose text hides where it goes: ask before opening it. */
+  onAskLink: (url: string) => void;
   onAskThread: (channelId: string, m: SbMsg) => void;
 }) {
   const p = usePalette();
@@ -1173,9 +1411,13 @@ function SbConvo({
   const guild = info.guild;
   const ch = s.chans[id];
   const msgs = ch?.messages ?? [];
-  const items = useMemo(() => sbTimeline(msgs, Date.now(), ch?.newAfter ?? null), [msgs, ch?.newAfter]);
+  const myRoles = guild && s.me ? s.members[guild.id]?.[s.me.id]?.roles : undefined;
+  const ping = (m: SbMsg) => mentionsYou(s, m, guild?.id);
+  const items = useMemo(() => sbTimeline(msgs, Date.now(), ch?.newAfter ?? null, ping), [msgs, ch?.newAfter, s.me?.id, myRoles]);
   const authors = useMemo(() => msgs.map((m) => m.author), [msgs]);
   const render = (t: string) => readable(t, s, authors);
+  const rich = (t: string) => richNodes(readableParts(t, s, authors, guild?.id), onProfile);
+  const onLink = (url: string, masked: boolean) => (masked ? onAskLink(url) : openUrl(url));
   const dm = info.kind === 1 || info.kind === 3;
   const thread = isThread(info.kind);
   const title = info.title;
@@ -1242,6 +1484,9 @@ function SbConvo({
     setHeld(key);
   }
   const ctx: MsgCtx = {
+    rich,
+    onLink,
+    ping,
     claim,
     held,
     onHold: hold,
@@ -1874,10 +2119,13 @@ function ProfileCard({
   command,
   onConfirm,
   onModerate,
+  onGuild,
 }: {
   s: SbState;
   exiting: boolean;
   onClose: () => void;
+  /** Open a mutual server. */
+  onGuild: (guildId: string) => void;
   onMessage: (userId: string) => void;
   command: (c: Command) => void;
   onConfirm: (what: 'remove' | 'block', r: SbRelationship) => void;
@@ -1885,6 +2133,8 @@ function ProfileCard({
 }) {
   const p = usePalette();
   const [picker, setPicker] = useState(false);
+  const [permsOpen, setPermsOpen] = useState(false);
+  const [allMutual, setAllMutual] = useState(false);
   const pr = s.profile;
   const last = useRef(pr);
   if (pr) last.current = pr;
@@ -1913,6 +2163,9 @@ function ProfileCard({
   const outranks = !!guild && !!member && !isMe && guild.owner_id !== cur.userId && top > theirTop;
   const mayKick = outranks && can(s, guild!, null, P.KICK_MEMBERS);
   const mayBan = outranks && can(s, guild!, null, P.BAN_MEMBERS);
+  const perms = guild && member ? memberPerms(guild, cur.userId, member.roles) : null;
+  const mutual = isMe ? [] : (d?.mutual_guilds ?? []).map((id) => s.guilds.find((g) => g.id === id)).filter((g): g is SbGuild => !!g);
+  const mutualShown = allMutual ? mutual : mutual.slice(0, 4);
   return (
     <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
       <view className={`SbProfile ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
@@ -1998,6 +2251,54 @@ function ProfileCard({
                     command({ type: 'sb_member_role', guild_id: guild!.id, user_id: cur.userId, role_id: r.id, add: true });
                   }}
                 />
+              ) : null}
+            </view>
+          ) : null}
+          {perms && guild ? (
+            <view className="SbProfileSec">
+              <view className="SbPermHead" bindtap={perms.all === 'owner' ? undefined : () => setPermsOpen((v) => !v)}>
+                <Icon name="key" color={p.text3} size={13} />
+                <text className="SbPermText L1" text-maxline="1">
+                  {perms.all === 'owner'
+                    ? `Owns ${guild.name}: every permission`
+                    : perms.all === 'admin'
+                      ? `Administrator in ${guild.name}`
+                      : `${perms.names.length === 1 ? '1 permission' : `${perms.names.length} permissions`} in ${guild.name}`}
+                </text>
+                {perms.all === 'owner' || !perms.names.length ? null : (
+                  <view className={`SectionChevron ${permsOpen ? '' : 'SectionChevron-closed'}`}>
+                    <Icon name="chevronDown" color={p.text3} size={12} />
+                  </view>
+                )}
+              </view>
+              {permsOpen && perms.names.length ? (
+                <view className={`SbRoles SbPermList ${mo('enter-fade')}`}>
+                  {perms.names.map((n) => (
+                    <view key={n} className="SbRoleChip SbPermChip">
+                      <text className="SbRoleName SbPermName">{n}</text>
+                    </view>
+                  ))}
+                </view>
+              ) : null}
+              {permsOpen ? <text className="SetHint SbPermHint">From their roles. A channel can add or take away some of these.</text> : null}
+            </view>
+          ) : null}
+          {mutual.length ? (
+            <view className="SbProfileSec">
+              <text className="SbProfileLabel">{`MUTUAL SERVERS · ${mutual.length}`}</text>
+              {mutualShown.map((g) => (
+                <view key={g.id} className="SbMutual" bindtap={() => onGuild(g.id)}>
+                  <Avatar id={g.id} label={g.name} src={s.images[`g:${g.id}`]} size={24} room />
+                  <text className="SbMutualName L1" text-maxline="1">
+                    {g.name}
+                  </text>
+                  <Icon name="chevronRight" color={p.text3} size={12} />
+                </view>
+              ))}
+              {mutual.length > mutualShown.length ? (
+                <text className="SbFailedAct SbMutualMore" bindtap={() => setAllMutual(true)}>
+                  {`Show all ${mutual.length}`}
+                </text>
               ) : null}
             </view>
           ) : null}
@@ -2497,6 +2798,15 @@ export function SbShell({
   const leaveGuild = s.guilds.find((g) => g.id === lastLeave.current);
 
   // Add a server (join / create), channel settings, confirmations, thread names.
+  // The inbox (bell): unread channels and recent mentions.
+  const [inbox, setInbox] = useState(preview.includes('sbinbox'));
+  const inboxP = usePresence(inbox, 280);
+  useEffect(() => {
+    if (inbox) return;
+    // Forget the mentions once it has closed (they're fetched fresh next time).
+    const t = setTimeout(() => act({ t: 'mentions', close: true }), 400);
+    return () => clearTimeout(t);
+  }, [inbox]);
   const [join, setJoin] = useState(preview.includes('sbjoin'));
   const joinP = usePresence(join);
   type ChanSheet = { guildId: string; channel: SbChannel | null; parentId: string | null };
@@ -2516,7 +2826,8 @@ export function SbShell({
     | { kind: 'role'; guildId: string; r: SbRole }
     | { kind: 'remove' | 'block'; r: SbRelationship }
     | { kind: 'kick' | 'ban'; guildId: string; user: SbUser }
-    | { kind: 'guild'; g: SbGuild };
+    | { kind: 'guild'; g: SbGuild }
+    | { kind: 'link'; url: string };
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   // Ban: days of their messages to delete. Deleting a server: its name, typed.
   const [banDays, setBanDays] = useState<'0' | '1' | '7'>('0');
@@ -2573,6 +2884,8 @@ export function SbShell({
       command({ type: 'sb_delete_guild', guild_id: c.g.id });
       setServer(null);
       fakeEvent({ type: 'sb_guild_removed', guild_id: c.g.id });
+    } else if (c.kind === 'link') {
+      openUrl(c.url);
     } else if (c.kind === 'remove') {
       command({ type: 'sb_remove_relationship', user_id: c.r.id });
     } else if (c.kind === 'block') {
@@ -2580,10 +2893,14 @@ export function SbShell({
       act({ t: 'closeProfile' });
     }
   };
-  const confirmText = (c: Confirm): { title: string; body: string; action: string; icon: 'trash' | 'ban' | 'x' } => {
+  const confirmText = (c: Confirm): { title: string; body: string; action: string; icon?: 'trash' | 'ban' | 'x' } => {
     if (c.kind === 'msg') return { title: 'Delete message?', body: c.m.content ? `“${readable(c.m.content, s).slice(0, 160)}” will be deleted for everyone.` : 'This message will be deleted for everyone.', action: 'Delete', icon: 'trash' };
     if (c.kind === 'channel') return { title: `Delete ${c.c.kind === 4 ? '' : '#'}${c.c.name ?? 'channel'}?`, body: c.c.kind === 4 ? 'The category goes; its channels stay, without a category.' : 'Its messages go with it, for everyone. This can’t be undone.', action: 'Delete', icon: 'trash' };
     if (c.kind === 'role') return { title: `Delete the ${c.r.name} role?`, body: 'Everyone who has it loses it, and the permissions it gave.', action: 'Delete role', icon: 'trash' };
+    if (c.kind === 'link') {
+      const host = c.url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
+      return { title: `Open ${host}?`, body: `The link's text doesn't show where it goes. It opens ${c.url.length > 300 ? `${c.url.slice(0, 300)}…` : c.url} in your browser.`, action: 'Open link' };
+    }
     if (c.kind === 'guild') return { title: `Delete ${c.g.name}?`, body: `${c.g.name} goes for everyone: its channels, messages, roles and invites. This can’t be undone. Type the server’s name to confirm.`, action: 'Delete server', icon: 'trash' };
     if ('user' in c) {
       const who = memberName(s, c.guildId, c.user);
@@ -2609,6 +2926,33 @@ export function SbShell({
     } else command({ type: 'sb_open_dm', user_id: userId });
   };
 
+  // Inbox actions.
+  const ackRows = (rows: InboxRow[], bulk: boolean) => {
+    const entries = rows.map((r) => ({ channel_id: r.channel.id, message_id: ackTarget(s, r.channel.id, r.channel) })).filter((e): e is { channel_id: string; message_id: string } => !!e.message_id);
+    if (!entries.length) return;
+    if (bulk && entries.length > 1) command({ type: 'sb_ack_bulk', read_states: entries });
+    else for (const e of entries) command({ type: 'sb_ack', ...e });
+    // Shown read straight away; the instance's answer changes nothing.
+    for (const e of entries) act({ t: 'event', ev: { type: 'sb_ack', ...e } });
+  };
+  const inboxOpen = (r: InboxRow) => {
+    setInbox(false);
+    onView(r.guild?.id ?? HOME);
+    onOpen(r.channel.id);
+  };
+  const inboxJump = (channel: string, mid: string) => {
+    const g = guildOf(s, channel);
+    setInbox(false);
+    onView(g?.id ?? HOME);
+    const have = !!s.chans[channel]?.messages.some((m) => m.id === mid);
+    act({ t: 'openAt', channel, id: mid, fetch: !have });
+    if (!have) command({ type: 'sb_history', channel_id: channel, around: mid });
+  };
+  const loadMentions = (before: string | null) => {
+    act({ t: 'mentions', before });
+    command({ type: 'sb_mentions', ...(before ? { before } : {}) });
+  };
+
   // Phones: one screen at a time. Rail + channels, then the channel (or the
   // friends page), then the member list over it.
   const compact = isCompact();
@@ -2617,12 +2961,14 @@ export function SbShell({
   useEffect(() => setMobileMembers(false), [s.active]);
   const mainShown = !compact || !!s.active || (friendsShown && s.view === HOME);
   const showMembers = !!((compact ? mobileMembers : membersOpen) && activeGuild && s.active);
-  const backCan = compact && (mobileMembers || !!s.active || friendsShown);
+  const backCan = compact && (!!s.profile || inbox || mobileMembers || !!s.active || friendsShown);
   if (backRef)
     backRef.current = {
       can: backCan,
       go: () => {
-        if (mobileMembers) setMobileMembers(false);
+        if (s.profile) act({ t: 'closeProfile' });
+        else if (inbox) setInbox(false);
+        else if (mobileMembers) setMobileMembers(false);
         else if (s.active) act({ t: 'close' });
         else setFriendsShown(false);
       },
@@ -2725,6 +3071,9 @@ export function SbShell({
         onCreateChannel={(parentId) => viewGuild && setChanSheet({ guildId: viewGuild.id, channel: null, parentId })}
         collapsed={collapsed}
         onToggleCollapsed={onToggleCollapsed}
+        onMedia={(key, url) => command({ type: 'sb_media', key, url })}
+        inboxOpen={inbox}
+        onInbox={() => (menu && onCloseMenu(), setInbox((v) => !v))}
       />
         </>
         );
@@ -2771,6 +3120,7 @@ export function SbShell({
               act={act}
               preview={preview}
               onAskDelete={(channelId, m) => setConfirm({ kind: 'msg', channelId, m })}
+              onAskLink={(url) => setConfirm({ kind: 'link', url })}
               onAskThread={(channelId, m) => setThreadAsk({ channelId, m })}
               claim={gestures ? claim : undefined}
               replyHook={replyHook}
@@ -2814,6 +3164,22 @@ export function SbShell({
         <Toasts notices={s.notices} onDismiss={onDismiss} />
       </view>
       )}
+      {inboxP.mounted ? (
+        <view className={compact ? 'SbInboxLayer' : 'ScrimClear SbInboxLayer'} bindtap={compact ? undefined : () => setInbox(false)}>
+          <InboxPanel
+            s={s}
+            full={compact}
+            exiting={inboxP.state === 'exit'}
+            render={(t) => readable(t, s)}
+            onClose={() => setInbox(false)}
+            onOpen={inboxOpen}
+            onJump={inboxJump}
+            onAck={(rows) => ackRows(rows, false)}
+            onAckAll={(rows) => ackRows(rows, true)}
+            onMentions={loadMentions}
+          />
+        </view>
+      ) : null}
       {menu ? (
         <SbMenu
           s={s}
@@ -2904,6 +3270,10 @@ export function SbShell({
           s={s}
           exiting={profileP.state === 'exit'}
           onClose={() => act({ t: 'closeProfile' })}
+          onGuild={(gid) => {
+            act({ t: 'closeProfile' });
+            onView(gid);
+          }}
           onMessage={messageUser}
           command={command}
           onConfirm={(what, r) => setConfirm({ kind: what, r })}
@@ -2996,6 +3366,7 @@ export function SbShell({
                 icon={t.icon}
                 extra={extra}
                 disabled={c.kind === 'guild' && !nameOk}
+                safe={c.kind === 'link'}
                 exiting={confirmP.state === 'exit'}
                 onClose={() => setConfirm(null)}
                 onConfirm={() => (c.kind !== 'guild' || nameOk) && confirmNow()}
