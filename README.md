@@ -177,9 +177,10 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
 ## Design
 
 - **Two styles:**
-  - **Arkta** (default): warm paper and ink, with one vermilion signal colour for
-    actions, unread counts and focus. There are no gradients.
-  - **Material 3 Expressive:** the M3 baseline tonal scheme (seed `#6750A4`), with
+  - **Arkta** (default): warm paper and ink, with one glacier-blue signal colour, taken
+    from the logo, for actions, unread counts and focus. There are no gradients.
+  - **Material 3 Expressive:** an M3 tonal scheme built from the logo's blue (seed
+    `#327BA5`), with
     tonal surfaces instead of borders and shadows. It uses pill buttons and rows,
     larger corners (sheets 28 px), bigger headings, and scalloped "cookie" room
     avatars.

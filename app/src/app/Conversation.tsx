@@ -559,7 +559,7 @@ export function Composer({
           bindblur={() => setFocus(false)}
         />
         <view className={`SendBtn ${live ? 'SendBtn-live' : ''}`} bindtap={send}>
-          <Icon name="send" color={live ? '#ffffff' : p.text3} size={14} stroke={2.2} />
+          <Icon name="send" color={live ? p.onAccent : p.text3} size={14} stroke={2.2} />
         </view>
       </view>
       {fieldW > 0 ? (

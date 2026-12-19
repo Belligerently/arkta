@@ -41,8 +41,8 @@ type SheetReq = { tab: 'address' | 'browse'; text?: string };
 type ConfirmReq = { title: string; body: string; action: string; icon?: 'trash' | 'ban' | 'door' | 'x'; run: () => void };
 
 /** `--chrome` and `--canvas` per theme (App.css), for the phone's system bars. */
-const CHROME: Record<string, string> = { light: '#ebe8e2', dark: '#121110', 'm3-light': '#f3edf7', 'm3-dark': '#211f26' };
-const CANVAS: Record<string, string> = { light: '#fbfaf7', dark: '#1c1b19', 'm3-light': '#fef7ff', 'm3-dark': '#141218' };
+const CHROME: Record<string, string> = { light: '#ebe8e2', dark: '#121110', 'm3-light': '#eaeef2', 'm3-dark': '#1d2023' };
+const CANVAS: Record<string, string> = { light: '#fbfaf7', dark: '#1c1b19', 'm3-light': '#f5fafe', 'm3-dark': '#101417' };
 
 export function App() {
   const [s, dispatch] = useReducer(reduce, initialState);

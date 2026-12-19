@@ -4,7 +4,8 @@
 
 /* ============================================================
    Arkta — identity
-   Warm paper and ink, one vermilion "signal" accent, monospaced
+   Warm paper and ink, one glacier-blue "signal" accent from the
+   logo (brand/arkta.svg), monospaced
    protocol metadata (addresses, times, labels). Conversations sit
    on an inset canvas above the window chrome.
    ============================================================ */
@@ -23,9 +24,9 @@
   --text: #1e1c19;
   --text-2: #6b665e;
   --text-3: #a39d93;
-  --signal: #d9481f;
-  --signal-hover: #c23c16;
-  --signal-tint: rgba(217, 72, 31, 0.1);
+  --signal: #327ba5;
+  --signal-hover: #205278;
+  --signal-tint: rgba(50, 123, 165, 0.1);
   --ink: #24221f;
   --on-ink: #f7f4ee;
   --bubble: #ffffff;
@@ -45,7 +46,7 @@
   --btn2-bg: #ffffff;
   --btn2-border: rgba(60, 45, 30, 0.16);
   --btn2-hover: #f2efea;
-  --menu-hover-bg: #d9481f;
+  --menu-hover-bg: #327ba5;
   --menu-hover-text: #ffffff;
   /* shapes and type */
   --r-chip: 5px;
@@ -86,9 +87,9 @@
   --text: #f1ece4;
   --text-2: #a8a197;
   --text-3: #6f6a62;
-  --signal: #ff6a3d;
-  --signal-hover: #ff8156;
-  --signal-tint: rgba(255, 106, 61, 0.14);
+  --signal: #4d9fc0;
+  --signal-hover: #64adcb;
+  --signal-tint: rgba(77, 159, 192, 0.14);
   --ink: #ece6db;
   --on-ink: #1c1b19;
   --bubble: #292724;
@@ -100,7 +101,7 @@
   --shadow: rgba(0, 0, 0, 0.55);
   --shadow-soft: rgba(0, 0, 0, 0.3);
   --scrim: rgba(0, 0, 0, 0.4);
-  --on-signal: #ffffff;
+  --on-signal: #0b1f30;
   --row-active: #1c1b19;
   --tab-on: #262421;
   --tabs-bg: rgba(255, 245, 230, 0.07);
@@ -108,8 +109,8 @@
   --btn2-bg: #262421;
   --btn2-border: rgba(255, 245, 230, 0.13);
   --btn2-hover: #181715;
-  --menu-hover-bg: #ff6a3d;
-  --menu-hover-text: #ffffff;
+  --menu-hover-bg: #4d9fc0;
+  --menu-hover-text: #0b1f30;
   /* shapes and type */
   --r-chip: 5px;
   --r-btn: 8px;
@@ -135,32 +136,33 @@
 }
 
 /* ============================================================
-   Material 3 Expressive — baseline tonal scheme (seed #6750A4),
+   Material 3 Expressive — tonal scheme from the logo's blue
+   (seed #327BA5, hue ~252),
    large rounded shapes, tonal surfaces instead of shadows.
    Applied on top of .light/.dark, so it only overrides.
    ============================================================ */
 .m3-light {
-  --chrome: #f3edf7;
-  --canvas: #fef7ff;
+  --chrome: #eaeef2;
+  --canvas: #f5fafe;
   --raised: #ffffff;
-  --sunken: #ece6f0;
-  --field: #e6e0e9;
-  --field-quiet: #e6e0e9;
-  --field-border: #cac4d0;
-  --hover: rgba(29, 27, 32, 0.08);
-  --press: rgba(29, 27, 32, 0.12);
-  --line: rgba(121, 116, 126, 0.2);
-  --line-strong: #cac4d0;
-  --text: #1d1b20;
-  --text-2: #49454f;
-  --text-3: #79747e;
-  --signal: #6750a4;
-  --signal-hover: #5b4697;
-  --signal-tint: rgba(103, 80, 164, 0.12);
+  --sunken: #e4e9ec;
+  --field: #dfe3e7;
+  --field-quiet: #dfe3e7;
+  --field-border: #bec8d0;
+  --hover: rgba(25, 28, 31, 0.08);
+  --press: rgba(25, 28, 31, 0.12);
+  --line: rgba(111, 120, 128, 0.2);
+  --line-strong: #bec8d0;
+  --text: #191c1f;
+  --text-2: #3f484f;
+  --text-3: #6f7880;
+  --signal: #1b6489;
+  --signal-hover: #01587c;
+  --signal-tint: rgba(27, 100, 137, 0.12);
   --on-signal: #ffffff;
-  --ink: #6750a4;
+  --ink: #1b6489;
   --on-ink: #ffffff;
-  --bubble: #ece6f0;
+  --bubble: #e4e9ec;
   --bubble-border: rgba(0, 0, 0, 0);
   --danger: #b3261e;
   --danger-tint: rgba(179, 38, 30, 0.08);
@@ -169,15 +171,15 @@
   --shadow: rgba(0, 0, 0, 0.18);
   --shadow-soft: rgba(0, 0, 0, 0);
   --scrim: rgba(0, 0, 0, 0.32);
-  --row-active: #e8def8;
-  --tab-on: #e8def8;
+  --row-active: #cfe5f8;
+  --tab-on: #cfe5f8;
   --tabs-bg: rgba(0, 0, 0, 0);
-  --tabs-border: #79747e;
-  --btn2-bg: #e8def8;
+  --tabs-border: #6f7880;
+  --btn2-bg: #cfe5f8;
   --btn2-border: rgba(0, 0, 0, 0);
-  --btn2-hover: #ddd1f0;
-  --menu-hover-bg: rgba(29, 27, 32, 0.08);
-  --menu-hover-text: #1d1b20;
+  --btn2-hover: #c7ddef;
+  --menu-hover-bg: rgba(25, 28, 31, 0.08);
+  --menu-hover-text: #191c1f;
   --r-chip: 8px;
   --r-btn: 18px;
   --btn-h: 34px;
@@ -202,27 +204,27 @@
 }
 
 .m3-dark {
-  --chrome: #211f26;
-  --canvas: #141218;
-  --raised: #2b2930;
-  --sunken: #1d1b20;
-  --field: #36343b;
-  --field-quiet: #36343b;
-  --field-border: #49454f;
-  --hover: rgba(230, 224, 233, 0.08);
-  --press: rgba(230, 224, 233, 0.12);
-  --line: rgba(147, 143, 153, 0.22);
-  --line-strong: #49454f;
-  --text: #e6e0e9;
-  --text-2: #cac4d0;
-  --text-3: #938f99;
-  --signal: #d0bcff;
-  --signal-hover: #dccbff;
-  --signal-tint: rgba(208, 188, 255, 0.14);
-  --on-signal: #381e72;
-  --ink: #4f378b;
-  --on-ink: #eaddff;
-  --bubble: #2b2930;
+  --chrome: #1d2023;
+  --canvas: #101417;
+  --raised: #272a2d;
+  --sunken: #191c1f;
+  --field: #323538;
+  --field-quiet: #323538;
+  --field-border: #3f484f;
+  --hover: rgba(223, 227, 231, 0.08);
+  --press: rgba(223, 227, 231, 0.12);
+  --line: rgba(137, 146, 154, 0.22);
+  --line-strong: #3f484f;
+  --text: #dfe3e7;
+  --text-2: #bec8d0;
+  --text-3: #89929a;
+  --signal: #92cdf7;
+  --signal-hover: #a9daff;
+  --signal-tint: rgba(146, 205, 247, 0.14);
+  --on-signal: #01344b;
+  --ink: #014c6b;
+  --on-ink: #c8e6ff;
+  --bubble: #272a2d;
   --bubble-border: rgba(0, 0, 0, 0);
   --danger: #f2b8b5;
   --danger-tint: rgba(242, 184, 181, 0.1);
@@ -231,15 +233,15 @@
   --shadow: rgba(0, 0, 0, 0.5);
   --shadow-soft: rgba(0, 0, 0, 0);
   --scrim: rgba(0, 0, 0, 0.5);
-  --row-active: #4a4458;
-  --tab-on: #4a4458;
+  --row-active: #344958;
+  --tab-on: #344958;
   --tabs-bg: rgba(0, 0, 0, 0);
-  --tabs-border: #938f99;
-  --btn2-bg: #4a4458;
+  --tabs-border: #89929a;
+  --btn2-bg: #344958;
   --btn2-border: rgba(0, 0, 0, 0);
-  --btn2-hover: #554e63;
-  --menu-hover-bg: rgba(230, 224, 233, 0.08);
-  --menu-hover-text: #e6e0e9;
+  --btn2-hover: #405564;
+  --menu-hover-bg: rgba(223, 227, 231, 0.08);
+  --menu-hover-text: #dfe3e7;
   --r-chip: 8px;
   --r-btn: 18px;
   --btn-h: 34px;
