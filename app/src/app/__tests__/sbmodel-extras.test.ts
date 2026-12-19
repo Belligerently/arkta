@@ -68,7 +68,14 @@ describe('Spacebar custom emoji', () => {
       { name: 'party', id: '801', animated: true },
     ]);
     expect(emojiOnly('hi <:lynx:800>')).toBe(null);
-    expect(emojiOnly('🎉')).toBe(null);
+    expect(emojiOnly('🎉')).toEqual([{ text: '🎉' }]);
+    expect(emojiOnly('🎉 <:lynx:800>❤️')).toEqual([{ text: '🎉' }, { name: 'lynx', id: '800', animated: false }, { text: '❤️' }]);
+    // Families, skin tones, flags and keycaps are one emoji each.
+    expect(emojiOnly('👨‍👩‍👧 👍🏽🇫🇷1️⃣')?.length).toBe(4);
+    expect(emojiOnly('🇫🇷🇩🇪')?.length).toBe(2);
+    expect(emojiOnly('ok 👍')).toBe(null);
+    expect(emojiOnly('123')).toBe(null);
+    expect(emojiOnly('#')).toBe(null);
     expect(emojiOnly('')).toBe(null);
     expect(emojiOnly('<:x:1>'.repeat(28))).toBe(null);
   });

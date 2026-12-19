@@ -4,6 +4,7 @@
 package chat.arkta.android
 
 import android.app.Application
+import android.graphics.Typeface
 import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.imagepipeline.core.ImagePipelineConfig
 import com.facebook.imagepipeline.memory.PoolConfig
@@ -12,6 +13,7 @@ import com.lynx.service.image.LynxImageService
 import com.lynx.service.log.LynxLogService
 import com.lynx.tasm.LynxEnv
 import com.lynx.tasm.behavior.Behavior
+import com.lynx.tasm.behavior.shadow.text.TypefaceCache
 import com.lynx.tasm.service.LynxServiceCenter
 import com.lynx.xelement.XElementBehaviors
 
@@ -46,6 +48,11 @@ class ArktaApp : Application() {
 
         LynxEnv.inst().init(this, null, AssetTemplateProvider(this), null)
         LynxEnv.inst().registerModule("bridge", BridgeModule::class.java)
+        // Lynx looks font families up in its own cache, not the system's, so `monospace`
+        // (code in messages) would fall back to the normal typeface. Give it the system's.
+        for (style in intArrayOf(Typeface.NORMAL, Typeface.BOLD, Typeface.ITALIC, Typeface.BOLD_ITALIC)) {
+            TypefaceCache.cacheTypeface("monospace", style, Typeface.create(Typeface.MONOSPACE, style))
+        }
     }
 
     override fun onTerminate() {

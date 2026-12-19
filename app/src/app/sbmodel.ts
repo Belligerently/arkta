@@ -1416,7 +1416,62 @@ export interface TextPart {
   me?: boolean;
 }
 
-const TOKENS = /<@!?(\d+)>|<#(\d+)>|<@&(\d+)>|<t:(-?\d+)(?::[tTdDfFR])?>|<a?:(\w+):\d+>|@(everyone|here)\b/g;
+const TOKENS = /<@!?(\d+)>|<#(\d+)>|<@&(\d+)>|<t:(-?\d{1,13})(?::([tTdDfFR]))?>|<a?:(\w+):\d+>|@(everyone|here)\b/g;
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * A `<t:seconds:style>` timestamp the way Discord-style clients show it: t 16:20, T 16:20:30,
+ * d Apr 20, 2021, D April 20, 2021, f (the default) April 20, 2021 at 16:20, F with the weekday,
+ * R relative ("3 hours ago", "in 2 days"). Times are in the device's time zone.
+ */
+export function stamp(seconds: number, style = 'f', now = Date.now()): string {
+  const ms = seconds * 1000;
+  const d = new Date(ms);
+  if (!isFinite(ms) || isNaN(d.getTime())) return 'a time';
+  const two = (n: number) => String(n).padStart(2, '0');
+  const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  const date = `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  switch (style) {
+    case 't':
+      return hm;
+    case 'T':
+      return `${hm}:${two(d.getSeconds())}`;
+    case 'd':
+      return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}, ${d.getFullYear()}`;
+    case 'D':
+      return date;
+    case 'F':
+      return `${WEEKDAYS[d.getDay()]}, ${date} at ${hm}`;
+    case 'R':
+      return relative(ms - now);
+    default:
+      return `${date} at ${hm}`;
+  }
+}
+
+function relative(diff: number): string {
+  const s = Math.abs(diff) / 1000;
+  const steps: [number, string][] = [
+    [60, 'second'],
+    [60, 'minute'],
+    [24, 'hour'],
+    [30, 'day'],
+    [12, 'month'],
+    [Infinity, 'year'],
+  ];
+  let n = s;
+  let unit = 'second';
+  for (const [size, name] of steps) {
+    unit = name;
+    if (n < size) break;
+    n /= size;
+  }
+  const r = Math.round(n);
+  const what = unit === 'second' && r < 45 ? 'a few seconds' : r <= 1 ? (unit === 'hour' ? 'an hour' : `a ${unit}`) : `${r} ${unit}s`;
+  return diff >= 0 ? `in ${what}` : `${what} ago`;
+}
 
 /** Message text in pieces, with `<@id>`, `<#id>`, `<@&id>`, times and custom emoji made readable. */
 export function readableParts(
@@ -1448,17 +1503,15 @@ export function readableParts(
   TOKENS.lastIndex = 0;
   for (let x = TOKENS.exec(content); x; x = TOKENS.exec(content)) {
     // @everyone inside a word or code (`x@everyone`) stays text.
-    if (x[6] && x.index > 0 && /[\w`]/.test(content[x.index - 1])) continue;
+    if (x[7] && x.index > 0 && /[\w`]/.test(content[x.index - 1])) continue;
     plain(content.slice(at, x.index));
     at = x.index + x[0].length;
     if (x[1]) out.push({ text: `@${users.has(x[1]) ? userName(users.get(x[1])) : 'someone'}`, kind: 'user', id: x[1], me: x[1] === me });
     else if (x[2]) out.push({ text: `#${chans.get(x[2]) ?? 'channel'}`, kind: 'chan', id: x[2] });
     else if (x[3]) out.push({ text: `@${roles.get(x[3]) ?? 'role'}`, kind: 'role', id: x[3], me: myRoles.includes(x[3]) });
-    else if (x[4]) {
-      const d = new Date(Number(x[4]) * 1000);
-      plain(isNaN(d.getTime()) ? 'a time' : d.toLocaleString());
-    } else if (x[5]) plain(`:${x[5]}:`);
-    else out.push({ text: `@${x[6]}`, kind: 'all', me: true });
+    else if (x[4]) plain(stamp(Number(x[4]), x[5] || 'f'));
+    else if (x[6]) plain(`:${x[6]}:`);
+    else out.push({ text: `@${x[7]}`, kind: 'all', me: true });
   }
   plain(content.slice(at));
   return out;
@@ -1483,14 +1536,21 @@ export interface InboxRow {
   mentions: number;
 }
 
-export function inboxUnread(s: Pick<SbState, 'guilds' | 'dms' | 'chans' | 'active' | 'hidden'>): InboxRow[] {
+export function inboxUnread(s: SbState): InboxRow[] {
   const rows: InboxRow[] = [];
   const add = (c: SbChannel, guild?: SbGuild) => {
     const x = s.chans[c.id];
     if (!x?.unread || (c.id === s.active && !s.hidden)) return;
     rows.push({ channel: c, guild, unread: x.unread, mentions: x.mentions ?? 0 });
   };
-  for (const g of s.guilds) for (const c of g.channels ?? []) add(c, g);
+  // Only what the channel lists can show: channels you can't view stay out.
+  for (const g of s.guilds) {
+    const byId = new Map((g.channels ?? []).map((c) => [c.id, c]));
+    for (const id of chanIds(s, g.id)) {
+      const c = byId.get(id);
+      if (c) add(c, g);
+    }
+  }
   for (const d of s.dms) add(d);
   const newest = (r: InboxRow) => ackTarget(s, r.channel.id, r.channel) ?? '0';
   return rows.sort((a, b) => (!!b.mentions !== !!a.mentions ? (b.mentions ? 1 : -1) : idCmp(newest(b), newest(a))));
@@ -1504,9 +1564,9 @@ export function ackTarget(s: Pick<SbState, 'chans'>, channelId: string, c?: SbCh
 }
 
 /** Everything that pings you, across servers and DMs (the bell's badge). */
-export function totalMentions(s: Pick<SbState, 'chans'>): number {
-  let n = 0;
-  for (const c of Object.values(s.chans)) n += c.mentions ?? 0;
+export function totalMentions(s: SbState): number {
+  let n = mentionsIn(s, HOME);
+  for (const g of s.guilds) n += mentionsIn(s, g.id);
   return n;
 }
 
@@ -1669,15 +1729,92 @@ export function guildEmoji(g: SbGuild | undefined, id: string): SbEmoji | undefi
 }
 
 /** A message that is only custom emoji (up to 27, as Discord shows large), or null. */
-export function emojiOnly(content: string): { name: string; id: string; animated: boolean }[] | null {
+/** One emoji of a message shown large: a custom one (an image) or a unicode one (text). */
+export type JumboEmoji = { name: string; id: string; animated: boolean } | { text: string };
+
+/** Code points that are emoji by themselves (no `\p{…}` in Lynx's regex engine, so by range). */
+function emojiBase(c: number): boolean {
+  return (
+    (c >= 0x1f000 && c <= 0x1faff) ||
+    (c >= 0x2600 && c <= 0x27bf) ||
+    (c >= 0x2300 && c <= 0x23ff) ||
+    (c >= 0x2b00 && c <= 0x2bff) ||
+    (c >= 0x2190 && c <= 0x21ff) ||
+    (c >= 0x25a0 && c <= 0x25ff) ||
+    (c >= 0x2934 && c <= 0x2935) ||
+    c === 0x00a9 || c === 0x00ae || c === 0x203c || c === 0x2049 || c === 0x2122 || c === 0x2139 ||
+    c === 0x24c2 || c === 0x3030 || c === 0x303d || c === 0x3297 || c === 0x3299
+  );
+}
+
+/** Code points that join the emoji before them: ZWJ, variation selectors, skin tones, keycaps, tags. */
+function emojiJoin(c: number): boolean {
+  return c === 0x200d || c === 0xfe0f || c === 0xfe0e || c === 0x20e3 || (c >= 0x1f3fb && c <= 0x1f3ff) || (c >= 0xe0020 && c <= 0xe007f);
+}
+
+/** `text` split into emoji, or null if anything else is in it. */
+function unicodeEmoji(text: string): string[] | null {
+  const cps = Array.from(text);
+  const out: string[] = [];
+  for (let i = 0; i < cps.length; i++) {
+    const c = cps[i].codePointAt(0) ?? 0;
+    const prev = out.length ? out[out.length - 1] : '';
+    const afterZwj = prev.endsWith('\u200d');
+    const regional = c >= 0x1f1e6 && c <= 0x1f1ff;
+    // A keycap: 0-9, # or * followed by (FE0F and) 20E3.
+    const keycap = (c >= 0x30 && c <= 0x39) || c === 0x23 || c === 0x2a;
+    if (keycap) {
+      const n1 = cps[i + 1]?.codePointAt(0);
+      const n2 = cps[i + 2]?.codePointAt(0);
+      if (n1 === 0x20e3 || (n1 === 0xfe0f && n2 === 0x20e3)) {
+        out.push(cps[i]);
+        continue;
+      }
+      return null;
+    }
+    if (emojiJoin(c)) {
+      if (!out.length) return null;
+      out[out.length - 1] += cps[i];
+    } else if (afterZwj && emojiBase(c)) {
+      out[out.length - 1] += cps[i];
+    } else if (regional && prev.length === 2 && (prev.codePointAt(0) ?? 0) >= 0x1f1e6 && (prev.codePointAt(0) ?? 0) <= 0x1f1ff) {
+      // The second letter of a flag.
+      out[out.length - 1] += cps[i];
+    } else if (emojiBase(c)) {
+      out.push(cps[i]);
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+/**
+ * A message of only emoji (custom and unicode, up to 27, spaces between allowed) is shown large,
+ * as in Discord. Otherwise null.
+ */
+export function emojiOnly(content: string): JumboEmoji[] | null {
   const t = content.trim();
   if (!t || t.length > 2000) return null;
-  const out: { name: string; id: string; animated: boolean }[] = [];
-  const rest = t.replace(/<(a?):(\w{1,64}):(\d{1,20})>/g, (_, a, name, id) => {
-    out.push({ name, id, animated: a === 'a' });
-    return '';
-  });
-  return out.length && out.length <= 27 && !rest.trim() ? out : null;
+  const out: JumboEmoji[] = [];
+  const re = /<(a?):(\w{1,64}):(\d{1,20})>/g;
+  let at = 0;
+  const between = (chunk: string): boolean => {
+    for (const word of chunk.split(/\s+/)) {
+      if (!word) continue;
+      const list = unicodeEmoji(word);
+      if (!list) return false;
+      for (const e of list) out.push({ text: e });
+    }
+    return true;
+  };
+  for (let x = re.exec(t); x; x = re.exec(t)) {
+    if (!between(t.slice(at, x.index))) return null;
+    out.push({ name: x[2], id: x[3], animated: x[1] === 'a' });
+    at = x.index + x[0].length;
+  }
+  if (!between(t.slice(at))) return null;
+  return out.length && out.length <= 27 ? out : null;
 }
 
 /** Common emoji for the full reaction picker, by group. */

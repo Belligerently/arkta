@@ -9,13 +9,20 @@
 // React. Only the outcome (go back, reply, close) crosses to the background thread, through
 // `runOnBackground`. All of it is documented ReactLynx API.
 
-import { runOnBackground, useMainThreadRef, type MainThreadRef } from '@lynx-js/react';
+import { createContext, runOnBackground, useContext, useMainThreadRef, type MainThreadRef } from '@lynx-js/react';
 import type { MainThread } from '@lynx-js/types';
 
 /** Put the keyboard away (the composer is the only text field a swipe leaves behind). */
 export function hideKeyboard() {
   lynx.createSelectorQuery().select('#composer').invoke({ method: 'blur' }).exec();
 }
+
+/**
+ * Phones: the chat's part of the status and navigation bar strips (App draws them). A swipe on
+ * the chat moves them with it, so the bars show the chat over the chat and the list over the list.
+ */
+export type BarFills = { top: MainThreadRef<MainThread.Element | null>; bottom: MainThreadRef<MainThread.Element | null> };
+export const BarFillsCtx = createContext<BarFills | null>(null);
 
 /** A message row under the finger, set by its own touchstart (which runs before its container's). */
 export type Claim = { el: MainThread.Element; key: string } | null;
@@ -68,10 +75,15 @@ export function useSwipe(o: {
   claim?: MainThreadRef<Claim>;
   onReply?: (key: string) => void;
   catches?: boolean;
+  /** The panel is the chat: the bar strips' chat part moves with it. */
+  bars?: boolean;
 }): GestureProps {
   const self = useMainThreadRef<MainThread.Element | null>(null);
   const st = useMainThreadRef<DragState>(fresh());
+  const fills = useContext(BarFillsCtx);
   if (!o.on) return {};
+  const topFill = o.bars ? fills?.top : undefined;
+  const bottomFill = o.bars ? fills?.bottom : undefined;
   const { width, followsRight, followsLeft, claim } = o;
   const right = o.onRight;
   const left = o.onLeft;
@@ -92,6 +104,15 @@ export function useSwipe(o: {
       transition: ms ? `transform ${ms}ms ${EASE}` : 'none',
       transform: `translateX(${x}px)`,
     });
+  };
+  // The panel, and the bar strips' chat part when the panel is the chat.
+  const placeAll = (el: MainThread.Element, x: number, ms: number) => {
+    'main thread';
+    place(el, x, ms);
+    const t = topFill?.current;
+    if (t) place(t, x, ms);
+    const b = bottomFill?.current;
+    if (b) place(b, x, ms);
   };
   const start = (e: MainThread.TouchEvent) => {
     'main thread';
@@ -144,7 +165,7 @@ export function useSwipe(o: {
     const el = self.current;
     if (!el) return;
     const follows = s.dir > 0 ? followsRight : followsLeft;
-    place(el, follows ? d : Math.max(-36, Math.min(36, d * 0.25)), 0);
+    placeAll(el, follows ? d : Math.max(-36, Math.min(36, d * 0.25)), 0);
   };
   const end = () => {
     'main thread';
@@ -174,12 +195,12 @@ export function useSwipe(o: {
     const follows = s.dir > 0 ? followsRight : followsLeft;
     // runOnBackground must be given the captured function itself, not a local alias of it.
     if (go && (s.dir > 0 ? hasRight : hasLeft)) {
-      if (follows) place(el, s.dir * width, 180);
-      else place(el, 0, 200);
+      if (follows) placeAll(el, s.dir * width, 180);
+      else placeAll(el, 0, 200);
       if (s.dir > 0 && right) runOnBackground(right)();
       if (s.dir < 0 && left) runOnBackground(left)();
     } else {
-      place(el, 0, 220);
+      placeAll(el, 0, 220);
     }
   };
   const p = o.catches ? 'main-thread:catch' : 'main-thread:bind';

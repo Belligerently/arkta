@@ -299,6 +299,23 @@ class ArktaHost(private val app: Context) {
         main.post { view?.sendGlobalEvent(UI_EVENT, JavaOnlyArray.of(json)) }
     }
 
+    /** System bar and keyboard insets in dp (top, bottom, left, right), for the UI's padding. */
+    private var insets = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+
+    private fun insetsMap(): JavaOnlyMap = JavaOnlyMap().apply {
+        putDouble("top", insets[0])
+        putDouble("bottom", insets[1])
+        putDouble("left", insets[2])
+        putDouble("right", insets[3])
+    }
+
+    fun onInsets(top: Float, bottom: Float, left: Float, right: Float) {
+        val next = doubleArrayOf(top.toDouble(), bottom.toDouble(), left.toDouble(), right.toDouble())
+        if (next.contentEquals(insets)) return
+        insets = next
+        emitGlobal("app:insets", insetsMap())
+    }
+
     fun emitGlobal(name: String, data: JavaOnlyMap) {
         main.post { view?.sendGlobalEvent(name, JavaOnlyArray.of(data)) }
     }
@@ -413,6 +430,11 @@ class ArktaHost(private val app: Context) {
             "app:backState" -> {
                 canGoBack = args.opt("canGoBack") == true
                 reply(Json.reply(true))
+            }
+            "app:insets" -> {
+                val r = insetsMap()
+                r.putBoolean("ok", true)
+                reply(r)
             }
             "app:systemBars" -> {
                 val color = args.opt("color") as? String

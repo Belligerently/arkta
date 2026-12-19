@@ -5,6 +5,7 @@ import { describe, expect, it } from '@rstest/core';
 import {
   ackTarget,
   inboxUnread,
+  stamp,
   memberPerms,
   mentionCandidates,
   mentionsYou,
@@ -137,6 +138,14 @@ describe('Inbox', () => {
     expect(totalMentions(s)).toBe(1);
   });
 
+  it("leaves out channels you can't view, and their pings", () => {
+    const secret = { id: '12', guild_id: '7', kind: 0, name: 'staff', position: 2, recipients: [], last_message_id: '400', overwrites: [{ id: '7', kind: 0, allow: '0', deny: String(1 << 10) }] };
+    const g = { ...guild, channels: [...guild.channels!, secret] };
+    const h = { ...s, guilds: [g], chans: { ...s.chans, '12': { messages: [], loaded: false, loading: false, complete: false, unread: 5, mentions: 1 } } } as SbState;
+    expect(inboxUnread(h).map((r) => r.channel.id)).toEqual(['20', '11']);
+    expect(totalMentions(h)).toBe(1);
+  });
+
   it('marks read up to the newest message known', () => {
     expect(ackTarget(s, '11', guild.channels![1])).toBe('305');
     expect(ackTarget(s, '10', guild.channels![0])).toBe('105');
@@ -169,5 +178,23 @@ describe('Profile permissions', () => {
     expect(memberPerms(guild, '1', ['52'])?.all).toBe('admin');
     expect(memberPerms(guild, '9', [])).toEqual({ all: 'owner', names: [] });
     expect(memberPerms({ ...guild, roles: undefined }, '1', [])).toBe(null);
+  });
+});
+
+describe('Timestamps', () => {
+  it('shows each <t:…> style', () => {
+    const at = new Date(2021, 3, 20, 16, 20, 30).getTime() / 1000;
+    expect(stamp(at, 't')).toBe('16:20');
+    expect(stamp(at, 'T')).toBe('16:20:30');
+    expect(stamp(at, 'd')).toBe('Apr 20, 2021');
+    expect(stamp(at, 'D')).toBe('April 20, 2021');
+    expect(stamp(at)).toBe('April 20, 2021 at 16:20');
+    expect(stamp(at, 'F')).toBe('Tuesday, April 20, 2021 at 16:20');
+    const now = at * 1000;
+    expect(stamp(at - 3 * 3600, 'R', now)).toBe('3 hours ago');
+    expect(stamp(at + 2 * 86400, 'R', now)).toBe('in 2 days');
+    expect(stamp(at - 10, 'R', now)).toBe('a few seconds ago');
+    expect(stamp(at - 3600, 'R', now)).toBe('an hour ago');
+    expect(readable('due <t:' + at + ':D>', base)).toBe('due April 20, 2021');
   });
 });

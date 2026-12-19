@@ -13,6 +13,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.lynx.react.bridge.JavaOnlyMap
 import com.lynx.tasm.LynxView
@@ -39,6 +42,14 @@ class MainActivity : ComponentActivity() {
         }
 
         host.appearance = host.appearanceOf(resources.configuration)
+        // Edge to edge: the UI draws behind the status and navigation bars (each screen
+        // paints its own strip, so the chat's colour slides with the chat) and pads
+        // itself by the insets it is sent, the keyboard's included.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         applySystemBars()
 
         val builder = LynxViewBuilder()
@@ -47,6 +58,13 @@ class MainActivity : ComponentActivity() {
         val view = builder.build(this)
         lynxView = view
         setContentView(view)
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val d = resources.displayMetrics.density
+            host.onInsets(bars.top / d, maxOf(bars.bottom, ime.bottom) / d, bars.left / d, bars.right / d)
+            insets
+        }
         host.onNewView()
         host.attach(this, view)
         view.renderTemplateUrl(AssetTemplateProvider.BUNDLE, "")
@@ -104,16 +122,18 @@ class MainActivity : ComponentActivity() {
         false
     }
 
-    /** Status/navigation bar colour and icon contrast: the UI's choice, else the theme's. */
+    /** Status/navigation bar icon contrast and the window colour: the UI's choice, else the theme's. */
     fun applySystemBars() {
         val (dark, color) = host.systemBars ?: run {
             val dark = host.appearanceOf(resources.configuration) == "dark"
             dark to ContextCompat.getColor(this, R.color.window_bg)
         }
+        // The bars are see-through (the UI paints under them); the colour is the window's,
+        // seen only before the UI's first frame.
         @Suppress("DEPRECATION")
-        window.statusBarColor = color
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
         @Suppress("DEPRECATION")
-        window.navigationBarColor = color
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         window.setBackgroundDrawable(ColorDrawable(color))
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark

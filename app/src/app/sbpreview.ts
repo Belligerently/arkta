@@ -168,6 +168,8 @@ export function previewSbState(which: string): SbState {
         m(priya, 'Good write-up: https://blog.example/lynx-layout', 8, {
           embeds: [{ kind: 'article', provider: 'Example Blog', title: 'How Lynx lays out text', url: 'https://blog.example/lynx-layout', description: 'Inline text, **nested** spans and why `line-height` matters.', media: true, thumb: 'https://blog.example/t.jpg', fields: [] }],
         }),
+        m(jun, `Release window opens <t:${Math.floor(Date.now() / 1000) + 3 * 3600}:R>, at <t:${Math.floor(Date.now() / 1000) + 3 * 3600}:t>. Freeze since <t:${Math.floor(Date.now() / 1000) - 2 * 86400}:D>.`, 7),
+        m(priya, '🎉🚀 👍🏽', 6),
         m(theo, '# Release 0.4\nShipping **today**, ~~Friday~~. Notes are *nearly* done; __really__.\n- Title bar drag regions\n  - including `-webkit-app-region` quirks\n- Small window sizes\n1. Tag\n2. Build\n-# posted from the train', 5),
         m(me, '> Can we keep the old flag for one more release?\nYes, behind `--legacy`. See [the migration notes](https://docs.example/migrate) or https://lynxjs.org/guide.\n```ts\nconst win = new Window({ titleBar: "hidden" });\nwin.show();\n```\nEnding: ||Jun wins the sweepstake||', 4),
       ]

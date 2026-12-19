@@ -701,7 +701,28 @@ export function setBackState(canGoBack: boolean): void {
   NativeModules.bridge.call('app:backState', { canGoBack }, () => {});
 }
 
-/** Phones: status and navigation bar colour, matching the screen behind them. */
+/** Phones: how much of the screen the status bar, navigation bar and keyboard cover (px). */
+export interface Insets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+export const NO_INSETS: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
+
+export function insetsOf(d: any): Insets {
+  const n = (v: unknown) => (typeof v === 'number' && v >= 0 && v < 2000 ? v : 0);
+  return d ? { top: n(d.top), bottom: n(d.bottom), left: n(d.left), right: n(d.right) } : NO_INSETS;
+}
+
+/** Phones: the current insets (later changes come as the `app:insets` global event). */
+export function getInsets(): Promise<Insets> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:insets', {}, (res: any) => resolve(res && res.ok ? insetsOf(res) : NO_INSETS));
+  });
+}
+
+/** Phones: status and navigation bar icon contrast (and the window colour behind the UI). */
 export function setSystemBars(dark: boolean, color: string): void {
   NativeModules.bridge.call('app:systemBars', { dark, color }, () => {});
 }

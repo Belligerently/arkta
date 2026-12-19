@@ -72,7 +72,8 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
 - **Messages:** text with mentions, role mentions, channel links and timestamps shown as
   names; markdown (bold, italics, underline, strikethrough, spoilers, inline code and
   code blocks, quotes, headers, `-#` small text, lists, links; a masked link asks before
-  it opens); messages that mention you, @everyone/@here or one of your roles are
+  it opens); timestamps in their style ("3 hours ago", dates, times); messages of only
+  emoji shown large; messages that mention you, @everyone/@here or one of your roles are
   highlighted; embeds (title, description, fields, footer, image) and link previews
   (site name, side thumbnail, a play button on videos that opens them); replies with the quoted author;
   forwarded messages; polls you can vote in; sticker names; system messages (joins, pins,
@@ -309,7 +310,7 @@ variable is set.
 ```bash
 cd backend && cargo test          # 94 tests: IPC contract, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
                                   #   Spacebar discovery/sign-in/message/member parsing and a mock-instance session test
-cd app && npm test                # 140 tests: markdown, inbox, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
+cd app && npm test                # 142 tests: markdown, inbox, timestamps, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
                                   #   Spacebar permissions (hidden channels, read-only channels, owner/admin/timeout), roles, member grouping and presence,
                                   #   reactions, friends tabs, name#tag and invite parsing, permission bits, typing, failed images
 cd backend && cargo test --release live_discovery -- --ignored   # real network, no account: spacebar.chat discovery + gateway hello

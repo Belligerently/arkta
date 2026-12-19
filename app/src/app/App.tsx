@@ -3,11 +3,12 @@
 // Based on the create-lynxtron project template (MIT, The Lynxtron Authors); see THIRD_PARTY_NOTICES.md.
 
 import { useCallback, useEffect, useMainThreadRef, useMemo, useReducer, useRef, useState } from '@lynx-js/react';
-import { hideKeyboard, useSwipe, type Claim } from './gestures';
+import { BarFillsCtx, hideKeyboard, useSwipe, type BarFills, type Claim } from './gestures';
+import type { MainThread } from '@lynx-js/types';
 import { ImageViewer, setViewer, type Viewing } from './viewer';
 import './App.css';
 import './xmpp-extra.css';
-import { DEFAULT_SETTINGS, bare, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings } from './xmpp';
+import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
 import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, type SbMsg } from './sbmodel';
 import { SbShell, type SbCreds } from './Spacebar';
 import { sbNotice, xmppNotice } from './notifications';
@@ -128,6 +129,7 @@ export function App() {
     },
     followsRight: true,
     onLeft: s.active && !mobileDetails ? () => setMobileDetails(true) : undefined,
+    bars: true,
     claim,
     onReply: (key) => replyHook.current?.(key),
   });
@@ -846,6 +848,28 @@ export function App() {
   useEffect(() => {
     if (IS_MOBILE) setSystemBars(mode === 'dark', barColor);
   }, [mode, barColor]);
+  // The app draws behind the bars (Android sends their sizes, and the keyboard's): a strip in the
+  // list's colour under each bar, and over it the chat's colour, which slides with the chat.
+  const [insets, setInsets] = useState<Insets>(NO_INSETS);
+  useEffect(() => {
+    if (!IS_MOBILE) return;
+    let live = true;
+    void getInsets().then((i) => live && setInsets(i));
+    const off = onGlobal('app:insets', (d) => setInsets(insetsOf(d)));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+  const topFill = useMainThreadRef<MainThread.Element | null>(null);
+  const bottomFill = useMainThreadRef<MainThread.Element | null>(null);
+  const fills = useMemo<BarFills>(() => ({ top: topFill, bottom: bottomFill }), []);
+  const strip = (h: number, ref: typeof topFill) =>
+    h > 0 ? (
+      <view className="SysBar" style={{ height: `${h}px`, backgroundColor: (onLogin ? CANVAS : CHROME)[theme] }}>
+        {inChat ? <view main-thread:ref={ref} className={`SysBarFill ${mo('enter-page')}`} style={{ backgroundColor: CANVAS[theme] }} /> : null}
+      </view>
+    ) : null;
   const phoneFrame = !IS_MOBILE && preview.split(',').includes('phone');
 
   const layout = (e: any) => {
@@ -1305,16 +1329,31 @@ export function App() {
       style={phoneFrame ? { width: '392px' } : undefined}
       bindlayoutchange={layout}
     >
-      {body}
-      {viewerP.mounted && lastViewing.current ? (
-        <ImageViewer v={lastViewing.current} width={width} height={height} leaving={viewerP.state === 'exit'} onClose={() => setViewing(null)} />
-      ) : null}
+      {IS_MOBILE ? strip(insets.top, topFill) : null}
+      {IS_MOBILE ? (
+        <view className="RootBody" style={{ paddingLeft: `${insets.left}px`, paddingRight: `${insets.right}px` }}>
+          {body}
+          {viewerP.mounted && lastViewing.current ? (
+            <ImageViewer v={lastViewing.current} width={width - insets.left - insets.right} height={height - insets.top - insets.bottom} leaving={viewerP.state === 'exit'} onClose={() => setViewing(null)} />
+          ) : null}
+        </view>
+      ) : (
+        <>
+          {body}
+          {viewerP.mounted && lastViewing.current ? (
+            <ImageViewer v={lastViewing.current} width={width} height={height} leaving={viewerP.state === 'exit'} onClose={() => setViewing(null)} />
+          ) : null}
+        </>
+      )}
+      {IS_MOBILE ? strip(insets.bottom, bottomFill) : null}
     </view>
   );
   return (
     <ThemeCtx.Provider value={theme}>
-      {/* Design preview `phone`: the app at phone width inside the desktop window. */}
-      {phoneFrame ? <view className="PhoneStage">{root}</view> : root}
+      <BarFillsCtx.Provider value={fills}>
+        {/* Design preview `phone`: the app at phone width inside the desktop window. */}
+        {phoneFrame ? <view className="PhoneStage">{root}</view> : root}
+      </BarFillsCtx.Provider>
     </ThemeCtx.Provider>
   );
 }

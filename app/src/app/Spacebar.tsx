@@ -362,8 +362,11 @@ function ChannelPane({
   onMedia,
   inboxOpen,
   onInbox,
+  lit,
 }: {
   s: SbState;
+  /** The highlighted channel: the open one, or on phones the one you came back from. */
+  lit: string | null;
   width: number;
   menuOpen: boolean;
   /** Ask the backend for an image (channel icons). */
@@ -464,19 +467,19 @@ function ChannelPane({
                         const all = threadsOf(guild, c.id);
                         // Hidden threads (the open thread always stays visible). A shut category hides them all.
                         const shutT = shut || shutSet.has(`t:${c.id}`);
-                        const shown = shutT ? all.filter((t) => t.id === s.active) : all;
+                        const shown = shutT ? all.filter((t) => t.id === lit) : all;
                         // Hidden threads still count toward the parent's bold name and badge.
                         const hiddenUnread = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.unread ?? 0), 0) : 0;
                         const hiddenPings = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.mentions ?? 0), 0) : 0;
                         // A shut category still shows the open channel and channels with something unread.
-                        if (shut && s.active !== c.id && !shown.length && !(s.chans[c.id]?.unread ?? 0) && !hiddenUnread) return null;
+                        if (shut && lit !== c.id && !shown.length && !(s.chans[c.id]?.unread ?? 0) && !hiddenUnread) return null;
                         return (
                         <view key={c.id} className="SbChanGroup">
                           <ChanRow
                             label={c.name ?? 'channel'}
                             icon={c.kind === 5 ? 'info' : 'hash'}
                             img={c.icon ? s.images[`ci:${c.id}`] : null}
-                            active={s.active === c.id}
+                            active={lit === c.id}
                             unread={(s.chans[c.id]?.unread ?? 0) + hiddenUnread}
                             badge={(s.chans[c.id]?.mentions ?? 0) + hiddenPings}
                             index={i++}
@@ -491,7 +494,7 @@ function ChannelPane({
                               icon="thread"
                               img={t.icon ? s.images[`ci:${t.id}`] : null}
                               thread
-                              active={s.active === t.id}
+                              active={lit === t.id}
                               unread={s.chans[t.id]?.unread ?? 0}
                               badge={s.chans[t.id]?.mentions ?? 0}
                               index={i++}
@@ -507,7 +510,7 @@ function ChannelPane({
           )
         ) : (
           <view className="Section">
-            <ChanRow label="Friends" icon="users" active={!s.active} unread={0} badge={incoming} index={i++} onTap={onFriends} />
+            <ChanRow label="Friends" icon="users" active={!lit} unread={0} badge={incoming} index={i++} onTap={onFriends} />
             <view className="SectionHead SbDmHead">
               <text className="SectionTitle">DIRECT MESSAGES</text>
             </view>
@@ -517,7 +520,7 @@ function ChannelPane({
                 key={c.id}
                 label={dmTitle(c)}
                 avatar={dmAvatar(s, c)}
-                active={s.active === c.id}
+                active={lit === c.id}
                 unread={s.chans[c.id]?.unread ?? 0}
                 badge={s.chans[c.id]?.mentions ?? 0}
                 index={i++}
@@ -1044,7 +1047,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
   const { hover, bind } = useHover();
   const [picking, setPicking] = useState(false);
   const embeds = m.embeds ?? [];
-  // Only custom emoji: shown large, as images.
+  // Only emoji (custom ones as images, unicode ones as text): shown large.
   const jumbo = m.content && !m.attachments.length ? emojiOnly(m.content) : null;
   const text = m.content && !jumbo && !linkShownAsImage(m.content, embeds) ? m.content : '';
   const stickers = m.stickers ?? [];
@@ -1076,7 +1079,13 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
         <view className="SbJumbo">
           {jumbo.map((e, i) => (
             <view key={i} className="SbJumboCell">
-              <EmojiImg s={ctx.s} media={ctx.media} id={e.id} name={e.name} size={jumbo.length > 9 ? 30 : 44} />
+              {'id' in e ? (
+                <EmojiImg s={ctx.s} media={ctx.media} id={e.id} name={e.name} size={jumbo.length > 9 ? 30 : 44} />
+              ) : (
+                <text className="SbJumboText" style={{ fontSize: jumbo.length > 9 ? '26px' : '38px', lineHeight: jumbo.length > 9 ? '32px' : '46px' }}>
+                  {e.text}
+                </text>
+              )}
             </view>
           ))}
         </view>
@@ -3001,6 +3010,7 @@ export function SbShell({
     onRight: toList,
     followsRight: true,
     onLeft: activeGuild && s.active && !mobileMembers ? () => setMobileMembers(true) : undefined,
+    bars: true,
     claim,
     onReply: (key) => replyHook.current?.(key),
   });
@@ -3060,6 +3070,7 @@ export function SbShell({
       <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} />
       <ChannelPane
         s={s}
+        lit={s.active ?? (compact ? s.lastIn[s.view] ?? null : null)}
         width={compact ? Math.max(200, width - 72) : sideW}
         menuOpen={menu}
         guildMenuOpen={guildMenu}
