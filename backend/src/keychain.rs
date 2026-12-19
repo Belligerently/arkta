@@ -190,6 +190,48 @@ pub fn forget(jid: &str) -> Result<(), String> {
     forget_both(SERVICE, LEGACY_SERVICE, &account_for(jid))
 }
 
+/// Room passwords, saved only when you tick "Save password" while joining and only once the
+/// room has accepted it. Account = `<your bare JID> <room>`, lower-cased.
+pub const ROOM_SERVICE: &str = "Arkta XMPP rooms";
+
+fn room_account(own: &str, room: &str) -> String {
+    format!("{} {}", account_for(own), account_for(room))
+}
+
+pub fn room_store(own: &str, room: &str, password: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    imp::store(ROOM_SERVICE, &room_account(own, room), password)
+}
+
+pub fn room_load(own: &str, room: &str) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    imp::load(ROOM_SERVICE, &room_account(own, room)).ok().flatten().filter(|p| !p.is_empty())
+}
+
+pub fn room_forget(own: &str, room: &str) {
+    if !cfg!(test) {
+        let _ = imp::forget(ROOM_SERVICE, &room_account(own, room));
+    }
+}
+
+/// The key saved XMPP history is encrypted with (base64 of 32 random bytes): one per device,
+/// made the first time history is saved. Same store as passwords, so on Android it is held
+/// encrypted by the Android Keystore.
+pub const HISTORY_SERVICE: &str = "Arkta history";
+const HISTORY_ACCOUNT: &str = "encryption key";
+
+pub fn history_key_load() -> Result<Option<String>, String> {
+    imp::load(HISTORY_SERVICE, HISTORY_ACCOUNT).map_err(|m| m.replace("password", "history key"))
+}
+
+pub fn history_key_store(key_b64: &str) -> Result<(), String> {
+    imp::store(HISTORY_SERVICE, HISTORY_ACCOUNT, key_b64).map_err(|m| m.replace("password", "history key"))
+}
+
 /// The Keychain account for a Spacebar login on an instance, e.g.
 /// `alice@example.com on spacebar.chat`.
 pub fn sb_account(login: &str, instance_key: &str) -> String {

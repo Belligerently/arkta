@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { claimProps, type Claim, type GestureProps } from './gestures';
 import { viewImage, viewerReady } from './viewer';
-import { Avatar, Btn, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
 import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
 import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
 import { sizeLabel } from './sbmodel';
@@ -66,7 +66,7 @@ export interface ConvoProps {
   history?: ChatHistory;
   canOlder?: boolean;
   onOlder?: () => void;
-  onJoin: (nick: string, password?: string) => void;
+  onJoin: (nick: string, password?: string, savePassword?: boolean) => void;
   /** Stop joining / leave, keeping the room in the list. */
   onLeave: () => void;
   onForget: () => void;
@@ -600,7 +600,7 @@ function JoinBar({
   room?: Room;
   conn: ConnState;
   defaultNick: string;
-  onJoin: (nick: string, pw?: string) => void;
+  onJoin: (nick: string, pw?: string, save?: boolean) => void;
   onLeave: () => void;
   onForget: () => void;
 }) {
@@ -609,6 +609,7 @@ function JoinBar({
   const problem = joinProblem(room, nick);
   const form = useRef({ nick: problem?.fix === 'nick' ? `${nick}_` : nick, password: '' });
   const offline = conn !== 'online';
+  const [savePw, setSavePw] = useState(false);
 
   if (room?.status === 'joining') {
     return (
@@ -621,7 +622,7 @@ function JoinBar({
     );
   }
 
-  const join = () => onJoin(form.current.nick.trim() || nick, form.current.password || room?.password || undefined);
+  const join = () => onJoin(form.current.nick.trim() || nick, form.current.password || room?.password || undefined, savePw && !!form.current.password);
 
   return (
     <view className={`JoinPanel ${mo('enter-rise')} ${problem ? 'JoinPanel-error' : ''}`}>
@@ -638,6 +639,7 @@ function JoinBar({
         {problem?.fix === 'password' ? (
           <view className="JoinField">
             <Field icon="key" type="password" placeholder="Room password" autoFocus onInput={(v) => (form.current.password = v)} onConfirm={join} />
+            <Checkbox on={savePw} onChange={setSavePw} label="Save the room password on this device" />
           </view>
         ) : null}
         {problem?.fix === 'forget' ? (

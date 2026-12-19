@@ -8,7 +8,7 @@ import type { MainThread } from '@lynx-js/types';
 import { ImageViewer, setViewer, type Viewing } from './viewer';
 import './App.css';
 import './xmpp-extra.css';
-import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
+import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, updateCall, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
 import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, type SbMsg } from './sbmodel';
 import { SbShell, type SbCreds } from './Spacebar';
 import { sbNotice, xmppNotice } from './notifications';
@@ -192,8 +192,38 @@ export function App() {
 
   const fake = (ev: BackendEvent, ms = 600) => setTimeout(() => dispatch({ t: 'event', ev }), ms);
 
+  // Set when the backend process stopped while you were signed in; it is restarted by the host.
+  const crashed = useRef<{ xmpp: boolean; sb: boolean } | null>(null);
+  // The restarted backend is ready: send the settings again and sign back in. XMPP uses what this
+  // session already has (the Keychain/Keystore password, or the one typed at sign-in, which the
+  // account menu's Reconnect uses too); Spacebar only with its saved token.
+  const resume = (was: { xmpp: boolean; sb: boolean }) => {
+    const set = settingsRef.current;
+    sendCommand({ type: 'history_settings', keep: (set.history ?? 'keep') === 'keep' });
+    sendCommand({ type: 'media_settings', any_site: (set.previews ?? 'any') === 'any' });
+    if (was.xmpp && sessionCreds) {
+      const c = sessionCreds;
+      if (c.useSaved || c.password) {
+        sendCommand({ type: 'connect', jid: c.jid, password: c.password, server: c.server, remember_password: c.remember, use_saved_password: !!c.useSaved });
+      }
+    }
+    if (was.sb) {
+      const acct = sbSavedRef.current;
+      if (acct?.remember) sbSignIn({ instance: acct.instance, login: acct.login, password: '', remember: true, useSaved: true });
+      else sbDispatch({ t: 'notice', code: 'sb_resume', message: 'Arkta restarted its connection service. Sign in to Spacebar again.' });
+    }
+  };
+
   useEffect(() => {
     const offEv = subscribe((ev) => {
+      if (ev.type === 'error' && ev.code === 'backend' && !crashed.current) {
+        crashed.current = { xmpp: sRef.current.signedIn, sb: sbRef.current.signedIn };
+      }
+      if (ev.type === 'ready' && crashed.current && !previewMode) {
+        const was = crashed.current;
+        crashed.current = null;
+        resume(was);
+      }
       if (ev.type === 'sb_token_saved') {
         const cur = sbSavedRef.current;
         const c = sbCreds;
@@ -237,6 +267,18 @@ export function App() {
       // Before any sign-in below, so saved history is there when it finishes.
       if (!snap.preview && snap.backend) sendCommand({ type: 'history_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.history ?? DEFAULT_SETTINGS.history) === 'keep' });
       if (!snap.preview && snap.backend) sendCommand({ type: 'media_settings', any_site: ((snap.settings as Partial<Settings> | undefined)?.previews ?? 'any') === 'any' });
+      // Android: look for a new release (Settings › About; "Check when Arkta starts").
+      const setNow = { ...DEFAULT_SETTINGS, ...(snap.settings as Partial<Settings> | undefined) };
+      if (IS_MOBILE && !snap.preview && (setNow.updates ?? 'auto') === 'auto') {
+        setTimeout(() => {
+          updateCall('app:checkUpdate').then((a) => {
+            if (!a.ok || !a.available) return;
+            const n = { t: 'notice' as const, code: 'update', message: `Arkta ${a.version} is available. Settings › About to update.` };
+            if (settingsRef.current.platform === 'spacebar') sbDispatch(n);
+            else dispatch(n);
+          });
+        }, 4000);
+      }
       if (snap.account) setSaved(snap.account, false);
       if (snap.sbAccount) setSbSaved(snap.sbAccount, false);
       if (Array.isArray(snap.collapsed)) setCollapsed(snap.collapsed);
@@ -269,7 +311,7 @@ export function App() {
         if (sbPv) sbDispatch({ t: 'replace', state: previewSbState(pv) });
         if (pv.includes('sbmenu')) setSbMenu(true);
         if (pv.includes('sbthreadshut')) setCollapsed(['t:31']);
-        if (pv.includes('settings')) setSettingsOpen(pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : 'appearance');
+        if (pv.includes('settings')) setSettingsOpen(pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : pv.includes('about') ? 'about' : 'appearance');
         if (pv.includes('saved')) setSaved({ jid: 'mara@arkta.example', server: '', remember: true }, false);
         dispatch({ t: 'replace', state: previewState(snap.preview) });
         const m = /sheet(?:=([^,-]+))?/.exec(snap.preview);
@@ -535,7 +577,7 @@ export function App() {
     }
   };
 
-  const join = useCallback((room: string, nick: string, password?: string, remember = false) => {
+  const join = useCallback((room: string, nick: string, password?: string, remember = false, savePassword = false) => {
     // Offline (not reconnecting), a join could only fail: say so instead of spinning.
     if (!previewMode && connRef.current === 'disconnected') {
       dispatch({ t: 'notice', code: 'not_connected', message: 'You are offline. Reconnect from the account menu, then join.' });
@@ -543,7 +585,7 @@ export function App() {
     }
     dispatch({ t: 'joining', room, nick, password });
     dispatch({ t: 'open', id: room, kind: 'room' });
-    send({ type: 'join_room', room, nick, password, remember });
+    send({ type: 'join_room', room, nick, password, remember, save_password: savePassword && !!password });
     if (previewMode) fake({ type: 'room_state', room, state: 'joined', nick }, 900);
   }, []);
 
@@ -1223,7 +1265,7 @@ export function App() {
                 history={chat?.history}
                 canOlder={canOlder}
                 onOlder={() => loadHistory(active, true)}
-                onJoin={(nick, pw) => join(active, nick, pw, false)}
+                onJoin={(nick, pw, save) => join(active, nick, pw, false, save)}
                 onLeave={() => leave(active, false)}
                 onForget={() => leave(active, true)}
                 onE2eeInfo={() =>
@@ -1348,9 +1390,9 @@ export function App() {
               send({ type: 'add_contact', jid });
               open(jid, 'dm');
             }}
-            onJoin={(room, nick, pw, remember) => {
+            onJoin={(room, nick, pw, remember, save) => {
               setSheet(null);
-              join(room, nick, pw, remember);
+              join(room, nick, pw, remember, save);
             }}
           />
         ) : null}

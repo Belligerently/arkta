@@ -252,6 +252,7 @@ async fn run() {
                 nick,
                 password,
                 remember,
+                save_password,
             } => {
                 let r = Some(room.clone());
                 forward(
@@ -262,6 +263,7 @@ async fn run() {
                         nick,
                         password,
                         remember,
+                        save_password,
                     },
                     None,
                     r,

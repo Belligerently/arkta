@@ -292,14 +292,14 @@ pub(super) async fn fetch_media(url: &str) -> Option<String> {
 /// PUT the file to the slot. Errors are plain sentences (no paths).
 async fn put_file(job: &UploadJob, slot: &SlotResult) -> Result<(), String> {
     let http = upload_http().ok_or("Could not set up a secure connection.")?;
-    let bytes = tokio::fs::read(&job.path).await.map_err(|_| format!("Could not read {}.", job.name))?;
-    if bytes.len() as u64 != job.size {
-        return Err(format!("{} changed while it was being sent.", job.name));
-    }
+    // Read from disk as it goes out (never the whole file in memory), exactly the size the slot
+    // was asked for; the server checks the length.
+    let body = crate::spacebar::api::file_body(&job.path, job.size).await.map_err(|_| format!("Could not read {}.", job.name))?;
     let mut req = http
         .put(&slot.put.url)
         .header("Content-Type", job.mime.as_deref().unwrap_or("application/octet-stream"))
-        .body(bytes);
+        .header("Content-Length", job.size.to_string())
+        .body(body);
     // Only the three headers XEP-0363 allows (xmpp-parsers rejects any other).
     for h in &slot.put.headers {
         let v = h.value.replace(['\r', '\n'], "");
@@ -309,7 +309,10 @@ async fn put_file(job: &UploadJob, slot: &SlotResult) -> Result<(), String> {
         if e.is_timeout() { "the upload timed out".to_string() } else { "could not reach the upload service".to_string() }
     })?;
     let st = resp.status();
-    if st.is_success() {
+    let same = tokio::fs::metadata(&job.path).await.is_ok_and(|m| m.len() == job.size);
+    if st.is_success() && !same {
+        Err(format!("{} changed while it was being sent", job.name))
+    } else if st.is_success() {
         Ok(())
     } else if st.as_u16() == 413 {
         Err("the file is larger than your server accepts".into())

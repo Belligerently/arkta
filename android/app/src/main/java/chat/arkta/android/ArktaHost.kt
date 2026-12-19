@@ -131,6 +131,10 @@ class ArktaHost(private val app: Context) {
     val prefs = Prefs(app.filesDir) { preview.isNotEmpty() }
     val notifier = Notifier(app)
     private val files = OutgoingFiles(app)
+    private val updater = Updater(app)
+    private val updates = Executors.newSingleThreadExecutor { r -> Thread(r, "arkta-updates") }
+    @Volatile
+    private var offered: Updater.Info? = null
 
     /** Dev-only design preview (debug builds; set by MainActivity from an intent extra). */
     @Volatile
@@ -403,6 +407,42 @@ class ArktaHost(private val app: Context) {
                     uiReady = true
                     flushClick()
                 }, 300)
+            }
+            "app:updateInfo" -> reply(Json.reply(true, "current" to updater.currentName()))
+            "app:checkUpdate" -> updates.execute {
+                val r = try {
+                    val i = updater.check()
+                    offered = i
+                    Json.reply(true, "available" to (i != null), "version" to i?.versionName, "size" to i?.size?.toDouble(), "current" to updater.currentName())
+                } catch (e: Exception) {
+                    Json.reply(false, "message" to "Couldn't check for updates: ${e.message ?: "no connection"}")
+                }
+                main.post { reply(r) }
+            }
+            "app:installUpdate" -> {
+                val info = offered
+                if (info == null) {
+                    reply(Json.reply(false, "message" to "Check for updates first."))
+                } else if (!updater.mayInstall()) {
+                    reply(Json.reply(false, "permission" to true, "message" to "Allow Arkta to install apps in the screen that opened, then tap Update again."))
+                } else {
+                    Updater.onResult = { ok, message ->
+                        val m = Json.reply(ok, "message" to message)
+                        emitGlobal("app:updateResult", m)
+                    }
+                    updates.execute {
+                        val r = try {
+                            val f = updater.download(info) { got, total ->
+                                emitGlobal("app:updateProgress", Json.reply(true, "got" to got.toDouble(), "total" to total.toDouble()))
+                            }
+                            updater.install(f)
+                            Json.reply(true)
+                        } catch (e: Exception) {
+                            Json.reply(false, "message" to (e.message ?: "The update couldn't be downloaded."))
+                        }
+                        main.post { reply(r) }
+                    }
+                }
             }
             "app:saveSettings" -> reply(Json.reply(prefs.saveSettings(args)))
             "app:saveCollapsed" -> reply(Json.reply(prefs.saveCollapsed(args)))

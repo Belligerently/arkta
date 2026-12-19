@@ -53,7 +53,7 @@ only, certificates a user installed are not trusted, no iOS.
 ## Limitations
 
 - **New features (2026-12-17), unverified live:** XMPP presence/status, contact add/rename/remove, typing (XEP-0085), receipts (XEP-0184), carbons (XEP-0280) and MAM history (XEP-0313); Spacebar read-state sync, pins, kick/ban, jump to a message, @mention suggestions; desktop notifications and the dock badge. Covered by unit tests and the design preview only. XMPP corrections (XEP-0308) and replies (XEP-0461) are likewise unit-tested and previewed only; a correction that fails to send keeps the new text on screen with a notice. Not done: XMPP Invisible (no XEP-0186 parser), keyboard selection in mention suggestions.
-- **Second round (2026-12-17), unverified live:** multi-line composer; XMPP file sharing (XEP-0363/0066), inline pictures, reactions (XEP-0444), delete for everyone (XEP-0424), saved history, occupant private messages, invites (XEP-0249), moderation, topic changes and in-conversation search; Spacebar custom-emoji reactions, server search, channel permission overwrites, thread archiving, ban with message deletion and server deletion. Unit-tested and checked in the design preview only. Work through `docs/LIVE_TEST_CHECKLIST.md` to verify them. Known gaps: uploads are read into memory whole (up to 100 MB); the upload service is looked for only among the server's disco items; carbons of occupant private messages are ignored; in rooms a reaction or deletion shows at once but relies on the room echoing it; room passwords are still not saved. After "Load earlier messages" on XMPP the view may jump.
+- **Second round (2026-12-17), unverified live:** multi-line composer; XMPP file sharing (XEP-0363/0066), inline pictures, reactions (XEP-0444), delete for everyone (XEP-0424), saved history, occupant private messages, invites (XEP-0249), moderation, topic changes and in-conversation search; Spacebar custom-emoji reactions, server search, channel permission overwrites, thread archiving, ban with message deletion and server deletion. Unit-tested and checked in the design preview only. Work through `docs/LIVE_TEST_CHECKLIST.md` to verify them. Known gaps: the upload service is looked for only among the server's disco items; carbons of occupant private messages are ignored; in rooms a reaction or deletion shows at once but relies on the room echoing it. (Uploads are sent from disk as they go since 0.2.0, not read into memory.) After "Load earlier messages" on XMPP the view may jump.
 - **Spacebar inbox and pings (2026-12-18), unverified live:** the inbox (bell) with unread channels, "Mark read" (one channel's `ack`) and "Mark all read" (`POST read-states/ack-bulk`), and its Mentions tab (`GET users/@me/mentions`, 25 at a time); highlighted messages that mention you, @everyone/@here or one of your roles (your own included, so you can ping yourself); coloured @mentions that open a profile; white unread dots on channels and categories; channel icons (the channel's `icon` image from the CDN's `channel-icons`, fetched when its server is opened); and permissions (from roles only, before channel overwrites) and mutual servers on profiles. Built from Spacebar's server source and checked against a mock server, the design preview and the Android emulator. Not yet tried against spacebar.chat. Unicode emoji in channel names already showed as text.
 - **Phones draw behind the system bars (2026-12-18):** Arkta now runs edge to edge on Android and pads itself by the status bar, navigation bar and keyboard sizes the host sends (`app:insets`). The strips under the bars take the colour of the screen below them, and the chat's part slides with the chat. Checked on the emulator (API 36, gesture navigation, on-screen keyboard); not yet on a phone with three-button navigation, a display cutout or in landscape. The inbox and the bell now count only channels you can see.
 - **Spacebar markdown and link previews (2026-12-18):** bold, italics, underline, strikethrough, spoilers, inline code and code blocks (no syntax colouring), quotes (`>` and `>>>`), headers, `-#` small text, lists, masked links (asked before opening) and bare links. Messages of only emoji (unicode or custom, up to 27) show large, and `<t:…>` timestamps use their style (`R` shows e.g. "3 hours ago", worked out when the message is drawn, so it doesn't tick on its own). On Android the system's monospace typeface is registered with Lynx for code. Link previews show the site, a side thumbnail for articles and a play button on videos (tapping opens the link; videos don't play inside Arkta). By default their pictures load from the site linked, over HTTPS and only from public addresses (Settings › Privacy & security can limit them to the instance and GIF services). Checked in the design preview and the emulator, not yet against spacebar.chat.
@@ -81,12 +81,17 @@ only, certificates a user installed are not trusted, no iOS.
 
 - **No end-to-end encryption** (no OMEMO, OpenPGP or OTR). TLS protects only the
   client-to-server hop.
-- **Saved history is plain text on disk:** when kept (Settings, default Keep), XMPP
-  messages are saved per conversation as JSONL readable only by your macOS user, not
-  encrypted. Choosing Don't keep stops saving; "Delete saved history" removes it.
-- **Room passwords** are kept in memory for rejoins and never saved to bookmarks. A
-  password-protected autojoin room will therefore fail on the next sign-in until you
-  join it again from the sheet.
+- **Saved history is encrypted (0.2.0):** when kept (Settings, default Keep), each XMPP
+  conversation is one AES-256-GCM sealed file, readable only by your user (macOS) or by
+  Arkta (Android). The key is 32 random bytes in the macOS Keychain or the Android
+  Keystore, never on disk; without it nothing is saved and Arkta says so. Plain files
+  from 0.1.x are sealed and removed at the next sign-in. Because Mac builds are signed ad
+  hoc, macOS may ask once after each update whether Arkta may use the "Arkta history"
+  Keychain item; choose Always Allow. Unit-tested; not yet tried with a live account.
+- **Room passwords (0.2.0)** are saved only when you tick "Save the room password" while
+  joining, and only once the room accepts it, in the Keychain or Keystore (never in
+  bookmarks). A saved password the room later refuses is removed, and so is the one for a
+  room you remove from the list. Not yet tried against a live server.
 - **Not supported in rooms:** room configuration, affiliation lists, and room avatars set
   by owners. Banning needs the occupant's real address.
 - **Address detection:** some services answer `item-not-found` for hidden rooms as
@@ -111,8 +116,17 @@ only, certificates a user installed are not trusted, no iOS.
   **pinch-to-zoom is untested**, as is everything on a real phone. A swipe left on a message
   always means reply, so the member list opens from a swipe on space between messages, the
   header, or its button.
-- **Backend restarts:** if the host restarts the backend, the session is lost and the
-  user must press Reconnect.
+- **Backend restarts (0.2.0):** if the backend stops, the host starts it again and Arkta
+  signs back in: XMPP with the saved password or the one typed at this session's
+  sign-in (as Reconnect does), Spacebar only with a saved sign-in token (otherwise it
+  asks you to sign in). Settings are sent again first. Joined rooms are rejoined by the
+  new session as after any reconnect. Not yet tried by stopping a live backend.
+- **Android updates (0.2.0):** Settings › About checks this project's GitHub releases
+  (and, unless switched off, so does each start). A release offers an update only if
+  it carries `update.json` (see README, Making a release). The APK's checksum, package,
+  version and signing certificate are checked before Android's installer asks you.
+  Checking was tried against GitHub from the emulator; downloading and installing
+  needs a release that offers an update, so it is untested until one exists.
 
 ## Proposed next milestones
 

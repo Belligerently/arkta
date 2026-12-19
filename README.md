@@ -9,7 +9,7 @@ pictures. Everything you see is rendered by **Lynx** (ReactLynx + TypeScript) in
 There is no Swift, AppKit, Electron, WebView, HTML/DOM rendering, FFI code of our own, or
 Node addon. (Rust crates such as the Keychain one call Apple's C APIs internally.)
 
-The logo lives in `brand/`; `python3 scripts/make-brand.py` rebuilds the app icons from it.
+The logo lives in `brand/`; `python3 scripts/make-brand.py` rebuilds the app icons from it. The name and logo aren't under the GPL (see [brand/LICENSE.md](brand/LICENSE.md)).
 
 It also signs in to **Spacebar** instances (the open-source, Discord-compatible chat
 server). You can be signed in to both at once; Arkta shows one platform's screens at a
@@ -163,7 +163,8 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
   - You can leave a room, or leave and forget it.
 - **Bookmarks (XEP-0402):** "Rejoin automatically" stores a private bookmark on your
   server, and bookmarked rooms are joined after sign-in. Room passwords are never
-  written into bookmarks.
+  written into bookmarks; "Save the room password" keeps one in the Keychain or
+  Keystore instead, once the room accepts it.
 - **Profile pictures:**
   - Contacts' published avatars (XEP-0084) and vCard avatars (XEP-0153) are shown.
   - Room occupants' vCard avatars are shown too.
@@ -218,8 +219,9 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
 
 The same UI and backend run on Android phones (arm64), with a phone layout and a Kotlin
 host in place of Node. Build with `scripts/build-android.sh`, run with
-`scripts/android-run.sh`. Not yet tested against a live server; see
-[docs/ANDROID.md](docs/ANDROID.md).
+`scripts/android-run.sh`. Spacebar has been used on a real phone; XMPP not yet. See
+[docs/ANDROID.md](docs/ANDROID.md). Settings › About checks GitHub for new releases and
+installs them after Android asks you.
 
 ## Requirements
 
@@ -308,7 +310,7 @@ variable is set.
 ## Tests
 
 ```bash
-cd backend && cargo test          # 94 tests: IPC contract, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
+cd backend && cargo test          # 97 tests: IPC contract, encrypted history, streamed uploads, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
                                   #   Spacebar discovery/sign-in/message/member parsing and a mock-instance session test
 cd app && npm test                # 143 tests: markdown, inbox, timestamps, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
                                   #   Spacebar permissions (hidden channels, read-only channels, owner/admin/timeout), roles, member grouping and presence,
@@ -425,6 +427,8 @@ Arkta is a prototype: read the release notes for what has and hasn't been tested
   certificate if you like (`apksigner verify --print-certs`): SHA-256
   `584f492e96d35f2f9070a9410b243550fc46369b6f9ef70c77e4bcf35c821938`.
 - Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
+- From 0.2.0 on, Android updates itself from Settings › About (it checks at each start
+  unless you switch that off). You still confirm every install.
 
 ## Making a release
 
@@ -435,7 +439,10 @@ python3 scripts/third-party-notices.py      # after any dependency change
 ```
 
 Bump the version in `app/package.json` and `android/app/build.gradle.kts`
-(`versionName`, and `versionCode` by one) first. The Android release key lives
+(`versionName`, and `versionCode` by one) first. For phones to be offered the release,
+attach `update.json` next to the APK:
+`{"versionCode": <n>, "versionName": "<shown name>", "apk": "<APK asset name>", "sha256": "<APK SHA-256>"}`.
+The newest release (pre-releases included) that has one is what phones see. The Android release key lives
 outside the repository in `~/.arkta-signing/arkta-release.p12`, with its password
 in the macOS Keychain ("Arkta Android release key"). **Back up both**: Android only
 installs an update signed with the same key, so losing it means people have to
@@ -447,6 +454,11 @@ Arkta is free software: you can redistribute it and/or modify it under the terms
 the GNU General Public License as published by the Free Software Foundation, either
 version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
 It comes with no warranty.
+
+The **name and logo are not under the GPL**: you may use them, unchanged, to refer to
+Arkta, but a modified version needs its own name and icon. See
+[brand/LICENSE.md](brand/LICENSE.md) for which files that covers and what needs
+permission.
 
 Every source file says so in its first lines (`SPDX-License-Identifier: GPL-3.0-or-later`).
 Four files are unchanged from the create-lynxtron template and keep its Apache-2.0

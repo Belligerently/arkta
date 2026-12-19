@@ -20,11 +20,16 @@ base64 = "0.22"
 # Spacebar (Discord-compatible REST + JSON gateway). TLS is always verified:
 # reqwest uses the OS verifier, and the gateway uses the same verifier through
 # tokio-rustls. Both share the aws-lc-rs provider tokio-xmpp already uses.
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart", "stream"] }
+# Uploads are read from disk as they are sent, not loaded whole (already in the tree via reqwest).
+tokio-util = { version = "0.7", features = ["io"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tokio-rustls = "0.26"
 rustls-platform-verifier = "0.7"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Saved XMPP history is encrypted at rest (AES-256-GCM, key in the Keychain or Keystore).
+# The same crypto library rustls already uses here, so nothing new is shipped.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 
 # "Remember password": the macOS Keychain. Same version tokio-xmpp's TLS
 # stack already pulls in.

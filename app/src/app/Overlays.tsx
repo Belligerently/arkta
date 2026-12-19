@@ -28,7 +28,7 @@ export interface SheetProps {
   onAddContact?: (jid: string) => void;
   /** Already in your contacts (bare JIDs). */
   contacts?: string[];
-  onJoin: (room: string, nick: string, password: string | undefined, remember: boolean) => void;
+  onJoin: (room: string, nick: string, password: string | undefined, remember: boolean, savePassword: boolean) => void;
 }
 
 function DirRow({ item, onTap }: { item: DirectoryItem; onTap: () => void }) {
@@ -59,6 +59,7 @@ export function NewSheet(props: SheetProps) {
   const [seed, setSeed] = useState(props.initialText ?? '');
   const [reqId, setReqId] = useState('');
   const [remember, setRemember] = useState(true);
+  const [savePw, setSavePw] = useState(false);
   const [browseService, setBrowseService] = useState(service ?? '');
   const [browseFilter, setBrowseFilter] = useState('');
   const form = useRef({ nick: props.defaultNick, password: '' });
@@ -95,7 +96,7 @@ export function NewSheet(props: SheetProps) {
 
   const kind = current?.kind;
   const info = current?.room;
-  const join = () => cand && props.onJoin(cand.jid, form.current.nick.trim() || props.defaultNick, form.current.password || undefined, remember);
+  const join = () => cand && props.onJoin(cand.jid, form.current.nick.trim() || props.defaultNick, form.current.password || undefined, remember, savePw);
   const message = () => cand && props.onDirect(cand.jid);
 
   let primary: { label: string; run: () => void } | null = null;
@@ -232,8 +233,16 @@ export function NewSheet(props: SheetProps) {
                   on={remember}
                   onChange={setRemember}
                   label="Rejoin automatically"
-                  hint="Saves a private bookmark on your server. Room passwords are never saved."
+                  hint="Saves a private bookmark on your server. The room password never goes there."
                 />
+                {info?.password_protected ? (
+                  <Checkbox
+                    on={savePw}
+                    onChange={setSavePw}
+                    label="Save the room password"
+                    hint={`Kept in the ${VAULT_SHORT} on this device once the room accepts it, so Arkta can rejoin. Removed if the room refuses it or you remove the room.`}
+                  />
+                ) : null}
               </view>
             ) : (
               <view className={`Result Result-col ${mo('enter-rise')}`}>

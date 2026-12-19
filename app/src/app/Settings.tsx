@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
-import { useState } from '@lynx-js/react';
+import { useEffect, useState } from '@lynx-js/react';
 import type { IconName } from './icons';
-import { Avatar, Btn, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, IS_MOBILE } from './ui';
-import type { ConnState, SbUser, Settings } from './xmpp';
+import { Avatar, Btn, Checkbox, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, IS_MOBILE } from './ui';
+import { knownUpdate, onGlobal, updateCall, type ConnState, type SbUser, type Settings, type UpdateAnswer } from './xmpp';
 
 export type SettingsPage = 'appearance' | 'account' | 'privacy' | 'about';
 
@@ -110,6 +110,73 @@ function tint(c: string): string {
   if (!m) return c;
   const n = parseInt(m[1], 16);
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, 0.16)`;
+}
+
+/** Android: Arkta's version and updates from the project's GitHub releases. */
+function Updates({ auto, onAuto }: { auto: boolean; onAuto: (v: boolean) => void }) {
+  const [ans, setAns] = useState<UpdateAnswer | null>(knownUpdate());
+  const [busy, setBusy] = useState<'' | 'check' | 'get'>('');
+  const [note, setNote] = useState('');
+  const [current, setCurrent] = useState('');
+  const [got, setGot] = useState(0);
+  useEffect(() => {
+    updateCall('app:updateInfo').then((a) => a.current && setCurrent(a.current));
+    const offP = onGlobal('app:updateProgress', (d) => typeof d?.got === 'number' && setGot(d.got));
+    const offR = onGlobal('app:updateResult', (d) => {
+      setBusy('');
+      setNote(d?.message || '');
+    });
+    return () => {
+      offP();
+      offR();
+    };
+  }, []);
+  const check = () => {
+    setBusy('check');
+    setNote('');
+    updateCall('app:checkUpdate').then((a) => {
+      setBusy('');
+      setAns(a);
+      if (!a.ok) setNote(a.message || 'Couldn\'t check for updates.');
+      else if (!a.available) setNote('Arkta is up to date.');
+    });
+  };
+  const install = () => {
+    setBusy('get');
+    setGot(0);
+    setNote('');
+    updateCall('app:installUpdate').then((a) => {
+      if (!a.ok) {
+        setBusy('');
+        setNote(a.message || 'The update couldn\'t be installed.');
+      } else {
+        setNote('Downloaded and checked. Confirm the install in the window Android shows.');
+        setBusy('');
+      }
+    });
+  };
+  const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
+  return (
+    <>
+      <text className="SetLabel">Updates</text>
+      <view className="SetFacts">
+        <Fact label="VERSION" value={current || '…'} />
+        {ans?.ok && ans.available ? <Fact label="NEW" value={`${ans.version}${ans.size ? ` (${mb(ans.size)})` : ''}`} /> : null}
+      </view>
+      <view className="Inline SetRow">
+        {ans?.ok && ans.available ? (
+          <Btn label={busy === 'get' ? (got ? `Downloading ${mb(got)}…` : 'Downloading…') : `Update to ${ans.version}`} disabled={!!busy} onTap={install} />
+        ) : (
+          <Btn label={busy === 'check' ? 'Checking…' : 'Check for updates'} kind="secondary" disabled={!!busy} onTap={check} />
+        )}
+      </view>
+      {note ? <text className="SetHint">{note}</text> : null}
+      <Checkbox on={auto} onChange={onAuto} label="Check when Arkta starts" hint="Asks GitHub for the project's latest release. Nothing is downloaded until you tap Update." />
+      <text className="SetHint">
+        Updates come from this project's GitHub releases. Before Android sees the download, Arkta checks its checksum, that it is Arkta, and that it carries Arkta's release signature. Android then asks you to confirm.
+      </text>
+    </>
+  );
 }
 
 function Fact({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
@@ -290,7 +357,7 @@ export function SettingsSheet({
                     ]}
                   />
                   <text className="SetHint">
-                    Keeps the last 500 messages of each XMPP conversation between sessions, in files only {IS_MOBILE ? 'Arkta' : 'your user account'} can read. They aren't encrypted on disk. Choosing Don't keep stops saving but leaves what's already saved: delete it below. Spacebar history always comes from the server.
+                    Keeps the last 500 messages of each XMPP conversation between sessions, encrypted, in files only {IS_MOBILE ? 'Arkta' : 'your user account'} can read. The key is kept in the {VAULT_SHORT}. Choosing Don't keep stops saving but leaves what's already saved: delete it below. Spacebar history always comes from the server.
                   </text>
                   {onClearHistory ? (
                     <view className="SetRow">
@@ -386,7 +453,8 @@ export function SettingsSheet({
                           : 'kept in memory only, not saved'
                       }
                     />
-                    <Fact label="ROOMS" value="room passwords are never saved in bookmarks" />
+                    <Fact label="ROOMS" value={`room passwords only if you tick Save when joining, in the ${VAULT_SHORT}; never in bookmarks`} />
+                    <Fact label="HISTORY" value={`encrypted on ${DEVICE} (AES-256-GCM), key in the ${VAULT_SHORT}`} />
                   </view>
                   <text className="SetLabel">Spacebar</text>
                   <view className="SetFacts">
@@ -416,14 +484,15 @@ export function SettingsSheet({
                   <text className="SetHint">
                     Arkta's Application Support folder holds your appearance settings, the last XMPP address you
                     signed in with (and its server, if you set one), and the last Spacebar instance and email or phone. Never a
-                    password or token: those are only ever in the {VAULT_SHORT}, and only if you asked Arkta to remember them.
+                    password or token: those are only ever in the {VAULT_SHORT}, and only if you asked Arkta to remember them. Saved XMPP history is encrypted with a key that is also kept only in the {VAULT_SHORT}.
                   </text>
                 </>
               ) : null}
 
+              {page === 'about' && IS_MOBILE ? <Updates auto={(settings.updates ?? 'auto') === 'auto'} onAuto={(v) => set('updates', v ? 'auto' : 'manual')} /> : null}
               {page === 'about' ? (
                 <view className="SetFacts">
-                  <Fact label="APP" value="Arkta (prototype)" />
+                  <Fact label="APP" value="Arkta (alpha)" />
                   <Fact label="UI" value="Lynx (ReactLynx) in Lynxtron" />
                   <Fact label="BACKEND" value={backendVersion ? `xmpp-core ${backendVersion} (Rust, tokio-xmpp)` : 'not running'} />
                   <Fact label="XEPS" value="0030 0045 0059 0084 0115 0153 0249 0402" />

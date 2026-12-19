@@ -65,6 +65,9 @@ pub enum Command {
         /// Also store an autojoin bookmark (XEP-0402) so the room returns next session.
         #[serde(default)]
         remember: bool,
+        /// Save `password` in the Keychain / Keystore once the room accepts it.
+        #[serde(default)]
+        save_password: bool,
     },
     LeaveRoom {
         room: String,

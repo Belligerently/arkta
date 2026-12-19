@@ -471,7 +471,7 @@ export type Command =
   | { type: 'send_message'; to: string; body: string; client_id?: string; replace?: string; reply?: ReplyTo }
   | { type: 'get_contacts' }
   | { type: 'ping' }
-  | { type: 'join_room'; room: string; nick: string; password?: string; remember?: boolean }
+  | { type: 'join_room'; room: string; nick: string; password?: string; remember?: boolean; save_password?: boolean }
   | { type: 'leave_room'; room: string; forget?: boolean }
   | { type: 'send_room_message'; room: string; body: string; client_id?: string; replace?: string; reply?: ReplyTo }
   | { type: 'set_avatar'; path: string }
@@ -564,6 +564,8 @@ export interface Settings {
   history: 'keep' | 'off';
   /** Spacebar link previews: pictures from any site, or only the instance and GIF services. */
   previews?: 'any' | 'instance';
+  /** Android: look for a new release on GitHub each time Arkta starts. */
+  updates?: 'auto' | 'manual';
 }
 export const DEFAULT_SETTINGS: Settings = { look: 'arkta', mode: 'system', motion: 'full', platform: 'xmpp', notify: 'text', history: 'keep' };
 
@@ -716,6 +718,20 @@ export function insetsOf(d: any): Insets {
 }
 
 /** Phones: the current insets (later changes come as the `app:insets` global event). */
+/** Android in-app updates (see Updater.kt). */
+export type UpdateAnswer = { ok: boolean; available?: boolean; version?: string; size?: number; current?: string; message?: string; permission?: boolean };
+let lastUpdate: UpdateAnswer | null = null;
+export const knownUpdate = () => lastUpdate;
+export function updateCall(name: 'app:checkUpdate' | 'app:installUpdate' | 'app:updateInfo'): Promise<UpdateAnswer> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call(name, {}, (res: any) => {
+      const a: UpdateAnswer = res && typeof res === 'object' ? res : { ok: false, message: 'No answer from the app.' };
+      if (name === 'app:checkUpdate' && a.ok) lastUpdate = a;
+      resolve(a);
+    });
+  });
+}
+
 export function getInsets(): Promise<Insets> {
   return new Promise((resolve) => {
     NativeModules.bridge.call('app:insets', {}, (res: any) => resolve(res && res.ok ? insetsOf(res) : NO_INSETS));

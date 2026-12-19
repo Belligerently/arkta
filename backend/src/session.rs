@@ -85,6 +85,7 @@ pub enum SessionCmd {
         nick: String,
         password: Option<String>,
         remember: bool,
+        save_password: bool,
     },
     LeaveRoom {
         room: String,
@@ -587,10 +588,22 @@ enum Internal {
     Uploaded(extras::Uploaded),
 }
 
+/// Run a short blocking call (the Keychain) from the session task without stalling the runtime.
+fn blocking<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
 struct Room {
     nick: String,
-    /// Kept in memory only, to rejoin after a reconnect.
+    /// In memory to rejoin after a reconnect; also in the Keychain/Keystore if you chose to save it.
     password: Option<String>,
+    /// Save the password once the room accepts it.
+    save_pw: bool,
+    /// The password came from the Keychain/Keystore (a rejection removes it there).
+    saved_pw: bool,
     joined: bool,
     name: Option<String>,
     /// Occupants' real addresses, where the room shows them (for bans).
@@ -1038,10 +1051,24 @@ impl Ctx {
         nick: &str,
         password: Option<String>,
         remember: bool,
+        save_password: bool,
     ) {
         let room = match muc::parse_room(room) {
             Ok(r) => r,
             Err(e) => return self.emit(Event::error("invalid_input", e)),
+        };
+        let typed = password.filter(|p| !p.is_empty());
+        let save_pw = save_password && typed.is_some();
+        // No password given: the one you saved for this room, if any.
+        let (password, saved_pw) = match typed {
+            Some(p) => (Some(p), false),
+            None => {
+                let (own, r) = (self.own.to_string(), room.to_string());
+                match blocking(move || crate::keychain::room_load(&own, &r)) {
+                    Some(p) => (Some(p), true),
+                    None => (None, false),
+                }
+            }
         };
         let presence = match muc::join_presence(&room, nick, password.as_deref()) {
             Ok(p) => p,
@@ -1066,6 +1093,8 @@ impl Ctx {
             Room {
                 nick: nick.clone(),
                 password: password.clone(),
+                save_pw,
+                saved_pw,
                 joined: false,
                 name: name.clone(),
                 real: HashMap::new(),
@@ -1107,6 +1136,11 @@ impl Ctx {
             && let Some(p) = muc::leave_presence(&room, &r.nick)
         {
             self.send(stream, p).await;
+        }
+        // Leaving for good: its saved password goes too.
+        if forget {
+            let (own, r) = (self.own.to_string(), room.to_string());
+            blocking(move || crate::keychain::room_forget(&own, &r));
         }
         self.emit(Event::RoomState {
             room: room.to_string(),
@@ -1245,7 +1279,7 @@ impl Ctx {
             })
             .collect();
         for (room, nick, pw) in todo {
-            self.join_room(stream, &room, &nick, pw, false).await;
+            self.join_room(stream, &room, &nick, pw, false, false).await;
         }
     }
 
@@ -1262,6 +1296,14 @@ impl Ctx {
             let cond = muc::stanza_error(&p.payloads).map(|e| e.defined_condition);
             let message = muc::join_error_message(cond.as_ref());
             let joined = self.rooms.get(&room).is_some_and(|r| r.joined);
+            // A saved password the room now refuses is of no use: remove it.
+            if !joined
+                && matches!(cond, Some(DefinedCondition::NotAuthorized))
+                && self.rooms.get(&room).is_some_and(|r| r.saved_pw)
+            {
+                let (own, r) = (self.own.to_string(), room.to_string());
+                blocking(move || crate::keychain::room_forget(&own, &r));
+            }
             let condition = cond.as_ref().map(muc::condition_name);
             self.room_error(&room, message, None, condition);
             if !joined {
@@ -1290,11 +1332,23 @@ impl Ctx {
         if is_self {
             if available {
                 let mut announce = None;
+                let mut save = None;
                 if let Some(r) = self.rooms.get_mut(&room) {
                     r.nick = nick.clone();
                     if !r.joined {
                         r.joined = true;
                         announce = Some(r.name.clone());
+                    }
+                    // The room took the password: now it may be saved, as you asked.
+                    if r.save_pw {
+                        r.save_pw = false;
+                        save = r.password.clone();
+                    }
+                }
+                if let Some(pw) = save {
+                    let (own, rm) = (self.own.to_string(), room.to_string());
+                    if let Err(e) = blocking(move || crate::keychain::room_store(&own, &rm, &pw)) {
+                        self.room_error(&room, e.replace("the password", "the room password"), None, None);
                     }
                 }
                 if let Some(name) = announce {
@@ -2235,7 +2289,7 @@ impl Ctx {
             SessionCmd::Close | SessionCmd::Wake => unreachable!("handled by the loop"),
             // Reconnecting: remember the room; `on_online` joins it.
             SessionCmd::JoinRoom {
-                room, nick, password, ..
+                room, nick, password, save_password, ..
             } if !online => match muc::parse_room(&room) {
                 Ok(r) => {
                     let name = self.bookmarks.get(&r).and_then(|b| b.name.clone());
@@ -2244,6 +2298,8 @@ impl Ctx {
                         Room {
                             nick: nick.trim().to_string(),
                             password,
+                            save_pw: save_password,
+                            saved_pw: false,
                             joined: false,
                             name: name.clone(),
                             real: HashMap::new(),
@@ -2330,8 +2386,9 @@ impl Ctx {
                 nick,
                 password,
                 remember,
+                save_password,
             } => {
-                self.join_room(stream, &room, &nick, password, remember)
+                self.join_room(stream, &room, &nick, password, remember, save_password)
                     .await
             }
             SessionCmd::LeaveRoom { room, forget } => self.leave_room(stream, &room, forget).await,
@@ -2854,6 +2911,7 @@ mod tests {
             nick: "me".into(),
             password: None,
             remember: false,
+            save_password: false,
         };
         let Some(Event::Error { code, room, .. }) = join.offline_event("Not connected") else {
             panic!()

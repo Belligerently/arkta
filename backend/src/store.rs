@@ -4,16 +4,24 @@
 //! XMPP message history saved on this computer, so conversations are there
 //! again after a restart. Off until the UI sends `history_settings {keep: true}`.
 //!
-//! Layout: `<app data>/history/<account>/<conversation>.jsonl`, where both
-//! names are SHA-1 hex of the address (no address ever becomes a path). The
-//! first line of a file says which conversation it is; every other line is one
-//! `SavedMsg`. Directories are 0700 and files 0600. Messages are not encrypted
-//! on disk. Passwords are never here, and Spacebar is never stored.
+//! Layout: `<app data>/history/<account>/<conversation>.ark`, where both
+//! names are SHA-1 hex of the address (no address ever becomes a path). Each
+//! file is sealed with AES-256-GCM (`ARKH1`, a random 96-bit nonce, then the
+//! ciphertext; the file's name is the associated data, so files can't be
+//! swapped between conversations). Inside, the first line says which
+//! conversation it is and every other line is one `SavedMsg`. The key is 32
+//! random bytes kept in the Keychain (macOS) or the Android Keystore (through
+//! the host), never on disk. Without it nothing is written. Plain `.jsonl`
+//! files from before 0.2.0 are sealed and removed at the next sign-in.
+//! Directories are 0700 and files 0600. Passwords are never here, and Spacebar
+//! is never stored.
 //!
 //! The store sees every event on its way to the UI (`observe`) and keeps what
 //! belongs to the signed-in XMPP account. All file work runs on one thread.
 
 use crate::ipc::{Command, ConnState, Event, HistoryItem, SavedMsg};
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
@@ -142,11 +150,68 @@ struct Conv {
     touched: Instant,
 }
 
+/// The history key: not looked for yet, ready, or not available (nothing is written then).
+enum Key {
+    Unloaded,
+    Ready(LessSafeKey),
+    Missing,
+}
+
 pub struct Store {
     root: PathBuf,
     keep: bool,
     account: Option<String>,
     convs: HashMap<String, Conv>,
+    key: Key,
+    /// Where the key comes from (the Keychain or Keystore; tests give one).
+    load_key: fn() -> Result<[u8; 32], String>,
+    /// Said once per run that history can't be saved.
+    told: bool,
+}
+
+const MAGIC: &[u8] = b"ARKH1";
+
+/// The device's history key from the Keychain/Keystore, made and saved there the first time.
+/// A key that can't be read (as opposed to one that isn't there) is an error: a new one would
+/// make everything already saved unreadable.
+fn keychain_key() -> Result<[u8; 32], String> {
+    let b64 = base64::engine::general_purpose::STANDARD;
+    if let Some(saved) = crate::keychain::history_key_load()? {
+        let bytes = b64.decode(saved.trim()).map_err(|_| "The saved history key is damaged.".to_string())?;
+        return bytes.try_into().map_err(|_| "The saved history key is damaged.".to_string());
+    }
+    let mut k = [0u8; 32];
+    aws_lc_rs::rand::fill(&mut k).map_err(|_| "Could not make a history key.".to_string())?;
+    crate::keychain::history_key_store(&b64.encode(k))?;
+    Ok(k)
+}
+
+fn aad(name: &str) -> Vec<u8> {
+    format!("arkta-history-v1:{name}").into_bytes()
+}
+
+fn seal(key: &LessSafeKey, name: &str, plain: Vec<u8>) -> Option<Vec<u8>> {
+    let mut nonce = [0u8; NONCE_LEN];
+    aws_lc_rs::rand::fill(&mut nonce).ok()?;
+    let mut data = plain;
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(aad(name)), &mut data).ok()?;
+    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + data.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&data);
+    Some(out)
+}
+
+fn open(key: &LessSafeKey, name: &str, sealed: &[u8]) -> Option<String> {
+    let rest = sealed.strip_prefix(MAGIC)?;
+    if rest.len() < NONCE_LEN {
+        return None;
+    }
+    let (n, ct) = rest.split_at(NONCE_LEN);
+    let nonce = Nonce::try_assume_unique_for_key(n).ok()?;
+    let mut buf = ct.to_vec();
+    let plain = key.open_in_place(nonce, Aad::from(aad(name)), &mut buf).ok()?;
+    String::from_utf8(plain.to_vec()).ok()
 }
 
 /// Same message? (By id, archive id, room id, or same text from the same side within two minutes.)
@@ -160,7 +225,35 @@ fn same(m: &SavedMsg, id: Option<&str>, aid: Option<&str>, sid: Option<&str>, ow
 
 impl Store {
     pub fn new(root: PathBuf) -> Self {
-        Store { root, keep: false, account: None, convs: HashMap::new() }
+        Store { root, keep: false, account: None, convs: HashMap::new(), key: Key::Unloaded, load_key: keychain_key, told: false }
+    }
+
+    /// The key, looked for once (this can show a Keychain prompt, so only when history is kept).
+    fn key(&mut self) -> Option<&LessSafeKey> {
+        if matches!(self.key, Key::Unloaded) {
+            self.key = match (self.load_key)().ok().and_then(|k| UnboundKey::new(&AES_256_GCM, &k).ok()) {
+                Some(k) => Key::Ready(LessSafeKey::new(k)),
+                None => Key::Missing,
+            };
+        }
+        match &self.key {
+            Key::Ready(k) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// Seal the plain files left from before encryption, then remove them.
+    fn seal_old_files(&mut self, dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let old: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect();
+        let Some(key) = self.key() else { return };
+        for p in old {
+            let Some(name) = p.file_stem().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+            let Some((h, msgs)) = std::fs::read_to_string(&p).ok().and_then(|t| parse(&t)) else { continue };
+            if write_file(&dir.join(format!("{name}.ark")), key, &name, &h, &msgs).is_ok() {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
     }
 
     fn run(mut self, rx: smpsc::Receiver<Op>, out: mpsc::UnboundedSender<Event>) {
@@ -231,18 +324,30 @@ impl Store {
             return vec![];
         }
         let Some(dir) = self.account_dir() else { return vec![] };
+        if self.key().is_none() {
+            if self.told {
+                return vec![];
+            }
+            self.told = true;
+            return vec![Event::error(
+                "history",
+                "Saved history is off for now: Arkta couldn't get its encryption key from this device's secure storage.",
+            )];
+        }
+        self.seal_old_files(&dir);
         let Ok(entries) = std::fs::read_dir(&dir) else { return vec![] };
         let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
             .filter_map(|e| e.ok())
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .filter(|p| p.extension().is_some_and(|x| x == "ark"))
             .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
             .collect();
         files.sort_by_key(|f| std::cmp::Reverse(f.0));
         files.truncate(EMIT_CONVERSATIONS);
         let mut out = Vec::new();
+        let Some(key) = self.key() else { return vec![] };
         for (_, p) in files {
-            if let Some((h, msgs)) = read_file(&p) {
+            if let Some((h, msgs)) = read_file(&p, key) {
                 let start = msgs.len().saturating_sub(EMIT);
                 out.push(Event::Cached { jid: h.chat, room: h.room, messages: msgs[start..].to_vec() });
             }
@@ -253,8 +358,9 @@ impl Store {
     fn conv(&mut self, chat: &str, room: bool) -> Option<&mut Conv> {
         let dir = self.account_dir()?;
         if !self.convs.contains_key(chat) {
-            let path = dir.join(format!("{}.jsonl", hash(chat)));
-            let (room, msgs) = read_file(&path).map(|(h, m)| (h.room, m)).unwrap_or((room, vec![]));
+            let path = dir.join(format!("{}.ark", hash(chat)));
+            let key = self.key()?;
+            let (room, msgs) = read_file(&path, key).map(|(h, m)| (h.room, m)).unwrap_or((room, vec![]));
             self.convs.insert(chat.to_string(), Conv { room, msgs, dirty: false, touched: Instant::now() });
         }
         let c = self.convs.get_mut(chat)?;
@@ -265,7 +371,7 @@ impl Store {
     /// Only touch a conversation already saved or loaded (reactions, retractions).
     fn existing(&mut self, chat: &str) -> Option<&mut Conv> {
         let dir = self.account_dir()?;
-        if !self.convs.contains_key(chat) && !dir.join(format!("{}.jsonl", hash(chat))).exists() {
+        if !self.convs.contains_key(chat) && !dir.join(format!("{}.ark", hash(chat))).exists() {
             return None;
         }
         self.conv(chat, false)
@@ -406,13 +512,14 @@ impl Store {
         if dirty.is_empty() {
             return;
         }
-        if make_private_dir(&self.root).is_err() || make_private_dir(&dir).is_err() {
+        if self.key().is_none() || make_private_dir(&self.root).is_err() || make_private_dir(&dir).is_err() {
             return;
         }
+        let Key::Ready(key) = &self.key else { return };
         for chat in dirty {
             let Some(c) = self.convs.get_mut(&chat) else { continue };
-            let path = dir.join(format!("{}.jsonl", hash(&chat)));
-            if write_file(&path, &Header { chat: chat.clone(), room: c.room }, &c.msgs).is_ok() {
+            let name = hash(&chat);
+            if write_file(&dir.join(format!("{name}.ark")), key, &name, &Header { chat: chat.clone(), room: c.room }, &c.msgs).is_ok() {
                 c.dirty = false;
             }
         }
@@ -438,7 +545,16 @@ fn make_private_dir(p: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn write_file(path: &Path, header: &Header, msgs: &[SavedMsg]) -> std::io::Result<()> {
+/// Write a conversation, sealed (`name` is the file's name without `.ark`).
+fn write_file(path: &Path, key: &LessSafeKey, name: &str, header: &Header, msgs: &[SavedMsg]) -> std::io::Result<()> {
+    let mut plain = Vec::new();
+    serde_json::to_writer(&mut plain, header)?;
+    plain.push(b'\n');
+    for m in msgs {
+        serde_json::to_writer(&mut plain, m)?;
+        plain.push(b'\n');
+    }
+    let sealed = seal(key, name, plain).ok_or_else(|| std::io::Error::other("seal"))?;
     let tmp = path.with_extension("tmp");
     {
         let mut o = std::fs::OpenOptions::new();
@@ -448,22 +564,22 @@ fn write_file(path: &Path, header: &Header, msgs: &[SavedMsg]) -> std::io::Resul
             use std::os::unix::fs::OpenOptionsExt;
             o.mode(0o600);
         }
-        let f = o.open(&tmp)?;
-        let mut w = std::io::BufWriter::new(f);
-        serde_json::to_writer(&mut w, header)?;
-        w.write_all(b"\n")?;
-        for m in msgs {
-            serde_json::to_writer(&mut w, m)?;
-            w.write_all(b"\n")?;
-        }
-        w.flush()?;
+        let mut f = o.open(&tmp)?;
+        f.write_all(&sealed)?;
+        f.flush()?;
     }
     std::fs::rename(&tmp, path)
 }
 
-/// A conversation file: its header and messages (bad lines are skipped).
-fn read_file(path: &Path) -> Option<(Header, Vec<SavedMsg>)> {
-    let text = std::fs::read_to_string(path).ok()?;
+/// A sealed conversation file: its header and messages (bad lines are skipped). `None` if it
+/// isn't there or doesn't open with this key.
+fn read_file(path: &Path, key: &LessSafeKey) -> Option<(Header, Vec<SavedMsg>)> {
+    let name = path.file_stem()?.to_str()?;
+    let text = open(key, name, &std::fs::read(path).ok()?)?;
+    parse(&text)
+}
+
+fn parse(text: &str) -> Option<(Header, Vec<SavedMsg>)> {
     let mut lines = text.lines();
     let header: Header = serde_json::from_str(lines.next()?).ok()?;
     let mut msgs: Vec<SavedMsg> = lines.filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -481,6 +597,15 @@ mod tests {
         let p = std::env::temp_dir().join(format!("arkta-store-test-{}-{}", std::process::id(), crate::ipc::now_ms() ^ rand_bits()));
         let _ = std::fs::remove_dir_all(&p);
         p
+    }
+
+    fn test_key() -> Result<[u8; 32], String> {
+        Ok([7; 32])
+    }
+
+    /// A store with a fixed key (the real one is in the Keychain).
+    fn store(root: PathBuf) -> Store {
+        Store { load_key: test_key, ..Store::new(root) }
     }
 
     fn rand_bits() -> u64 {
@@ -509,7 +634,7 @@ mod tests {
     #[test]
     fn keeps_nothing_until_asked() {
         let root = tmp();
-        let mut s = Store::new(root.clone());
+        let mut s = store(root.clone());
         assert!(s.sign_in("me@example.org").is_empty());
         s.apply(received("ana@example.org/x", "a", "hi", 1));
         s.flush();
@@ -519,7 +644,7 @@ mod tests {
     #[test]
     fn saves_edits_reactions_retractions_and_reloads() {
         let root = tmp();
-        let mut s = Store::new(root.clone());
+        let mut s = store(root.clone());
         s.set_keep(true);
         s.sign_in("me@example.org");
         s.apply(received("ana@example.org/x", "a", "hi", 1000));
@@ -539,8 +664,12 @@ mod tests {
             let f = std::fs::read_dir(&acct).unwrap().next().unwrap().unwrap().path();
             assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
             assert!(!f.to_string_lossy().contains("ana"));
+            // Sealed: no message text or address in the file.
+            let raw = std::fs::read(&f).unwrap();
+            assert!(raw.starts_with(MAGIC));
+            assert!(!String::from_utf8_lossy(&raw).contains("ana") && !String::from_utf8_lossy(&raw).contains("yo!"));
         }
-        let mut again = Store::new(root.clone());
+        let mut again = store(root.clone());
         again.set_keep(true);
         let evs = again.sign_in("me@example.org");
         let Some(Event::Cached { jid, room, messages }) = evs.first() else { panic!("{evs:?}") };
@@ -552,7 +681,7 @@ mod tests {
         // The real sender can.
         again.apply(Event::Retracted { chat: "ana@example.org".into(), sender: "ana@example.org".into(), id: "a".into(), own: false, occupant_id: None });
         again.flush();
-        let mut third = Store::new(root.clone());
+        let mut third = store(root.clone());
         third.set_keep(true);
         let Some(Event::Cached { messages, .. }) = third.sign_in("me@example.org").into_iter().next() else { panic!() };
         assert!(messages[0].retracted && messages[0].body.is_empty());
@@ -565,7 +694,7 @@ mod tests {
     #[test]
     fn rooms_merge_echoes_and_archive_and_cap() {
         let root = tmp();
-        let mut s = Store::new(root.clone());
+        let mut s = store(root.clone());
         s.set_keep(true);
         s.sign_in("me@example.org");
         let rm = |sid: &str, body: &str, ts: u64| Event::RoomMessage {
@@ -596,14 +725,60 @@ mod tests {
             error: None,
         });
         s.flush();
-        let mut again = Store::new(root.clone());
+        let mut again = store(root.clone());
         again.set_keep(true);
         let Some(Event::Cached { room, messages, .. }) = again.sign_in("me@example.org").into_iter().next() else { panic!() };
         assert!(room);
         assert_eq!(messages.len(), EMIT);
         assert_eq!(messages.last().unwrap().body, format!("m{}", KEEP + 19));
-        let all = read_file(&root.join(hash("me@example.org")).join(format!("{}.jsonl", hash("team@conf.example.org")))).unwrap().1;
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[7; 32]).unwrap());
+        let all = read_file(&root.join(hash("me@example.org")).join(format!("{}.ark", hash("team@conf.example.org"))), &key).unwrap().1;
         assert_eq!(all.len(), KEEP);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn seals_old_plain_files_and_refuses_a_wrong_key_or_swapped_file() {
+        let root = tmp();
+        let acct = root.join(hash("me@example.org"));
+        make_private_dir(&root).unwrap();
+        make_private_dir(&acct).unwrap();
+        // A plain file as 0.1.x wrote it.
+        let name = hash("ana@example.org");
+        let old = acct.join(format!("{name}.jsonl"));
+        std::fs::write(&old, "{\"chat\":\"ana@example.org\",\"room\":false}\n{\"sender\":\"ana@example.org\",\"own\":false,\"body\":\"old hi\",\"ts\":5}\n").unwrap();
+        let mut s = store(root.clone());
+        s.set_keep(true);
+        let evs = s.sign_in("me@example.org");
+        let Some(Event::Cached { messages, .. }) = evs.first() else { panic!("{evs:?}") };
+        assert_eq!(messages[0].body, "old hi");
+        assert!(!old.exists());
+        let sealed = acct.join(format!("{name}.ark"));
+        assert!(!String::from_utf8_lossy(&std::fs::read(&sealed).unwrap()).contains("old hi"));
+        // Another key opens nothing.
+        let other = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[8; 32]).unwrap());
+        assert!(read_file(&sealed, &other).is_none());
+        // A file moved to another conversation's name doesn't open either.
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[7; 32]).unwrap());
+        let moved = acct.join(format!("{}.ark", hash("bo@example.org")));
+        std::fs::copy(&sealed, &moved).unwrap();
+        assert!(read_file(&moved, &key).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_nothing_without_a_key() {
+        fn no_key() -> Result<[u8; 32], String> {
+            Err("no".into())
+        }
+        let root = tmp();
+        let mut s = Store { load_key: no_key, ..Store::new(root.clone()) };
+        s.set_keep(true);
+        let evs = s.sign_in("me@example.org");
+        assert!(matches!(evs.first(), Some(Event::Error { .. })), "{evs:?}");
+        assert!(s.sign_in("me@example.org").is_empty(), "said once");
+        s.apply(received("ana@example.org/x", "a", "hi", 1));
+        s.flush();
+        assert!(!root.exists());
     }
 }

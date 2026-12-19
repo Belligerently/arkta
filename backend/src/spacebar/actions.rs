@@ -641,10 +641,9 @@ async fn upload(ctx: &Ctx, channel_id: &str, path: &str, body: &str, reply_to: O
     if meta.len() > MAX_UPLOAD {
         return Err(bad("sb_send_failed", "Arkta can send files up to 25 MB."));
     }
-    let data = tokio::fs::read(p).await.map_err(|_| bad("sb_send_failed", "Arkta couldn't read that file."))?;
-    if data.len() as u64 > MAX_UPLOAD {
-        return Err(bad("sb_send_failed", "Arkta can send files up to 25 MB."));
-    }
+    // Sent straight from disk as the upload goes (never the whole file in memory).
+    let size = meta.len();
+    let data = api::file_body(p, size).await.map_err(|_| bad("sb_send_failed", "Arkta couldn't read that file."))?;
     let name: String = p
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -662,7 +661,7 @@ async fn upload(ctx: &Ctx, channel_id: &str, path: &str, body: &str, reply_to: O
     if let Some(r) = reply_to {
         payload["message_reference"] = json!({ "message_id": r, "channel_id": channel_id });
     }
-    let part = reqwest::multipart::Part::bytes(data)
+    let part = reqwest::multipart::Part::stream_with_length(data, size)
         .file_name(name.clone())
         .mime_str(api::content_type_for(&name))
         .map_err(|_| bad("sb_send_failed", "Arkta couldn't read that file."))?;

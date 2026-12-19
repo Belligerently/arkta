@@ -1325,8 +1325,64 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
         .collect()
 }
 
+/// A request body that reads `path` from disk as it is sent: exactly `size` bytes, in 64 KiB
+/// pieces. If the file turns out shorter, the body ends with an error, so the request fails
+/// instead of sending something cut short.
+pub async fn file_body(path: &std::path::Path, size: u64) -> std::io::Result<reqwest::Body> {
+    Ok(reqwest::Body::wrap_stream(file_stream(path, size).await?))
+}
+
+async fn file_stream(
+    path: &std::path::Path,
+    size: u64,
+) -> std::io::Result<impl futures::Stream<Item = std::io::Result<tokio_util::bytes::Bytes>> + Send + 'static> {
+    use futures::StreamExt;
+    use tokio::io::AsyncReadExt;
+    let f = tokio::fs::File::open(path).await?;
+    let reader = tokio_util::io::ReaderStream::with_capacity(f.take(size), 64 * 1024);
+    let stream = futures::stream::unfold((reader, 0u64, false), move |(mut r, sent, done)| async move {
+        if done {
+            return None;
+        }
+        match r.next().await {
+            Some(Ok(b)) => {
+                let n = sent + b.len() as u64;
+                Some((Ok(b), (r, n, false)))
+            }
+            Some(Err(e)) => Some((Err(e), (r, sent, true))),
+            None if sent < size => Some((Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "file shrank")), (r, sent, true))),
+            None => None,
+        }
+    });
+    Ok(stream)
+}
+
 #[cfg(test)]
 mod tests {
+    async fn read_all(path: &std::path::Path, size: u64) -> Result<Vec<u8>, Vec<u8>> {
+        use futures::StreamExt;
+        let mut st = Box::pin(file_stream(path, size).await.unwrap());
+        let mut out = Vec::new();
+        while let Some(c) = st.next().await {
+            match c {
+                Ok(c) => out.extend_from_slice(&c),
+                Err(_) => return Err(out),
+            }
+        }
+        Ok(out)
+    }
+
+    #[tokio::test]
+    async fn file_body_sends_the_file_and_fails_if_it_is_shorter() {
+        let p = std::env::temp_dir().join(format!("arkta-body-{}", std::process::id()));
+        std::fs::write(&p, b"hello").unwrap();
+        assert_eq!(read_all(&p, 5).await, Ok(b"hello".to_vec()));
+        assert_eq!(read_all(&p, 3).await, Ok(b"hel".to_vec()));
+        assert!(read_all(&p, 9).await.is_err());
+        let _ = std::fs::remove_file(&p);
+    }
+
+
     use super::*;
 
     #[test]

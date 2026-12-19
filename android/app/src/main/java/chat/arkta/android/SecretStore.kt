@@ -33,7 +33,7 @@ class SecretStore(private val file: File) {
         private const val ALIAS = "arkta-secrets"
         private const val TRANSFORM = "AES/GCM/NoPadding"
         private const val MAX_ITEMS = 64
-        val SERVICES = setOf("Arkta XMPP", "Arkta Spacebar")
+        val SERVICES = setOf("Arkta XMPP", "Arkta Spacebar", "Arkta history", "Arkta XMPP rooms")
         const val MAX_ACCOUNT = 1100
         const val MAX_SECRET = 8192
 
@@ -144,7 +144,12 @@ class SecretStore(private val file: File) {
             val entries = readEntries()
             entries.removeAll { it.service == service && it.account == account }
             entries.add(e)
-            while (entries.size > MAX_ITEMS) entries.removeAt(0)
+            // Full: drop the oldest, but never the history key (losing it loses saved history).
+            while (entries.size > MAX_ITEMS) {
+                val i = entries.indexOfFirst { it.service != "Arkta history" }
+                if (i < 0) break
+                entries.removeAt(i)
+            }
             writeEntries(entries)
         } catch (_: Exception) {
             false
