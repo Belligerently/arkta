@@ -113,14 +113,18 @@ export function useSwipe(o: {
       transform: `translateX(${x}px)`,
     });
   };
-  // The panel, and the bar strips' chat part when the panel is the chat.
-  const placeAll = (el: MainThread.Element, x: number, ms: number) => {
+  const placeFills = (x: number, ms: number) => {
     'main thread';
-    place(el, x, ms);
     const t = topFill?.current;
     if (t) place(t, x, ms);
     const b = bottomFill?.current;
     if (b) place(b, x, ms);
+  };
+  // The panel, and the bar strips' chat part when the panel is the chat.
+  const placeAll = (el: MainThread.Element, x: number, ms: number) => {
+    'main thread';
+    place(el, x, ms);
+    placeFills(x, ms);
   };
   const start = (e: MainThread.TouchEvent) => {
     'main thread';
@@ -172,6 +176,7 @@ export function useSwipe(o: {
     }
     const pk = s.dir < 0 ? peek?.current : null;
     if (pk) {
+      placeFills(Math.max(0, width + d), 0);
       place(pk, Math.max(0, width + d), 0);
       return;
     }
@@ -207,9 +212,11 @@ export function useSwipe(o: {
     if (pk) {
       if (go && left) {
         place(pk, 0, 180);
+        placeFills(0, 180);
         runOnBackground(left)();
       } else {
         place(pk, width, 220);
+        placeFills(width, 220);
       }
       return;
     }

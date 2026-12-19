@@ -143,6 +143,7 @@ export function App() {
     on: gestures && !!s.signedIn && !s.active && !!lastChat.current,
     width,
     peek: peekRef,
+    bars: true,
     onLeft: () => {
       if (!lastChat.current) return;
       setSlidIn(true);
@@ -885,7 +886,14 @@ export function App() {
   const strip = (h: number, ref: typeof topFill) =>
     h > 0 ? (
       <view className="SysBar" style={{ height: `${h}px`, backgroundColor: (onLogin ? CANVAS : CHROME)[theme] }}>
-        {inChat ? <view main-thread:ref={ref} className={`SysBarFill ${fillEnters ? mo('enter-page') : ''}`} style={{ backgroundColor: CANVAS[theme] }} /> : null}
+        {/* The chat's part: in place over a chat, waiting off to the right otherwise (a swipe from the list pulls it in). */}
+        {!onLogin ? (
+          <view
+            main-thread:ref={ref}
+            className={`SysBarFill ${inChat && fillEnters ? mo('enter-page') : ''}`}
+            style={{ backgroundColor: CANVAS[theme], transform: `translateX(${inChat ? 0 : width}px)` }}
+          />
+        ) : null}
       </view>
     ) : null;
   const phoneFrame = !IS_MOBILE && preview.split(',').includes('phone');
@@ -1054,7 +1062,10 @@ export function App() {
       />
     );
   } else {
-    const active = s.active;
+    // Phones: the chat a swipe left would open waits off-screen to the right, so the swipe moves
+    // the real chat (nothing is swapped or faded in when it lands).
+    const standby = gestures && !s.active && lastChat.current && (s.chats[lastChat.current.id] || s.rooms[lastChat.current.id]) ? lastChat.current.id : null;
+    const active = s.active ?? standby;
     const chat = active ? s.chats[active] : undefined;
     const kind = chat?.kind ?? (active && s.rooms[active] ? 'room' : 'dm');
     const room = active && kind === 'room' ? s.rooms[active] ?? { status: 'idle' as const, occupants: {} } : undefined;
@@ -1143,24 +1154,17 @@ export function App() {
           switchUnread={sbPings}
         />
         )}
-        {gestures && !active && lastChat.current ? (
-          <view main-thread:ref={peekRef} className="Main Main-compact Main-over SbPeek" style={{ transform: `translateX(${width}px)` }}>
-            <view className="Header">
-              <view className="PeekBack" />
-              <view className="HeaderInfo">
-                <text className="HeaderTitle L1" text-maxline="1">
-                  {lastChat.current.kind === 'room' ? roomTitle(s, lastChat.current.id) : displayName(s, lastChat.current.id)}
-                </text>
-              </view>
-            </view>
-          </view>
-        ) : null}
-        {compact && !active ? (
+        {compact && !s.active ? (
           <view className="MainHidden">
             <Toasts notices={s.notices} onDismiss={closeNotice} />
           </view>
-        ) : (
-        <view {...chatSwipe} className={`Main ${compact ? `Main-compact Main-over ${slidIn ? '' : mo('enter-page')}` : ''}`}>
+        ) : null}
+        {compact && !active ? null : (
+        <view
+          {...(standby ? { 'main-thread:ref': peekRef } : chatSwipe)}
+          className={`Main ${compact ? `Main-compact Main-over ${slidIn || standby ? '' : mo('enter-page')}` : ''}`}
+          style={compact && gestures ? { transform: `translateX(${standby ? width : 0}px)` } : undefined}
+        >
           {preview ? (
             <view className="PreviewBar">
               <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
@@ -1183,6 +1187,7 @@ export function App() {
               <Conversation
                 key={active}
                 id={active}
+                standby={!!standby}
                 kind={kind}
                 title={kind === 'room' ? roomTitle(s, active) : displayName(s, active)}
                 subtitle={kind === 'room' ? room?.subject || '' : ''}
@@ -1276,7 +1281,7 @@ export function App() {
               </view>
             </view>
           )}
-          <Toasts notices={s.notices} onDismiss={closeNotice} />
+          {standby ? null : <Toasts notices={s.notices} onDismiss={closeNotice} />}
         </view>
         )}
         {accountP.mounted ? (

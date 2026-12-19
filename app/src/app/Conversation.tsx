@@ -41,6 +41,8 @@ export interface ConvoProps {
   onEdit: (m: Msg, body: string) => void;
   /** The design preview's flags ('' when live). */
   preview?: string;
+  /** Phones: waiting off-screen to be swiped in from the list (it then has no entrance of its own). */
+  standby?: boolean;
   /** You, as a reactor here (nick in rooms, bare JID in DMs). */
   me: string;
   /** Shared pictures by link. */
@@ -980,6 +982,7 @@ export function Conversation(props: ConvoProps) {
   const p = usePalette();
   const { id, kind, title, subtitle, show, avatar, avatars, messages, room, conn } = props;
   const items = useMemo(() => timeline(messages), [messages]);
+  const calm = useRef(!!props.standby).current;
   const isRoom = kind === 'room';
   const joined = !isRoom || room?.status === 'joined';
   const canSend = conn === 'online' && joined;
@@ -1150,7 +1153,7 @@ export function Conversation(props: ConvoProps) {
         : id;
 
   return (
-    <view className={`Convo ${mo('enter-swap')}`}>
+    <view className={`Convo ${calm ? '' : mo('enter-swap')}`}>
       <view className="Header">
         <DragBar className="DragFill DragFill-r260" />
         {props.onBack ? <IconBtn icon="back" onTap={props.onBack} size={36} title="Back" /> : null}

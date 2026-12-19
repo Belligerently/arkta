@@ -1393,12 +1393,15 @@ function SbConvo({
   onBack,
   claim,
   replyHook,
+  standby,
 }: {
   /** Phones: back to the channel list (shows a back button). */
   onBack?: () => void;
   /** Phones: swipe a message to reply (the swipe itself is handled by the panel around this). */
   claim?: MainThreadRef<Claim>;
   replyHook?: { current: ((key: string) => void) | null };
+  /** Phones: waiting off-screen to be swiped in from the list. Not being read: no read marks. */
+  standby?: boolean;
   s: SbState;
   id: string;
   membersOpen: boolean;
@@ -1582,13 +1585,13 @@ function SbConvo({
   const newestId = useMemo(() => msgs.reduce<string | null>((a, m) => (m.id && (!a || idCmp(m.id, a) > 0) ? m.id : a), null), [msgs]);
   const behind = !!newestId && (!ch?.lastRead || idCmp(newestId, ch.lastRead) > 0);
   useEffect(() => {
-    if (!behind || !newestId || s.hidden || ch?.jumped || s.conn !== 'online') return;
+    if (standby || !behind || !newestId || s.hidden || ch?.jumped || s.conn !== 'online') return;
     const t = setTimeout(() => {
       command({ type: 'sb_ack', channel_id: id, message_id: newestId });
       act({ t: 'event', ev: { type: 'sb_ack', channel_id: id, message_id: newestId } });
     }, 800);
     return () => clearTimeout(t);
-  }, [id, newestId, behind, s.hidden, !!ch?.jumped, s.conn]);
+  }, [id, newestId, behind, s.hidden, !!ch?.jumped, s.conn, !!standby]);
 
   // Pinned messages: fetch when the panel opens or the pins change; close it when the channel changes.
   const pinsOpen = s.pins?.channel === id;
@@ -1697,11 +1700,13 @@ function SbConvo({
   }, [lastKey]);
 
   const replyName = replyTo ? memberName(s, guild?.id, replyTo.author) : '';
+  // Mounted while waiting off-screen: it never plays its entrance (it slides in as a whole).
+  const calm = useRef(!!standby).current;
   // Phones: the message a long press opened the sheet for (the design preview: `hold`).
   const heldKey = held ?? (preview.includes('hold') ? msgs.filter((m) => m.id && m.content).slice(-1)[0]?.key ?? null : null);
   const heldMsg = heldKey ? msgs.find((m) => m.key === heldKey && m.status === 'sent' && !!m.id) ?? null : null;
   return (
-    <view className={`Convo SbConvo ${mo('enter-swap')}`}>
+    <view className={`Convo SbConvo ${calm ? '' : mo('enter-swap')}`}>
       <view className="Header">
         <DragBar className="DragFill DragFill-r260" />
         {onBack ? <IconBtn icon="back" onTap={onBack} size={36} title="Back" /> : null}
@@ -3026,6 +3031,7 @@ export function SbShell({
     on: gestures && !mainShown && !!lastHere,
     width,
     peek: peekRef,
+    bars: true,
     onLeft: () => {
       if (!lastHere) return;
       hideKeyboard();
@@ -3034,8 +3040,13 @@ export function SbShell({
       onOpen(lastHere);
     },
   });
-  const peekChan = gestures && !mainShown && lastHere ? (s.view === HOME ? s.dms.find((d) => d.id === lastHere) : s.guilds.find((g) => g.id === s.view)?.channels?.find((c) => c.id === lastHere)) : undefined;
-  const pal = usePalette();
+  // The chat a swipe left would open, already rendered off-screen to the right so the swipe moves
+  // the real thing (nothing is swapped or faded in when it lands).
+  const standby =
+    gestures && !mainShown && lastHere && (s.view === HOME ? s.dms.some((d) => d.id === lastHere) : s.guilds.find((g) => g.id === s.view)?.channels?.some((c) => c.id === lastHere))
+      ? lastHere
+      : null;
+  const convoId = s.active ?? standby;
   const [membersSwiped, setMembersSwiped] = useState(false);
   useEffect(() => {
     if (showMembers) setMembersSwiped(false);
@@ -3118,27 +3129,17 @@ export function SbShell({
           list
         );
       })()}
-      {peekChan ? (
-        <view main-thread:ref={peekRef} className="Main Main-compact Main-over SbPeek" style={{ transform: `translateX(${width}px)` }}>
-          <view className="Header">
-            <IconBtn icon="back" onTap={() => {}} size={36} title="Back" />
-            <view className="SbHash">
-              <Icon name={s.view === HOME ? 'at' : 'hash'} color={pal.text2} size={18} />
-            </view>
-            <view className="HeaderInfo">
-              <text className="HeaderTitle L1" text-maxline="1">
-                {s.view === HOME ? dmTitle(peekChan) : peekChan.name ?? 'channel'}
-              </text>
-            </view>
-          </view>
-        </view>
-      ) : null}
       {compact && !mainShown ? (
         <view className="MainHidden">
           <Toasts notices={s.notices} onDismiss={onDismiss} />
         </view>
-      ) : (
-      <view {...mainSwipe} className={`Main ${compact ? `Main-compact Main-over ${slidIn ? '' : mo('enter-page')}` : ''}`}>
+      ) : null}
+      {compact && !mainShown && !standby ? null : (
+      <view
+        {...(standby ? { 'main-thread:ref': peekRef } : mainSwipe)}
+        className={`Main ${compact ? `Main-compact Main-over ${slidIn || standby ? '' : mo('enter-page')}` : ''}`}
+        style={compact && gestures ? { transform: `translateX(${standby ? width : 0}px)` } : undefined}
+      >
         {preview ? (
           <view className="PreviewBar">
             <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
@@ -3151,11 +3152,12 @@ export function SbShell({
           </view>
         ) : null}
         <view className="MainRow">
-          {s.active ? (
+          {convoId ? (
             <SbConvo
-              key={s.active}
+              key={convoId}
               s={s}
-              id={s.active}
+              id={convoId}
+              standby={!s.active}
               membersOpen={showMembers}
               onToggleMembers={() => (compact ? setMobileMembers((v) => !v) : setMembersOpen((v) => !v))}
               onBack={compact ? () => act({ t: 'close' }) : undefined}
@@ -3208,7 +3210,7 @@ export function SbShell({
             )
           ) : null}
         </view>
-        <Toasts notices={s.notices} onDismiss={onDismiss} />
+        {standby ? null : <Toasts notices={s.notices} onDismiss={onDismiss} />}
       </view>
       )}
       {inboxP.mounted ? (
