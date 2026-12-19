@@ -34,6 +34,14 @@ const REPLY_AT = 56;
 /** Movement (px) before a touch counts as a drag in some direction. */
 const SLOP = 10;
 const EASE = 'cubic-bezier(0.2, 0, 0, 1)';
+/**
+ * The transition a swiped panel (and the bar strips) carry in their own style. A gesture ends by
+ * starting a slide and then changing screens; the re-render then writes the panel's resting
+ * position. On Android, a style write that drops the running transition cancels the slide where it
+ * is (the chat jumped off-screen; a bar strip stayed stuck halfway). With this in the style too, the
+ * write keeps the slide going to the same place.
+ */
+export const SLIDE = `transform 200ms ${EASE}`;
 
 type DragState = {
   x0: number;

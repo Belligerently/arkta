@@ -198,3 +198,18 @@ describe('Timestamps', () => {
     expect(readable('due <t:' + at + ':D>', base)).toBe('due April 20, 2021');
   });
 });
+
+describe('Typed mentions', () => {
+  it('turns a fully typed @username into a mention in a DM, any case, and leaves unknown names', async () => {
+    const { sbInitial, typedMentions, applyMentions } = await import('../sbmodel.js');
+    const s = { ...sbInitial };
+    const me = { id: '1', username: 'zaflalo', display_name: null, avatar: null } as any;
+    const bo = { id: '2', username: 'bo', display_name: 'Bo B', avatar: null } as any;
+    s.me = me;
+    s.dms = [{ id: 'd1', recipients: [bo] } as any];
+    const body = 'hey @Bo and @zaflalo. also @nobody @everyone';
+    const m = typedMentions(s, 'd1', body);
+    expect(m).toEqual({ Bo: '2', zaflalo: '1' });
+    expect(applyMentions(body, m)).toBe('hey <@2> and <@1>. also @nobody @everyone');
+  });
+});

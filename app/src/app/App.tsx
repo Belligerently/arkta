@@ -3,7 +3,7 @@
 // Based on the create-lynxtron project template (MIT, The Lynxtron Authors); see THIRD_PARTY_NOTICES.md.
 
 import { useCallback, useEffect, useMainThreadRef, useMemo, useReducer, useRef, useState } from '@lynx-js/react';
-import { BarFillsCtx, barEnter, hideKeyboard, useSwipe, type BarFills, type Claim } from './gestures';
+import { BarFillsCtx, SLIDE, barEnter, hideKeyboard, useSwipe, type BarFills, type Claim } from './gestures';
 import type { MainThread } from '@lynx-js/types';
 import { ImageViewer, setViewer, type Viewing } from './viewer';
 import './App.css';
@@ -891,7 +891,7 @@ export function App() {
           <view
             main-thread:ref={ref}
             className={`SysBarFill ${inChat && fillEnters ? mo('enter-page') : ''}`}
-            style={{ backgroundColor: CANVAS[theme], transform: `translateX(${inChat ? 0 : width}px)` }}
+            style={{ backgroundColor: CANVAS[theme], transform: `translateX(${inChat ? 0 : width}px)`, transition: SLIDE }}
           />
         ) : null}
       </view>
@@ -1163,7 +1163,7 @@ export function App() {
         <view
           {...(standby ? { 'main-thread:ref': peekRef } : chatSwipe)}
           className={`Main ${compact ? `Main-compact Main-over ${slidIn || standby ? '' : mo('enter-page')}` : ''}`}
-          style={compact && gestures ? { transform: `translateX(${standby ? width : 0}px)` } : undefined}
+          style={compact && gestures ? { transform: `translateX(${standby ? width : 0}px)`, transition: SLIDE } : undefined}
         >
           {preview ? (
             <view className="PreviewBar">

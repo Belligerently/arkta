@@ -9,7 +9,7 @@ import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThread
 import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
-import { barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
+import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
 import type { MainThread } from '@lynx-js/types';
 import { MenuItem, Toasts } from './Overlays';
 import {
@@ -41,6 +41,7 @@ import {
   canHigh,
   MANAGE_THREADS,
   applyMentions,
+  typedMentions,
   mentionCandidates,
   CREATE_PUBLIC_THREADS,
   PIN_MESSAGES,
@@ -1653,7 +1654,7 @@ function SbConvo({
     setEditing(null);
   }
   const send = (raw: string) => {
-    const body = applyMentions(raw, picked.current);
+    const body = applyMentions(raw, { ...typedMentions(s, id, raw, authors), ...picked.current });
     picked.current = {};
     setMentionQ(null);
     if (editing?.id) {
@@ -3138,7 +3139,7 @@ export function SbShell({
       <view
         {...(standby ? { 'main-thread:ref': peekRef } : mainSwipe)}
         className={`Main ${compact ? `Main-compact Main-over ${slidIn || standby ? '' : mo('enter-page')}` : ''}`}
-        style={compact && gestures ? { transform: `translateX(${standby ? width : 0}px)` } : undefined}
+        style={compact && gestures ? { transform: `translateX(${standby ? width : 0}px)`, transition: SLIDE } : undefined}
       >
         {preview ? (
           <view className="PreviewBar">

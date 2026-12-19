@@ -356,6 +356,23 @@ export function applyMentions(body: string, picked: Record<string, string>): str
   return out;
 }
 
+/**
+ * "@name" typed out in full without picking a suggestion: a mention when exactly one of this
+ * channel's people has that username (any case), as Discord does. Picked ones still win.
+ */
+export function typedMentions(s: SbState, channelId: string, body: string, recent: SbUser[] = []): Record<string, string> {
+  const out: Record<string, string> = {};
+  const re = /(^|\s)@([A-Za-z0-9_.]{2,32})(?=$|\s|[,!?:;)])/g;
+  for (let x = re.exec(body); x; x = re.exec(body)) {
+    const name = x[2].replace(/\.+$/, '');
+    if (!name || name === 'everyone' || name === 'here' || out[name]) continue;
+    const low = name.toLowerCase();
+    const hits = mentionCandidates(s, channelId, low, recent, 50).filter((u) => u.username.toLowerCase() === low);
+    if (hits.length === 1) out[name] = hits[0].id;
+  }
+  return out;
+}
+
 /** Back to the wire shape (the design preview echoes its own changes as events). */
 export function toWire(m: SbMsg, channelId: string): import('./xmpp').SbMessage {
   return {

@@ -310,7 +310,7 @@ variable is set.
 ```bash
 cd backend && cargo test          # 94 tests: IPC contract, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
                                   #   Spacebar discovery/sign-in/message/member parsing and a mock-instance session test
-cd app && npm test                # 142 tests: markdown, inbox, timestamps, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
+cd app && npm test                # 143 tests: markdown, inbox, timestamps, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
                                   #   Spacebar permissions (hidden channels, read-only channels, owner/admin/timeout), roles, member grouping and presence,
                                   #   reactions, friends tabs, name#tag and invite parsing, permission bits, typing, failed images
 cd backend && cargo test --release live_discovery -- --ignored   # real network, no account: spacebar.chat discovery + gateway hello
