@@ -291,7 +291,7 @@ export function Sidebar({
       <view className="SidebarSearch">
         <Field quiet icon="search" placeholder="Search" onInput={onSearch} />
       </view>
-      <scroll-view className="SidebarList" scroll-orientation="vertical">
+      <scroll-view className="SidebarList SwipeScroll" scroll-orientation="vertical">
         {requests.map((r) => (
           <RequestCard key={`req-${r.jid}`} req={r} offline={conn !== 'online'} onAnswer={(ok) => onAnswerRequest(r.jid, ok)} />
         ))}

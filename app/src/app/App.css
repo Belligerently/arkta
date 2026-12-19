@@ -360,6 +360,7 @@
 /* ============================================================
    Base
    ============================================================ */
+.PeekBack { width: 36px; height: 36px; }
 .SysBar { position: relative; flex-shrink: 0; width: 100%; overflow: hidden; }
 .SysBarFill { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
 .RootBody { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0px; }

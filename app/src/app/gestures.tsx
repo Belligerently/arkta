@@ -23,6 +23,8 @@ export function hideKeyboard() {
  */
 export type BarFills = { top: MainThreadRef<MainThread.Element | null>; bottom: MainThreadRef<MainThread.Element | null> };
 export const BarFillsCtx = createContext<BarFills | null>(null);
+/** Set just before a chat opened by a swipe (already on screen): its bar strips skip their entrance. */
+export const barEnter = { skip: false };
 
 /** A message row under the finger, set by its own touchstart (which runs before its container's). */
 export type Claim = { el: MainThread.Element; key: string } | null;
@@ -77,11 +79,17 @@ export function useSwipe(o: {
   catches?: boolean;
   /** The panel is the chat: the bar strips' chat part moves with it. */
   bars?: boolean;
+  /**
+   * A panel waiting off-screen to the right (`translateX(width)`): a swipe left pulls it in under
+   * the finger instead of nudging this one, and `onLeft` runs once it has slid all the way in.
+   */
+  peek?: MainThreadRef<MainThread.Element | null>;
 }): GestureProps {
   const self = useMainThreadRef<MainThread.Element | null>(null);
   const st = useMainThreadRef<DragState>(fresh());
   const fills = useContext(BarFillsCtx);
   if (!o.on) return {};
+  const peek = o.peek;
   const topFill = o.bars ? fills?.top : undefined;
   const bottomFill = o.bars ? fills?.bottom : undefined;
   const { width, followsRight, followsLeft, claim } = o;
@@ -162,6 +170,11 @@ export function useSwipe(o: {
       if (icon) icon.setStyleProperty('opacity', String(Math.min(1, -d / REPLY_AT)));
       return;
     }
+    const pk = s.dir < 0 ? peek?.current : null;
+    if (pk) {
+      place(pk, Math.max(0, width + d), 0);
+      return;
+    }
     const el = self.current;
     if (!el) return;
     const follows = s.dir > 0 ? followsRight : followsLeft;
@@ -187,11 +200,21 @@ export function useSwipe(o: {
       if (d <= -REPLY_AT && reply) runOnBackground(reply)(row.key);
       return;
     }
+    // Far enough, or a quick flick the right way.
+    const fast = Math.abs(s.v) > 0.35 && Math.sign(s.v) === s.dir && Math.abs(d) > 20;
+    const go = Math.abs(d) > width * 0.3 || fast;
+    const pk = s.dir < 0 ? peek?.current : null;
+    if (pk) {
+      if (go && left) {
+        place(pk, 0, 180);
+        runOnBackground(left)();
+      } else {
+        place(pk, width, 220);
+      }
+      return;
+    }
     const el = self.current;
     if (!el) return;
-    // Far enough, or a quick flick the right way.
-    const fast = Math.abs(s.v) > 0.45 && Math.sign(s.v) === s.dir && Math.abs(d) > 24;
-    const go = Math.abs(d) > width * 0.3 || fast;
     const follows = s.dir > 0 ? followsRight : followsLeft;
     // runOnBackground must be given the captured function itself, not a local alias of it.
     if (go && (s.dir > 0 ? hasRight : hasLeft)) {

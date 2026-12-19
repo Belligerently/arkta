@@ -3,7 +3,7 @@
 // Based on the create-lynxtron project template (MIT, The Lynxtron Authors); see THIRD_PARTY_NOTICES.md.
 
 import { useCallback, useEffect, useMainThreadRef, useMemo, useReducer, useRef, useState } from '@lynx-js/react';
-import { BarFillsCtx, hideKeyboard, useSwipe, type BarFills, type Claim } from './gestures';
+import { BarFillsCtx, barEnter, hideKeyboard, useSwipe, type BarFills, type Claim } from './gestures';
 import type { MainThread } from '@lynx-js/types';
 import { ImageViewer, setViewer, type Viewing } from './viewer';
 import './App.css';
@@ -133,10 +133,22 @@ export function App() {
     claim,
     onReply: (key) => replyHook.current?.(key),
   });
+  // Swipe left on the list: the last chat slides in under the finger, then opens in place.
+  const peekRef = useMainThreadRef<MainThread.Element | null>(null);
+  const [slidIn, setSlidIn] = useState(false);
+  useEffect(() => {
+    if (!s.active) setSlidIn(false);
+  }, [s.active]);
   const listSwipe = useSwipe({
     on: gestures && !!s.signedIn && !s.active && !!lastChat.current,
     width,
-    onLeft: () => lastChat.current && open(lastChat.current.id, lastChat.current.kind),
+    peek: peekRef,
+    onLeft: () => {
+      if (!lastChat.current) return;
+      setSlidIn(true);
+      barEnter.skip = true;
+      open(lastChat.current.id, lastChat.current.kind);
+    },
   });
   const [detailsSwiped, setDetailsSwiped] = useState(false);
   useEffect(() => {
@@ -861,13 +873,19 @@ export function App() {
       off();
     };
   }, []);
+  // A chat opened by a swipe is already in place: its strips appear without sliding in.
+  const fillEnters = useMemo(() => {
+    const enters = !barEnter.skip;
+    barEnter.skip = false;
+    return enters;
+  }, [inChat]);
   const topFill = useMainThreadRef<MainThread.Element | null>(null);
   const bottomFill = useMainThreadRef<MainThread.Element | null>(null);
   const fills = useMemo<BarFills>(() => ({ top: topFill, bottom: bottomFill }), []);
   const strip = (h: number, ref: typeof topFill) =>
     h > 0 ? (
       <view className="SysBar" style={{ height: `${h}px`, backgroundColor: (onLogin ? CANVAS : CHROME)[theme] }}>
-        {inChat ? <view main-thread:ref={ref} className={`SysBarFill ${mo('enter-page')}`} style={{ backgroundColor: CANVAS[theme] }} /> : null}
+        {inChat ? <view main-thread:ref={ref} className={`SysBarFill ${fillEnters ? mo('enter-page') : ''}`} style={{ backgroundColor: CANVAS[theme] }} /> : null}
       </view>
     ) : null;
   const phoneFrame = !IS_MOBILE && preview.split(',').includes('phone');
@@ -1105,7 +1123,7 @@ export function App() {
           }}
           collapsed={collapsed}
           onToggleCollapsed={toggleCollapsed}
-          active={active}
+          active={active ?? (compact ? lastChat.current?.id ?? null : null)}
           avatars={s.avatars}
           query={query}
           onSearch={setQuery}
@@ -1125,12 +1143,24 @@ export function App() {
           switchUnread={sbPings}
         />
         )}
+        {gestures && !active && lastChat.current ? (
+          <view main-thread:ref={peekRef} className="Main Main-compact Main-over SbPeek" style={{ transform: `translateX(${width}px)` }}>
+            <view className="Header">
+              <view className="PeekBack" />
+              <view className="HeaderInfo">
+                <text className="HeaderTitle L1" text-maxline="1">
+                  {lastChat.current.kind === 'room' ? roomTitle(s, lastChat.current.id) : displayName(s, lastChat.current.id)}
+                </text>
+              </view>
+            </view>
+          </view>
+        ) : null}
         {compact && !active ? (
           <view className="MainHidden">
             <Toasts notices={s.notices} onDismiss={closeNotice} />
           </view>
         ) : (
-        <view {...chatSwipe} className={`Main ${compact ? `Main-compact Main-over ${mo('enter-page')}` : ''}`}>
+        <view {...chatSwipe} className={`Main ${compact ? `Main-compact Main-over ${slidIn ? '' : mo('enter-page')}` : ''}`}>
           {preview ? (
             <view className="PreviewBar">
               <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>

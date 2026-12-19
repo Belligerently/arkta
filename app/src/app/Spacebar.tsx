@@ -9,7 +9,8 @@ import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThread
 import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
-import { claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
+import { barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
+import type { MainThread } from '@lynx-js/types';
 import { MenuItem, Toasts } from './Overlays';
 import {
   copyText,
@@ -207,7 +208,7 @@ function Rail({ s, onView, onSwitch, onAdd, xmppUnread }: { s: SbState; onView: 
       </view>
       <RailItem id={HOME} label="Direct messages" icon="chat" active={s.view === HOME} unread={unreadIn(s, HOME)} mentions={mentionsIn(s, HOME)} index={0} onTap={() => onView(HOME)} />
       <view className="RailSep" />
-      <scroll-view className="RailList" scroll-orientation="vertical">
+      <scroll-view className="RailList SwipeScroll" scroll-orientation="vertical">
         {s.guilds.map((g, i) => (
           <RailItem
             key={g.id}
@@ -415,7 +416,7 @@ function ChannelPane({
           </text>
         </view>
       )}
-      <scroll-view key={s.view} className={`SidebarList ${mo('enter-swap')}`} scroll-orientation="vertical">
+      <scroll-view key={s.view} className={`SidebarList SwipeScroll ${mo('enter-swap')}`} scroll-orientation="vertical">
         {guild ? (
           guild.channels == null ? (
             <view className="SbSideNote">
@@ -3014,7 +3015,27 @@ export function SbShell({
     claim,
     onReply: (key) => replyHook.current?.(key),
   });
-  const listSwipe = useSwipe({ on: gestures && !mainShown && !!lastHere, width, onLeft: () => lastHere && onOpen(lastHere) });
+  // Swipe left on the list: the last channel slides in under the finger (a stand-in with its
+  // header until it opens), then opens in place without a second entrance.
+  const peekRef = useMainThreadRef<MainThread.Element | null>(null);
+  const [slidIn, setSlidIn] = useState(false);
+  useEffect(() => {
+    if (!mainShown) setSlidIn(false);
+  }, [mainShown]);
+  const listSwipe = useSwipe({
+    on: gestures && !mainShown && !!lastHere,
+    width,
+    peek: peekRef,
+    onLeft: () => {
+      if (!lastHere) return;
+      hideKeyboard();
+      setSlidIn(true);
+      barEnter.skip = true;
+      onOpen(lastHere);
+    },
+  });
+  const peekChan = gestures && !mainShown && lastHere ? (s.view === HOME ? s.dms.find((d) => d.id === lastHere) : s.guilds.find((g) => g.id === s.view)?.channels?.find((c) => c.id === lastHere)) : undefined;
+  const pal = usePalette();
   const [membersSwiped, setMembersSwiped] = useState(false);
   useEffect(() => {
     if (showMembers) setMembersSwiped(false);
@@ -3097,12 +3118,27 @@ export function SbShell({
           list
         );
       })()}
+      {peekChan ? (
+        <view main-thread:ref={peekRef} className="Main Main-compact Main-over SbPeek" style={{ transform: `translateX(${width}px)` }}>
+          <view className="Header">
+            <IconBtn icon="back" onTap={() => {}} size={36} title="Back" />
+            <view className="SbHash">
+              <Icon name={s.view === HOME ? 'at' : 'hash'} color={pal.text2} size={18} />
+            </view>
+            <view className="HeaderInfo">
+              <text className="HeaderTitle L1" text-maxline="1">
+                {s.view === HOME ? dmTitle(peekChan) : peekChan.name ?? 'channel'}
+              </text>
+            </view>
+          </view>
+        </view>
+      ) : null}
       {compact && !mainShown ? (
         <view className="MainHidden">
           <Toasts notices={s.notices} onDismiss={onDismiss} />
         </view>
       ) : (
-      <view {...mainSwipe} className={`Main ${compact ? `Main-compact Main-over ${mo('enter-page')}` : ''}`}>
+      <view {...mainSwipe} className={`Main ${compact ? `Main-compact Main-over ${slidIn ? '' : mo('enter-page')}` : ''}`}>
         {preview ? (
           <view className="PreviewBar">
             <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
