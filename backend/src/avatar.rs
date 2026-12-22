@@ -79,12 +79,21 @@ pub fn data_uri(png: &[u8]) -> String {
     )
 }
 
+/// Largest Spacebar avatar or server icon we fetch: its CDN ignores the size
+/// asked for and sends the file as it was uploaded (animated GIFs can be several MB).
+pub const MAX_SB_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
 /// Untrusted network avatar → UI data URI.
 pub fn incoming_to_data_uri(bytes: &[u8]) -> Result<String, String> {
+    incoming_to_data_uri_up_to(bytes, MAX_INCOMING_BYTES)
+}
+
+/// As `incoming_to_data_uri`, accepting files up to `cap` bytes.
+pub fn incoming_to_data_uri_up_to(bytes: &[u8], cap: usize) -> Result<String, String> {
     if bytes.is_empty() {
         return Err("empty avatar".into());
     }
-    if bytes.len() > MAX_INCOMING_BYTES {
+    if bytes.len() > cap {
         return Err("avatar too large".into());
     }
     let img = decode_limited(bytes)?;
@@ -286,6 +295,24 @@ mod tests {
     fn rejects_oversized_incoming() {
         let big = vec![0u8; MAX_INCOMING_BYTES + 1];
         assert_eq!(incoming_to_data_uri(&big).unwrap_err(), "avatar too large");
+    }
+
+    #[test]
+    fn spacebar_avatars_over_1mb_still_load() {
+        // Noise doesn't compress, so this PNG is well over 1 MB, as uploaded avatars can be.
+        let mut img = image::RgbImage::new(800, 800);
+        let mut x: u32 = 1;
+        for p in img.pixels_mut() {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            *p = image::Rgb([x as u8, (x >> 8) as u8, (x >> 16) as u8]);
+        }
+        let mut big = Vec::new();
+        DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut big), ImageFormat::Png).unwrap();
+        assert!(big.len() > MAX_INCOMING_BYTES);
+        assert!(incoming_to_data_uri(&big).is_err());
+        assert!(incoming_to_data_uri_up_to(&big, MAX_SB_IMAGE_BYTES).unwrap().starts_with("data:image/jpeg;base64,"));
     }
 
     #[test]

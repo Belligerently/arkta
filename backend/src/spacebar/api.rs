@@ -698,7 +698,7 @@ impl Rest {
         let (size, cap) = if kind == "banners" {
             (600, crate::avatar::MAX_BANNER_BYTES)
         } else {
-            (128, crate::avatar::MAX_INCOMING_BYTES)
+            (128, crate::avatar::MAX_SB_IMAGE_BYTES)
         };
         let url = self.ep.cdn.join(&format!("{kind}/{id}/{hash}.png?size={size}")).ok()?;
         let resp = self.http.get(url).send().await.ok()?;

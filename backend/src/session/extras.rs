@@ -352,6 +352,7 @@ impl Ctx {
             Command::InviteToRoom { room, jid, reason } => self.invite(stream, room, jid, reason).await,
             Command::Moderate { room, nick, action, reason } => self.moderate(stream, room, nick, action, reason).await,
             Command::SetSubject { room, subject } => self.set_subject(stream, room, subject).await,
+            cmd @ (Command::OmemoChat { .. } | Command::OmemoSet { .. } | Command::OmemoTrust { .. }) => self.on_omemo_command(stream, cmd).await,
             _ => {}
         }
     }
@@ -492,6 +493,11 @@ impl Ctx {
         if let Err(e) = self.target(&to, room) {
             return self.upload_error(&to, room, client_id, e);
         }
+        // Uploads aren't encrypted (no XEP-0454 yet): refuse before anything leaves the device.
+        if !room && self.omemo_would_encrypt(&to) {
+            let msg = "Files can't be sent end-to-end encrypted yet. Turn off encryption for this chat to send it unencrypted.".to_string();
+            return self.upload_error(&to, room, client_id, msg);
+        }
         let path = PathBuf::from(path);
         let name: String = path
             .file_name()
@@ -522,7 +528,7 @@ impl Ctx {
             if room {
                 self.send_room(stream, &to, text, cid, None, None, vec![], None).await;
             } else {
-                self.send_chat(stream, to.clone(), text, cid, None, None, vec![], None).await;
+                self.send_chat_job(stream, super::e2ee::OutJob { to: to.clone(), body: text, client_id: cid, replace: None, reply: None, extra: vec![], attachment: None }).await;
             }
         }
         let mime = mime_for(&name).map(str::to_string);
@@ -579,7 +585,8 @@ impl Ctx {
         if u.job.room {
             self.send_room(stream, &u.job.to, u.get, u.job.client_id, None, None, vec![oob], Some(att)).await;
         } else {
-            self.send_chat(stream, u.job.to, u.get, u.job.client_id, None, None, vec![oob], Some(att)).await;
+            let job = super::e2ee::OutJob { to: u.job.to, body: u.get, client_id: u.job.client_id, replace: None, reply: None, extra: vec![oob], attachment: Some(att) };
+            self.send_chat_job(stream, job).await;
         }
     }
 }

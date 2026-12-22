@@ -19,6 +19,7 @@ import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
 import { ContactPanel, Conversation, Members, type ModAction } from './Conversation';
 import { ConfirmSheet } from './SbSheets';
+import { OmemoSheet } from './Omemo';
 import { AccountMenu, NewSheet, Toasts } from './Overlays';
 import { previewDirectory, previewResolve, previewSbAnswer, previewSbState, previewState } from './preview';
 
@@ -98,6 +99,11 @@ export function App() {
   const lastConfirm = useRef<ConfirmReq | null>(null);
   if (confirm) lastConfirm.current = confirm;
   const confirmP = usePresence(!!confirm);
+  // The encryption sheet of a 1:1 chat (its bare JID).
+  const [omemoFor, setOmemoFor] = useState<string | null>(null);
+  const lastOmemo = useRef<string | null>(null);
+  if (omemoFor) lastOmemo.current = omemoFor;
+  const omemoP = usePresence(!!omemoFor);
 
   const mode: Mode = settings.mode === 'system' ? systemTheme : settings.mode;
   const theme = themeKey(settings.look, mode);
@@ -482,6 +488,20 @@ export function App() {
     const first = sb.chans[id]?.messages.find((m) => m.id)?.id;
     sbDispatch({ t: 'loading', id });
     send({ type: 'sb_history', channel_id: id, before: first });
+    if (previewMode && first) {
+      // Design preview: older pages of made-up messages, six pages deep.
+      const old = sb.chans[id]?.messages[0];
+      const author = old?.author ?? { id: '1', username: 'earlier' };
+      const start = BigInt(first);
+      const page = Array.from({ length: 50 }, (_, i) => {
+        const k = 50 - i;
+        const mid = String(start - BigInt(k));
+        return { id: mid, channel_id: id, author, content: `Earlier message ${mid.slice(-4)}`, timestamp: (old?.ts ?? Date.now()) - k * 60000, edited: false, attachments: [], own: false };
+      });
+      const pages = sb.chans[id]?.messages.length ?? 0;
+      const ev: BackendEvent = { type: 'sb_history', channel_id: id, before: first, messages: page, complete: pages > 250 };
+      setTimeout(() => sbDispatch({ t: 'event', ev }), 700);
+    }
   }, [sb.active, sb.chans]);
 
   const sbSend = useCallback(
@@ -848,6 +868,12 @@ export function App() {
 
   // Phones: a new chat opens without its details panel.
   useEffect(() => setMobileDetails(false), [s.active]);
+  // A 1:1 chat opens: its OMEMO state (and a lookup of the contact's devices).
+  useEffect(() => {
+    const id = s.active;
+    if (!id || s.conn !== 'online' || s.chats[id]?.kind === 'room' || s.rooms[id] || isPm(id)) return;
+    send({ type: 'omemo_chat', jid: id });
+  }, [s.active, s.conn]);
   // Design preview on a phone: `list` starts on the lists, `details` opens the details panel.
   useEffect(() => {
     const flags = preview.split(',');
@@ -862,6 +888,10 @@ export function App() {
       const t = setTimeout(() => setMobileDetails(true), 600);
       return () => clearTimeout(t);
     }
+    if (flags.includes('omemo')) {
+      const t = setTimeout(() => setOmemoFor('theo@arkta.example'), 600);
+      return () => clearTimeout(t);
+    }
   }, [preview]);
 
   // Phones: the system back button/gesture closes whatever is on top, then
@@ -872,6 +902,7 @@ export function App() {
   const canGoBack =
     !!viewing ||
     !!confirm ||
+    !!omemoFor ||
     settingsOpen !== null ||
     !!sheet ||
     account ||
@@ -881,6 +912,7 @@ export function App() {
   goBack.current = () => {
     if (viewing) setViewing(null);
     else if (confirm) setConfirm(null);
+    else if (omemoFor) setOmemoFor(null);
     else if (settingsOpen !== null) setSettingsOpen(null);
     else if (sheet) setSheet(null);
     else if (account) setAccount(false);
@@ -1268,13 +1300,18 @@ export function App() {
                 onJoin={(nick, pw, save) => join(active, nick, pw, false, save)}
                 onLeave={() => leave(active, false)}
                 onForget={() => leave(active, true)}
+                omemo={kind === 'dm' && !isPm(active) ? s.omemo[active.toLowerCase()] : undefined}
+                omemoOwn={s.omemoOwn}
                 onE2eeInfo={() =>
-                  dispatch({
-                    t: 'notice',
-                    code: 'info',
-                    message:
-                      'TLS protects the link between Arkta and your server. The servers involved can read these messages. OMEMO end-to-end encryption is not supported yet.',
-                  })
+                  kind === 'dm' && !isPm(active)
+                    ? setOmemoFor(active)
+                    : dispatch({
+                        t: 'notice',
+                        code: 'info',
+                        message: isPm(active)
+                          ? 'TLS protects the link between Arkta and your server. Private messages in rooms are not end-to-end encrypted: the servers involved can read them.'
+                          : 'TLS protects the link between Arkta and your server. Rooms are not end-to-end encrypted in Arkta yet: the servers involved can read these messages.',
+                      })
                 }
               />
               {membersP.mounted && members ? (
@@ -1312,7 +1349,9 @@ export function App() {
                   </view>
                   <view className="Fact">
                     <text className="FactLabel">E2EE</text>
-                    <text className="FactValue FactValue-warn">not supported yet (no OMEMO)</text>
+                    <text className={`FactValue ${s.omemoOwn?.error ? 'FactValue-warn' : ''}`}>
+                      {s.omemoOwn?.error ? `OMEMO unavailable: ${s.omemoOwn.error}` : 'OMEMO in 1:1 chats when supported; not in rooms'}
+                    </text>
                   </view>
                 </view>
                 <view className="WelcomeActions">
@@ -1367,6 +1406,18 @@ export function App() {
         ) : null}
         {settingsSheet}
         {confirmSheet}
+        {omemoP.mounted && lastOmemo.current ? (
+          <OmemoSheet
+            jid={me}
+            name={displayName(s, lastOmemo.current)}
+            chat={s.omemo[lastOmemo.current.toLowerCase()]}
+            own={s.omemoOwn}
+            exiting={omemoP.state === 'exit'}
+            onClose={() => setOmemoFor(null)}
+            onSet={(enabled) => lastOmemo.current && send({ type: 'omemo_set', jid: lastOmemo.current, enabled })}
+            onTrust={(device, trust) => lastOmemo.current && send({ type: 'omemo_trust', jid: lastOmemo.current, device, trust })}
+          />
+        ) : null}
         {sheetP.mounted ? (
           <NewSheet
             initialTab={lastSheet.current.tab}

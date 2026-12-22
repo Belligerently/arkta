@@ -244,7 +244,7 @@ export function Login({
             </view>
             <view className="Fact">
               <text className="FactLabel">E2EE</text>
-              <text className="FactValue FactValue-warn">not supported yet (no OMEMO)</text>
+              <text className="FactValue">OMEMO in 1:1 chats; not in rooms</text>
             </view>
             <view className="Fact">
               <text className="FactLabel">PASSWORD</text>

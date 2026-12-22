@@ -316,7 +316,7 @@ export function NewSheet(props: SheetProps) {
         )}
 
         <view className="SheetFoot">
-          <text className="FootNote">Not end-to-end encrypted</text>
+          <text className="FootNote">{tab === 'address' ? 'OMEMO when they support it' : 'Rooms: not end-to-end encrypted'}</text>
           <Btn label="Cancel" kind="secondary" onTap={props.onClose} />
           {tab === 'address' ? (
             <>

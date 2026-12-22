@@ -33,7 +33,9 @@ class SecretStore(private val file: File) {
         private const val ALIAS = "arkta-secrets"
         private const val TRANSFORM = "AES/GCM/NoPadding"
         private const val MAX_ITEMS = 64
-        val SERVICES = setOf("Arkta XMPP", "Arkta Spacebar", "Arkta history", "Arkta XMPP rooms")
+        val SERVICES = setOf("Arkta XMPP", "Arkta Spacebar", "Arkta history", "Arkta XMPP rooms", "Arkta OMEMO")
+        /** Keys whose loss loses data (saved history, the OMEMO identity): never evicted. */
+        private val KEEP = setOf("Arkta history", "Arkta OMEMO")
         const val MAX_ACCOUNT = 1100
         const val MAX_SECRET = 8192
 
@@ -144,9 +146,10 @@ class SecretStore(private val file: File) {
             val entries = readEntries()
             entries.removeAll { it.service == service && it.account == account }
             entries.add(e)
-            // Full: drop the oldest, but never the history key (losing it loses saved history).
+            // Full: drop the oldest, but never a key in KEEP (losing one loses saved history, or the
+            // OMEMO identity contacts trust).
             while (entries.size > MAX_ITEMS) {
-                val i = entries.indexOfFirst { it.service != "Arkta history" }
+                val i = entries.indexOfFirst { it.service !in KEEP }
                 if (i < 0) break
                 entries.removeAt(i)
             }

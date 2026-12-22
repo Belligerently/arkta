@@ -209,7 +209,7 @@ export function previewSbState(which: string): SbState {
       : null,
     chans: {
       // sbnew: the "New" divider before the last two messages.
-      '31': { messages: general, loaded: true, loading: false, complete: true, unread: 0, newAfter: which.includes('sbnew') ? general[general.length - 3]?.id ?? null : null },
+      '31': { messages: general, loaded: true, loading: false, complete: !which.includes('sbpages'), unread: 0, newAfter: which.includes('sbnew') ? general[general.length - 3]?.id ?? null : null },
       '22': { messages: [m(theo, 'Be kind. Keep threads on topic. Ask in <#33> before DMing people.', 3000)], loaded: true, loading: false, complete: true, unread: 0 },
       '33': { messages: [], loaded: false, loading: false, complete: false, unread: 2 },
       '32': { messages: [], loaded: false, loading: false, complete: false, unread: 3 },
@@ -251,7 +251,7 @@ export function previewSbState(which: string): SbState {
       '108': { id: '108', kind: 2, user: spam },
     },
     typing: which.includes('sbtyping') ? { '31': { '102': now + 600_000 } } : {},
-    profile: which.includes('sbprofile') ? (({ id }) => ({ userId: id, guildId: '7', data: previewProfile(id) }))({ id: which.includes('sbprofilereq') ? '103' : '102' }) : null,
+    profile: which.includes('sbprofile') ? (({ id }) => ({ userId: id, guildId: '7', data: { ...previewProfile(id), ...(which.includes('sblongbio') ? { bio: LONG_BIO } : {}) } }))({ id: which.includes('sbprofilereq') ? '103' : '102' }) : null,
     invite: which.includes('sbinvite') ? { channelId: '31', code: 'lynx-7Kq2Wd' } : null,
     pins: which.includes('sbpins') ? { channel: '31', messages: null, version: 1 } : null,
   };
@@ -291,6 +291,17 @@ function previewList() {
     next: 300,
   };
 }
+
+/** A bio long enough to make the profile card taller than a phone screen. */
+const LONG_BIO = [
+  'Hi! I make desktop apps and the odd Spacebar client in my free time.',
+  'https://example.org/a/very/long/link/that/has/to/wrap?instance=https%3A%2F%2Fspacebar.chat',
+  '',
+  'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.',
+  '',
+  'Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.',
+  'Last line of the bio.',
+].join('\n');
 
 function previewProfile(id: string) {
   const e = previewMembers().find((x) => x.member.user.id === id) ?? previewMembers()[0];

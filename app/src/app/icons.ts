@@ -12,6 +12,7 @@ const P: Record<string, string> = {
   users:
     '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M21.5 20v-1a5 5 0 0 0-3.5-4.8"/>',
   hash: '<path d="M4.5 9h16"/><path d="M3.5 15h16"/><path d="M10 3.5 8 20.5"/><path d="M16 3.5l-2 17"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>',
   lockOpen: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 7.7-1.5"/>',
   x: '<path d="M18 6 6 18"/><path d="M6 6l12 12"/>',
   camera:

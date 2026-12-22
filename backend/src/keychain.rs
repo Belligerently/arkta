@@ -232,6 +232,24 @@ pub fn history_key_store(key_b64: &str) -> Result<(), String> {
     imp::store(HISTORY_SERVICE, HISTORY_ACCOUNT, key_b64).map_err(|m| m.replace("password", "history key"))
 }
 
+/// The key Arkta's OMEMO identity and sessions are sealed with on disk (base64 of 32 random
+/// bytes), one per device, made the first time OMEMO starts.
+pub const OMEMO_SERVICE: &str = "Arkta OMEMO";
+
+pub fn omemo_key_load() -> Result<Option<String>, String> {
+    if cfg!(test) {
+        return Err("no secure storage in tests".into());
+    }
+    imp::load(OMEMO_SERVICE, HISTORY_ACCOUNT).map_err(|m| m.replace("password", "OMEMO key"))
+}
+
+pub fn omemo_key_store(key_b64: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Err("no secure storage in tests".into());
+    }
+    imp::store(OMEMO_SERVICE, HISTORY_ACCOUNT, key_b64).map_err(|m| m.replace("password", "OMEMO key"))
+}
+
 /// The Keychain account for a Spacebar login on an instance, e.g.
 /// `alice@example.com on spacebar.chat`.
 pub fn sb_account(login: &str, instance_key: &str) -> String {

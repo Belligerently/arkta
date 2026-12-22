@@ -59,3 +59,35 @@
 .XPanelRow { display: flex; flex-direction: row; align-items: center; margin-top: 8px; }
 .XPanelField { flex: 1; display: flex; flex-direction: column; margin-right: 8px; }
 .XPanelGap { margin-top: 14px; }
+
+/* OMEMO: the header badge when a chat is end-to-end encrypted. */
+.Transport-on { background-color: var(--ok-tint); }
+.TransportText-on { color: var(--ok); }
+/* A message from a device you haven't trusted, or one that couldn't be decrypted. */
+.XUntrusted { font-style: italic; }
+.XUndecrypted { font-style: italic; opacity: 0.8; }
+/* The encryption sheet. */
+.OmBody { max-height: 560px; }
+.OmStatus { display: flex; flex-direction: row; align-items: flex-start; padding-bottom: 12px; }
+.OmStatusText { flex: 1; margin-left: 10px; color: var(--text); font-size: 13px; line-height: 19px; }
+.OmLoading { display: flex; align-items: center; padding: 10px 0px; }
+.OmSection { display: flex; flex-direction: column; margin-top: 18px; }
+.OmSectionTitle { color: var(--text-3); font-size: 9.5px; font-family: Menlo; letter-spacing: 0.8px; margin-bottom: 6px; }
+.OmDevice { display: flex; flex-direction: column; padding: 10px 12px; margin-bottom: 8px; border-radius: 10px; border-width: 1px; border-style: solid; border-color: var(--line); }
+.OmDevice-gone { opacity: 0.6; }
+.OmDeviceHead { display: flex; flex-direction: row; align-items: center; justify-content: space-between; }
+.OmDeviceId { color: var(--text-2); font-size: 11.5px; }
+.OmTrust { font-size: 11px; font-weight: 600; }
+.OmTrust-ok { color: var(--ok); }
+.OmTrust-plain { color: var(--text-2); }
+.OmTrust-warn { color: var(--warn); }
+.OmPrint { margin-top: 6px; color: var(--text); font-size: 12px; line-height: 18px; font-family: Menlo; letter-spacing: 0.3px; }
+.OmPrint-none { color: var(--text-3); font-family: inherit; }
+.OmActions { display: flex; flex-direction: row; flex-wrap: wrap; margin-top: 10px; }
+.OmFoot { height: 14px; }
+/* "Encrypted" green, per theme (matches the palette's `ok`). */
+.light { --ok: #2f7f4a; --ok-tint: rgba(58, 154, 91, 0.13); }
+.dark { --ok: #55c27a; --ok-tint: rgba(85, 194, 122, 0.12); }
+.m3-light { --ok: #2e7d4f; --ok-tint: rgba(46, 125, 79, 0.12); }
+.m3-dark { --ok: #7fd8a1; --ok-tint: rgba(127, 216, 161, 0.12); }
+.OmGap { margin-left: 8px; }

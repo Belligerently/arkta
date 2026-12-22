@@ -26,6 +26,8 @@
 | Live Spacebar use with a real account (sign-in, guilds, messages, reconnects, saved token on relaunch) | **Not verified.** No account was available and none was created |
 | Offline answers for `resolve_address` / `discover_rooms` | **Verified** (`scripts/smoke-backend.sh`) |
 | Live sign-in, roster, DMs, rooms, address detection, room directory, invites, bookmarks, avatars against a real server and another client | **Not verified.** No test account or server was available. See the README's manual procedure |
+| OMEMO 0.3 in 1:1 chats: sessions from published bundles, encrypting for every trusted device, decrypting (live, carbons, server history), refusing tampered or foreign messages, blind trust then verification, copies for your other devices, keys sealed at rest | **Verified by unit tests only** (two in-memory parties exchanging real stanzas; `omemo` and `session::e2ee` tests). **Not verified against another client** (Conversations, Gajim, Dino, Monal) or a real server's PEP: no test accounts were available. See the README's manual procedure, step 9 |
+| OMEMO screens (header lock, encryption sheet with fingerprints, composer hint) | Checked in the design preview (`chat,omemo`) |
 | Typed interaction in the window (forms, hover, sheet submit, file picker) | **Not verified** by me. Input automation was unavailable; the preview screens were opened via the `ARKTA_UI_PREVIEW` flag |
 
 ### Android (prototype)
@@ -53,7 +55,7 @@ only, certificates a user installed are not trusted, no iOS.
 ## Limitations
 
 - **New features (2026-12-17), unverified live:** XMPP presence/status, contact add/rename/remove, typing (XEP-0085), receipts (XEP-0184), carbons (XEP-0280) and MAM history (XEP-0313); Spacebar read-state sync, pins, kick/ban, jump to a message, @mention suggestions; desktop notifications and the dock badge. Covered by unit tests and the design preview only. XMPP corrections (XEP-0308) and replies (XEP-0461) are likewise unit-tested and previewed only; a correction that fails to send keeps the new text on screen with a notice. Not done: XMPP Invisible (no XEP-0186 parser), keyboard selection in mention suggestions.
-- **Second round (2026-12-17), unverified live:** multi-line composer; XMPP file sharing (XEP-0363/0066), inline pictures, reactions (XEP-0444), delete for everyone (XEP-0424), saved history, occupant private messages, invites (XEP-0249), moderation, topic changes and in-conversation search; Spacebar custom-emoji reactions, server search, channel permission overwrites, thread archiving, ban with message deletion and server deletion. Unit-tested and checked in the design preview only. Work through `docs/LIVE_TEST_CHECKLIST.md` to verify them. Known gaps: the upload service is looked for only among the server's disco items; carbons of occupant private messages are ignored; in rooms a reaction or deletion shows at once but relies on the room echoing it. (Uploads are sent from disk as they go since 0.2.0, not read into memory.) After "Load earlier messages" on XMPP the view may jump.
+- **Second round (2026-12-17), unverified live:** multi-line composer; XMPP file sharing (XEP-0363/0066), inline pictures, reactions (XEP-0444), delete for everyone (XEP-0424), saved history, occupant private messages, invites (XEP-0249), moderation, topic changes and in-conversation search; Spacebar custom-emoji reactions, server search, channel permission overwrites, thread archiving, ban with message deletion and server deletion. Unit-tested and checked in the design preview only. Work through `docs/LIVE_TEST_CHECKLIST.md` to verify them. Known gaps: the upload service is looked for only among the server's disco items; carbons of occupant private messages are ignored; in rooms a reaction or deletion shows at once but relies on the room echoing it. (Uploads are sent from disk as they go since 0.2.0, not read into memory.) Since 0.3.0 a chat opens with about three pages (150 messages) and loads more as you scroll up to the top or tap "Load earlier messages", keeping your place; checked with the Spacebar design preview on the emulator, not yet against a live XMPP archive.
 - **Spacebar inbox and pings (2026-12-18), unverified live:** the inbox (bell) with unread channels, "Mark read" (one channel's `ack`) and "Mark all read" (`POST read-states/ack-bulk`), and its Mentions tab (`GET users/@me/mentions`, 25 at a time); highlighted messages that mention you, @everyone/@here or one of your roles (your own included, so you can ping yourself); coloured @mentions that open a profile; white unread dots on channels and categories; channel icons (the channel's `icon` image from the CDN's `channel-icons`, fetched when its server is opened); and permissions (from roles only, before channel overwrites) and mutual servers on profiles. Built from Spacebar's server source and checked against a mock server, the design preview and the Android emulator. Not yet tried against spacebar.chat. Unicode emoji in channel names already showed as text.
 - **Phones draw behind the system bars (2026-12-18):** Arkta now runs edge to edge on Android and pads itself by the status bar, navigation bar and keyboard sizes the host sends (`app:insets`). The strips under the bars take the colour of the screen below them, and the chat's part slides with the chat. Checked on the emulator (API 36, gesture navigation, on-screen keyboard); not yet on a phone with three-button navigation, a display cutout or in landscape. The inbox and the bell now count only channels you can see.
 - **Spacebar markdown and link previews (2026-12-18):** bold, italics, underline, strikethrough, spoilers, inline code and code blocks (no syntax colouring), quotes (`>` and `>>>`), headers, `-#` small text, lists, masked links (asked before opening) and bare links. Messages of only emoji (unicode or custom, up to 27) show large, and `<t:…>` timestamps use their style (`R` shows e.g. "3 hours ago", worked out when the message is drawn, so it doesn't tick on its own). On Android the system's monospace typeface is registered with Lynx for code. Link previews show the site, a side thumbnail for articles and a play button on videos (tapping opens the link; videos don't play inside Arkta). By default their pictures load from the site linked, over HTTPS and only from public addresses (Settings › Privacy & security can limit them to the instance and GIF services). Checked in the design preview and the emulator, not yet against spacebar.chat.
@@ -79,8 +81,23 @@ only, certificates a user installed are not trusted, no iOS.
   as Spacebar's server does; the instance still enforces them. Arkta talks to Spacebar
   instances only; it is not a Discord client.
 
-- **No end-to-end encryption** (no OMEMO, OpenPGP or OTR). TLS protects only the
-  client-to-server hop.
+- **End-to-end encryption covers 1:1 XMPP text only** (OMEMO 0.3, when the contact
+  publishes OMEMO devices). Not encrypted end to end: rooms and private messages in
+  rooms; files (XEP-0454 isn't implemented, so a file in an encrypted chat is refused
+  until you turn encryption off for it); reactions, deletions, receipts, chat states and
+  corrections' references (their text is encrypted, the id they point at isn't). Servers
+  always see who talks to whom and when. No OpenPGP, OTR or OMEMO 2.
+- **When OMEMO holds messages back:** once a contact has published OMEMO devices, their chat
+  stays encrypted until you turn it off. If a lookup of their devices fails, the last known
+  ones are used; if their server lists none any more, messages are refused. If Arkta can't
+  open its own OMEMO keys (e.g. Keychain access denied), 1:1 messages are refused until you
+  allow it or choose *Send unencrypted* in that chat. The first time you write to someone, if
+  their server doesn't answer the lookup, Arkta can't know they use OMEMO and the message goes
+  out unencrypted (the header says so).
+- **OMEMO gaps:** the signed prekey is never rotated; there's no "reset session" button;
+  messages read before can't be decrypted again from server history (they show a note,
+  or the saved copy if history is kept); a device whose key changes goes back to
+  *not trusted yet* and needs a decision. Live interop is **unverified** (see above).
 - **Saved history is encrypted (0.2.0):** when kept (Settings, default Keep), each XMPP
   conversation is one AES-256-GCM sealed file, readable only by your user (macOS) or by
   Arkta (Android). The key is 32 random bytes in the macOS Keychain or the Android
@@ -136,7 +153,8 @@ only, certificates a user installed are not trusted, no iOS.
    test CA supplied via `SSL_CERT_FILE`.
 2. **Message reliability:** chat markers (XEP-0333) and message retry.
 3. **Local storage:** encrypt the saved history (a key in the Keychain).
-4. **OMEMO** using an audited Rust implementation, with clear trust UI.
+4. **OMEMO:** live interop testing; rooms (members-only, non-anonymous); encrypted files
+   (XEP-0454); signed-prekey rotation; OMEMO 2 once libsignal-free implementations mature.
 5. **Room features:** room configuration, affiliation lists, room avatars.
 6. **Packaging:** `lynxtron-builder` app bundle with the backend in `extraResources`,
    signing and notarization.

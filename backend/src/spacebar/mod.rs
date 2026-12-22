@@ -175,7 +175,7 @@ impl Ctx {
                 if banner {
                     crate::avatar::banner_to_data_uri(&bytes)
                 } else {
-                    crate::avatar::incoming_to_data_uri(&bytes)
+                    crate::avatar::incoming_to_data_uri_up_to(&bytes, crate::avatar::MAX_SB_IMAGE_BYTES)
                 }
             };
             if let Ok(Ok(uri)) = tokio::task::spawn_blocking(convert).await {

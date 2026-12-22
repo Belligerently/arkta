@@ -30,6 +30,15 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Saved XMPP history is encrypted at rest (AES-256-GCM, key in the Keychain or Keystore).
 # The same crypto library rustls already uses here, so nothing new is shipped.
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+# OMEMO 0.3 end-to-end encryption (XEP-0384, `eu.siacs.conversations.axolotl`): Signal's own
+# protocol library. v0.74.1 is the last release that still makes sessions without a Kyber
+# key, which OMEMO 0.3 bundles don't have. AGPL-3.0-only: combined with Arkta under
+# GPL-3.0 section 13 (see README, Licence). Its build needs `protoc` (Homebrew: protobuf).
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.74.1" }
+# The store traits and random source libsignal expects (same versions it already uses).
+async-trait = "0.1"
+rand = "0.9"
+sha2 = "0.10"
 
 # "Remember password": the macOS Keychain. Same version tokio-xmpp's TLS
 # stack already pulls in.
@@ -44,3 +53,7 @@ rustls-native-certs = "0.8"
 # Smaller binaries (the Android app ships this executable).
 [profile.release]
 strip = true
+
+# libsignal is built against Signal's fork of curve25519-dalek (as its own workspace does).
+[patch.crates-io]
+curve25519-dalek = { git = "https://github.com/signalapp/curve25519-dalek", tag = "signal-curve25519-4.1.3" }

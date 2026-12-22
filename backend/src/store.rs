@@ -89,9 +89,14 @@ pub fn shutdown() {
 }
 
 fn default_root() -> Option<PathBuf> {
+    data_root().map(|d| d.join("history"))
+}
+
+/// Arkta's data folder (history, OMEMO keys).
+pub fn data_root() -> Option<PathBuf> {
     // The Android app passes its private files folder (there is no HOME).
     if let Some(dir) = std::env::var_os("ARKTA_DATA_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
-        return Some(dir.join("history"));
+        return Some(dir);
     }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     let base = if cfg!(target_os = "macos") {
@@ -99,7 +104,7 @@ fn default_root() -> Option<PathBuf> {
     } else {
         std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local").join("share")).join("arkta")
     };
-    Some(base.join("history"))
+    Some(base)
 }
 
 fn send(op: Op) {
@@ -382,14 +387,14 @@ impl Store {
             return;
         }
         match ev {
-            Event::MessageReceived { id, from, body, timestamp, own, replace, reply, attachment, muc_pm, .. } => {
+            Event::MessageReceived { id, from, body, timestamp, own, replace, reply, attachment, muc_pm, e2ee, .. } => {
                 let chat = if muc_pm { from } else { bare(&from).to_string() };
                 let sender = if own { self.account.clone().unwrap_or_default() } else { chat.clone() };
-                self.add(&chat, false, SavedMsg { id, sender, own, body, ts: timestamp, reply, attachment, ..Default::default() }, replace);
+                self.add(&chat, false, SavedMsg { id, sender, own, body, ts: timestamp, reply, attachment, e2ee, ..Default::default() }, replace);
             }
-            Event::MessageSent { id, to, body, timestamp, attachment, replace, reply, .. } => {
+            Event::MessageSent { id, to, body, timestamp, attachment, replace, reply, e2ee, .. } => {
                 let sender = self.account.clone().unwrap_or_default();
-                self.add(&to, false, SavedMsg { id: Some(id), sender, own: true, body, ts: timestamp, reply, attachment, ..Default::default() }, replace);
+                self.add(&to, false, SavedMsg { id: Some(id), sender, own: true, body, ts: timestamp, reply, attachment, e2ee, ..Default::default() }, replace);
             }
             Event::RoomMessage { room, nick, body, sid, occupant_id, replace, reply, attachment, id, timestamp, own, .. } => {
                 self.add(&room, true, SavedMsg { id, sid, occ: occupant_id, sender: nick, own, body, ts: timestamp, reply, attachment, ..Default::default() }, replace);
@@ -495,6 +500,7 @@ impl Store {
                     edited: h.replace.is_some(),
                     reply: h.reply,
                     attachment: h.attachment,
+                    e2ee: h.e2ee,
                     ..Default::default()
                 },
             );
@@ -628,6 +634,7 @@ mod tests {
             reply: None,
             attachment: None,
             muc_pm: false,
+            e2ee: Some("omemo".into()),
         }
     }
 
@@ -649,8 +656,8 @@ mod tests {
         s.sign_in("me@example.org");
         s.apply(received("ana@example.org/x", "a", "hi", 1000));
         s.apply(received("ana@example.org/x", "a", "hi", 1000)); // a repeat
-        s.apply(Event::MessageSent { id: "b".into(), client_id: None, to: "ana@example.org".into(), body: "yo".into(), timestamp: 2000, attachment: None, replace: None, reply: None });
-        s.apply(Event::MessageSent { id: "c".into(), client_id: None, to: "ana@example.org".into(), body: "yo!".into(), timestamp: 3000, attachment: None, replace: Some("b".into()), reply: None });
+        s.apply(Event::MessageSent { id: "b".into(), client_id: None, to: "ana@example.org".into(), body: "yo".into(), timestamp: 2000, attachment: None, replace: None, reply: None, e2ee: Some("omemo".into()) });
+        s.apply(Event::MessageSent { id: "c".into(), client_id: None, to: "ana@example.org".into(), body: "yo!".into(), timestamp: 3000, attachment: None, replace: Some("b".into()), reply: None, e2ee: Some("omemo".into()) });
         s.apply(Event::Reactions { chat: "ana@example.org".into(), sender: "ana@example.org".into(), id: "b".into(), emojis: vec!["👍".into()], own: false });
         // Someone else can't delete ana's message.
         s.apply(Event::Retracted { chat: "ana@example.org".into(), sender: "eve@example.org".into(), id: "a".into(), own: false, occupant_id: None });
@@ -678,6 +685,8 @@ mod tests {
         assert!(messages[1].edited);
         assert_eq!(messages[1].reactions.get("ana@example.org").map(|v| v.len()), Some(1));
         assert!(!messages[0].retracted);
+        // The end-to-end mark is kept with the message.
+        assert_eq!(messages[0].e2ee.as_deref(), Some("omemo"));
         // The real sender can.
         again.apply(Event::Retracted { chat: "ana@example.org".into(), sender: "ana@example.org".into(), id: "a".into(), own: false, occupant_id: None });
         again.flush();
@@ -719,7 +728,7 @@ mod tests {
         s.apply(Event::History {
             jid: "team@conf.example.org".into(),
             before: None,
-            messages: vec![HistoryItem { id: format!("s{}", KEEP + 19), msg_id: None, sender: "ana".into(), own: false, body: "x".into(), timestamp: 1, replace: None, reply: None, attachment: None }],
+            messages: vec![HistoryItem { id: format!("s{}", KEEP + 19), msg_id: None, sender: "ana".into(), own: false, body: "x".into(), timestamp: 1, replace: None, reply: None, attachment: None, e2ee: None }],
             complete: true,
             room: true,
             error: None,

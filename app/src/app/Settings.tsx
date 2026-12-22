@@ -444,7 +444,8 @@ export function SettingsSheet({
                 <>
                   <view className="SetFacts">
                     <Fact label="LINK" value="TLS to your server, certificate checked" />
-                    <Fact label="E2EE" value="not supported yet (no OMEMO)" warn />
+                    <Fact label="E2EE" value="OMEMO in 1:1 chats when the contact supports it; not in rooms" />
+                    <Fact label="OMEMO KEYS" value={`on ${DEVICE}, encrypted with a key in the ${VAULT_SHORT}`} />
                     <Fact
                       label="PASSWORD"
                       value={
@@ -478,8 +479,11 @@ export function SettingsSheet({
                     Pictures in link previews (a video's still, an article's thumbnail) usually come from the site linked, which then sees your IP address, as when you open a page. Arkta fetches them only over HTTPS from public addresses, never from your network. Server only loads them from your Spacebar instance and GIF services; other previews show their text.
                   </text>
                   <text className="SetHint">
-                    Messages are protected between Arkta and your server, and between servers, but the servers involved can
-                    read them. End-to-end encryption (OMEMO) is planned and not available in this prototype.
+                    XMPP: 1:1 chats are end-to-end encrypted with OMEMO when the contact's app publishes OMEMO devices (the
+                    lock in the chat's header says which). The servers can't read those messages, but still see who you talk to
+                    and when; reactions, deletions, receipts, typing notices and files are not encrypted. Rooms and private
+                    messages in rooms are not end-to-end encrypted: TLS protects them on the way, and the servers involved can
+                    read them. Compare fingerprints in a chat's lock sheet to verify a contact.
                   </text>
                   <text className="SetHint">
                     Arkta's Application Support folder holds your appearance settings, the last XMPP address you

@@ -15,11 +15,14 @@ It also signs in to **Spacebar** instances (the open-source, Discord-compatible 
 server). You can be signed in to both at once; Arkta shows one platform's screens at a
 time and you switch from the profile menu, the rail, or the tabs on the sign-in page.
 
-> **Security notice:** Arkta does **not** support OMEMO or any other end-to-end
-> encryption. Messages are protected in transit by TLS between the app and *your
-> server* only. Your server, the recipient's server and room servers can read them.
-> Spacebar has no end-to-end encryption at all: the instance can read every message.
-> Arkta connects to Spacebar instances only, not to Discord.
+> **Security notice:** XMPP **1:1 chats** are end-to-end encrypted with **OMEMO**
+> (version 0.3, the one Conversations, Gajim, Dino and Monal use) when the contact's app
+> publishes OMEMO devices. This is new and **has not yet been tested against another
+> client**. Rooms, private messages in rooms, files, reactions, deletions, receipts and
+> typing notices are **not** end-to-end encrypted: TLS protects them on the way, and
+> your server, the recipient's server and room servers can read them. Servers always
+> see who you talk to and when. Spacebar has no end-to-end encryption at all: the
+> instance can read every message. Arkta connects to Spacebar instances only, not to Discord.
 
 ![Room view, light](docs/screenshots/room-light.png)
 
@@ -124,6 +127,22 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
 
 ### XMPP
 
+- **End-to-end encryption (OMEMO 0.3, 1:1 chats):**
+  - On by default once the contact has published OMEMO devices; only you can turn it off,
+    per chat, from the lock in the header. While it's on, nothing is sent in the clear: a
+    message waits until the contact's devices and keys are fetched, and is refused with
+    an explanation if no device is trusted.
+  - Blind trust before verification: new devices are trusted until you verify one of the
+    contact's fingerprints; after that, new devices wait for you to decide. The lock
+    sheet lists every device's fingerprint with *Mark verified*, *Trust* and *Distrust*,
+    and your own fingerprint.
+  - Messages are decrypted live, in copies from your other devices (carbons) and in
+    server history; your other devices get a copy of what you send. A message that
+    can't be decrypted says why.
+  - Built on libsignal 0.74.1 (the last release without the post-quantum key that
+    OMEMO 0.3 clients can't use). This device's keys are kept in Application Support,
+    sealed with AES-256-GCM under a key in the Keychain (*Arkta OMEMO*) or Android Keystore.
+  - Not yet: rooms, encrypted files (XEP-0454), signed-prekey rotation, OMEMO 2.
 - **Sign-in:** JID and password over STARTTLS, with certificate validation against the
   macOS trust store.
 - **Remember me:**
@@ -228,6 +247,7 @@ installs them after Android asks you.
 - macOS on Apple Silicon (developed on an M2 MacBook Air, 8 GB)
 - Node.js 22.18+, 24, or 26 (tested with 26.15.0), npm 11
 - Rust stable (tested with 1.100.1)
+- `protoc` (Protocol Buffers compiler, `brew install protobuf`): libsignal's build needs it
 
 ## Launch
 
@@ -310,9 +330,9 @@ variable is set.
 ## Tests
 
 ```bash
-cd backend && cargo test          # 97 tests: IPC contract, encrypted history, streamed uploads, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
+cd backend && cargo test          # 107 tests: OMEMO (two parties through published bundles and real stanzas, tampering, trust, own devices, sealed keys), IPC contract, encrypted history, streamed uploads, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
                                   #   Spacebar discovery/sign-in/message/member parsing and a mock-instance session test
-cd app && npm test                # 143 tests: markdown, inbox, timestamps, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
+cd app && npm test                # 148 tests: OMEMO marks and header wording, markdown, inbox, timestamps, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
                                   #   Spacebar permissions (hidden channels, read-only channels, owner/admin/timeout), roles, member grouping and presence,
                                   #   reactions, friends tabs, name#tag and invite parsing, permission bits, typing, failed images
 cd backend && cargo test --release live_discovery -- --ignored   # real network, no account: spacebar.chat discovery + gateway hello
@@ -353,8 +373,23 @@ Conversations, Dino or Monal) on a server with a publicly trusted certificate.
    avatar should update in Arkta, and B's client should show it shortly after.
 8. **Connection:** *Go offline* / *Reconnect* from the account menu. Toggle Wi-Fi to see
    *Reconnecting…* and recovery; rooms rejoin after a reconnect.
-9. Switch macOS between Light and Dark mode (Arkta follows within about 5 s). Resize the
-   window down to its 760×520 minimum.
+9. **OMEMO:** B must use a client with OMEMO (Conversations, Gajim with its OMEMO
+   plugin, Dino or Monal). Open A's chat with B. After a moment the header should show a
+   green *End-to-end encrypted* lock.
+   - Send from A: B's client should show the message as encrypted (a lock), and B's
+     server archive should hold only the `<encrypted>` element and the fallback body.
+   - Reply from B with encryption on: Arkta shows it normally.
+   - Tap the lock: B's device fingerprint should match the one B's client shows for
+     itself. *Mark verified*. A new device of B's (another client) should then show as
+     *New key: not trusted yet*, and its messages are marked *from a device you haven't
+     trusted*.
+   - Turn encryption off in the sheet: the next message goes out plain (B's client shows
+     no lock). Sign in as A from a second OMEMO client: it should get copies of what A
+     sends from Arkta.
+   - With B on a client without OMEMO, the header should say *Not end-to-end encrypted*
+     and messages go out plain.
+10. Switch macOS between Light and Dark mode (Arkta follows within about 5 s). Resize the
+    window down to its 760×520 minimum.
 
 ### Spacebar
 
@@ -459,6 +494,13 @@ The **name and logo are not under the GPL**: you may use them, unchanged, to ref
 Arkta, but a modified version needs its own name and icon. See
 [brand/LICENSE.md](brand/LICENSE.md) for which files that covers and what needs
 permission.
+
+**libsignal (AGPL-3.0).** For OMEMO the backend links libsignal (`libsignal-protocol`,
+from github.com/signalapp/libsignal), which is under the GNU Affero General Public
+License, version 3 only. Section 13 of the GPL-3.0 allows linking a GPL-3.0 work with an
+AGPL-3.0 one: Arkta's own code stays GPL-3.0-or-later, and the AGPL-3.0's terms also
+apply to the combined program, including its section 13 for anyone who offers it to users
+over a network. Releases are built from the public source at github.com/Belligerently/arkta.
 
 Every source file says so in its first lines (`SPDX-License-Identifier: GPL-3.0-or-later`).
 Four files are unchanged from the create-lynxtron template and keep its Apache-2.0

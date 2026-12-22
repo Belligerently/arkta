@@ -6,7 +6,7 @@
 // (Discord-style) communities are organised: guilds → categories → channels.
 
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
-import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
 import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
@@ -1693,7 +1693,24 @@ function SbConvo({
   const [contentH, setContentH] = useState(0);
   const spacer = Math.max(0, viewH - contentH);
   // Follow new messages and resizes only while the reader is at the bottom.
-  const stick = useStickToBottom('sbtimeline');
+  // Scrolling (or pulling) up to the top loads older messages, as the button does.
+  const olderRef = useRef<() => void>(() => {});
+  const stick = useStickToBottom('sbtimeline', () => olderRef.current());
+  const older = () => {
+    if (standby || !ch || ch.loading || ch.complete || ch.error || s.conn !== 'online') return;
+    stick.holdPlace();
+    onOlder();
+  };
+  olderRef.current = older;
+  // Opening a channel loads about three pages (OPEN_MESSAGES), then more on demand.
+  const named = ch ? ch.messages.reduce((n, m) => (m.id ? n + 1 : n), 0) : 0;
+  const autoAt = useRef<Record<string, number>>({});
+  useEffect(() => {
+    if (!ch || !ch.loaded || ch.jumped || named >= OPEN_MESSAGES || autoAt.current[id] === named) return;
+    if (ch.loading || ch.complete || ch.error) return;
+    autoAt.current[id] = named;
+    older();
+  }, [id, named, ch?.loading, ch?.complete, ch?.loaded, !!ch?.jumped, !!standby, s.conn]);
   const lastOwn = msgs.length ? msgs[msgs.length - 1].own : false;
   useEffect(() => {
     if (!lastKey) return;
@@ -1782,6 +1799,8 @@ function SbConvo({
           stick.view.bindlayoutchange(e);
         }}
         bindscroll={stick.view.bindscroll}
+        upper-threshold={8}
+        bindscrolltoupper={stick.view.bindscrolltoupper}
         bindcontentsizechanged={stick.view.bindcontentsizechanged}
         bindtap={held ? () => hold(null) : undefined}
       >
@@ -1804,7 +1823,7 @@ function SbConvo({
                 <Icon name="alert" color={p.danger} size={13} />
                 <text className="SbTopText SbTopText-err">{ch.error}</text>
                 <view className="FootGap" />
-                <Btn label="Try again" kind="plain" onTap={onOlder} />
+                <Btn label="Try again" kind="plain" onTap={() => (stick.holdPlace(), onOlder())} />
               </view>
             ) : ch.complete ? (
               <view className={`SbStart ${mo('enter-fade')}`}>
@@ -1818,7 +1837,7 @@ function SbConvo({
               </view>
             ) : (
               <view className="SbTopRow">
-                <Btn label="Load earlier messages" kind="secondary" onTap={onOlder} />
+                <Btn label="Load earlier messages" kind="secondary" onTap={older} />
               </view>
             )}
           </view>
@@ -2185,6 +2204,9 @@ function ProfileCard({
   return (
     <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
       <view className={`SbProfile ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
+        {/* Scrolls when a long bio makes the card taller than the window. */}
+        <scroll-view className="SbProfileScroll" scroll-orientation="vertical">
+          <view className="SbProfileInner">
         {banner ? (
           <image src={banner} mode="aspectFill" className="SbProfileBanner" />
         ) : (
@@ -2192,9 +2214,6 @@ function ProfileCard({
         )}
         <view className="SbProfileAv">
           <Avatar id={cur.userId} label={name} src={s.images[`u:${cur.userId}`]} size={80} show={showOf(status)} halo />
-        </view>
-        <view className="SbProfileClose">
-          <IconBtn icon="x" onTap={onClose} size={26} />
         </view>
         <view className="SbProfileBody">
           <text className="SbProfileName" text-maxline="2">
@@ -2248,7 +2267,9 @@ function ProfileCard({
                     ) : (
                       <view className="SbRoleDot" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
                     )}
-                    <text className="SbRoleName">{r.name}</text>
+                    <text className="SbRoleName L1" text-maxline="1">
+                      {r.name}
+                    </text>
                   </view>
                 ))}
                 {manageRoles && givable.length ? (
@@ -2360,6 +2381,11 @@ function ProfileCard({
               ) : null}
             </view>
           ) : null}
+        </view>
+          </view>
+        </scroll-view>
+        <view className="SbProfileClose">
+          <IconBtn icon="x" onTap={onClose} size={26} />
         </view>
       </view>
     </view>

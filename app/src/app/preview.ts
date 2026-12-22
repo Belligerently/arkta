@@ -195,6 +195,21 @@ export function previewState(which: string): State {
     roomServices: [SERVICE],
     invites: which.includes('invite') ? [{ room: `plan@${SERVICE}`, from: theo, reason: 'Roadmap sync on Thursday' }] : [],
     active: which.includes('room') ? lounge : which.includes('chat') ? theo : which.includes('joinerr') ? ops : which.includes('joining') ? design : null,
+    // OMEMO (sample keys, not real ones): Theo's chat is encrypted, `plain` shows one that isn't.
+    omemoOwn: { deviceId: 1873402291, fingerprint: '4f1c09aa 7be2d310 9c44e1f0 25d8b6a1 e03f7c92 61ab0d4e 88f2c615 3d97a0be', error: null },
+    omemo: {
+      [theo]: {
+        jid: theo,
+        enabled: !which.includes('plain'),
+        choice: which.includes('plain') ? false : null,
+        available: true,
+        devices: [
+          { id: 402118765, fingerprint: 'b83e5a1f 0c6d92e4 7f13a8b0 e2d54c19 96a07fe3 15c8b24d a9e6013f 5b72cd88', trust: 'verified', active: true, own: false },
+          { id: 1290553107, fingerprint: '27ad90c4 e1f63b58 0a9d7e21 c4b8f016 6e352da9 f07b14c3 82d9e65a 1c40b7f2', trust: 'undecided', active: true, own: false },
+          { id: 655019284, fingerprint: 'e9c21b07 5fa6d384 b02e7c91 4d18a6f5 c37b90e2 1a65d4cf 08e3b72a 96f15d40', trust: 'trusted', active: true, own: true },
+        ],
+      },
+    },
   };
   return withFeatureFixtures(s, which, { now, me: me.split('/')[0], theo, lounge });
 }

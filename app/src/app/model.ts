@@ -12,7 +12,9 @@ import {
   type ConnState,
   type Contact,
   type DirectoryItem,
+  type E2ee,
   type HistoryItem,
+  type OmemoChat,
   type MyShow,
   type ReplyRef,
   type ReplyTo,
@@ -54,6 +56,8 @@ export interface Msg {
   retracted?: boolean;
   /** From the history saved on this computer. */
   cached?: boolean;
+  /** OMEMO end-to-end encryption (absent: not end-to-end encrypted). */
+  e2ee?: E2ee | null;
 }
 
 /** Whether a conversation id is a room occupant's private conversation (`room@service/nick`). */
@@ -156,6 +160,7 @@ export function mergeCached(list: Msg[], items: SavedMsg[], room: boolean): Msg[
       reply: m.reply ?? null,
       attachment: m.attachment ?? null,
       reactions: m.reactions && Object.keys(m.reactions).length ? m.reactions : undefined,
+      e2ee: m.e2ee ?? null,
     });
   }
   return out;
@@ -321,6 +326,10 @@ export interface State {
   media: Record<string, string | null>;
   /** Saved room history waiting for its room to be listed (bookmarks arrive after sign-in). */
   pendingCache: Record<string, SavedMsg[]>;
+  /** This device's OMEMO identity (null until signed in), or why OMEMO is off. */
+  omemoOwn: { deviceId: number | null; fingerprint: string | null; error: string | null; locked?: boolean } | null;
+  /** OMEMO state of 1:1 chats, by bare JID (lower case). */
+  omemo: Record<string, OmemoChat>;
 }
 
 export const initialState: State = {
@@ -353,6 +362,8 @@ export const initialState: State = {
   forgotten: [],
   media: {},
   pendingCache: {},
+  omemoOwn: null,
+  omemo: {},
 };
 
 export type Action =
@@ -453,6 +464,7 @@ export function mergeHistory(list: Msg[], items: HistoryItem[], room = false): M
       edited: !!h.replace,
       reply: h.reply ?? null,
       attachment: h.attachment ?? null,
+      e2ee: h.e2ee ?? null,
     });
   }
   return out;
@@ -615,6 +627,7 @@ function onEvent(s: State, ev: BackendEvent): State {
         edited: !!ev.replace,
         reply: ev.reply ?? null,
         attachment: ev.attachment ?? null,
+        e2ee: ev.e2ee ?? null,
       };
       const typing = { ...s.typing };
       if (!own) delete typing[peer];
@@ -668,7 +681,13 @@ function onEvent(s: State, ev: BackendEvent): State {
       });
     }
     case 'message_sent':
-      return ev.client_id ? patchMsg(s, ev.client_id, { status: 'sent', ts: ev.timestamp, id: ev.id, ...(ev.attachment ? { attachment: ev.attachment, body: ev.body } : {}) }) : s;
+      return ev.client_id ? patchMsg(s, ev.client_id, { status: 'sent', ts: ev.timestamp, id: ev.id, e2ee: ev.e2ee ?? null, ...(ev.attachment ? { attachment: ev.attachment, body: ev.body } : {}) }) : s;
+    case 'omemo_own':
+      return { ...s, omemoOwn: { deviceId: ev.device_id ?? null, fingerprint: ev.fingerprint ?? null, error: ev.error ?? null, ...(ev.locked ? { locked: true } : {}) } };
+    case 'omemo_chat': {
+      const { type: _t, ...chat } = ev;
+      return { ...s, omemo: { ...s.omemo, [chat.jid.toLowerCase()]: chat } };
+    }
     case 'media': {
       const keys = Object.keys(s.media).filter((k) => k !== ev.key);
       const media: Record<string, string | null> = {};

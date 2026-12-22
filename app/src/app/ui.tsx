@@ -261,6 +261,9 @@ export function Dock({ open, width = 260, children }: { open: boolean; width?: n
   );
 }
 
+/** Messages a chat loads when it opens (about three 50-message pages); scrolling up loads more. */
+export const OPEN_MESSAGES = 150;
+
 const layoutHeight = (e: any): number => Number(e?.detail?.height ?? e?.params?.height ?? 0) || 0;
 
 /**
@@ -269,11 +272,20 @@ const layoutHeight = (e: any): number => Number(e?.detail?.height ?? e?.params?.
  * panel opening narrows the chat, text rewraps and the content grows; without this
  * the newest messages slid down out of view). Spread `view` on the scroll-view
  * (with the given id) and `content` on its one content wrapper.
+ *
+ * `onNearTop` runs when the reader scrolls up close to the top (to load older
+ * messages). Call `holdPlace()` just before older messages are added above: the
+ * messages on screen then stay where they are instead of being pushed down.
  */
-export function useStickToBottom(id: string) {
+export function useStickToBottom(id: string, onNearTop?: () => void) {
   const viewH = useRef(0);
   const contentH = useRef(0);
   const atBottom = useRef(true);
+  const top = useRef(0);
+  const nearTop = useRef(onNearTop);
+  nearTop.current = onNearTop;
+  // Where the reader was when older messages were asked for (until they arrive).
+  const hold = useRef<{ top: number; h: number; until: number } | null>(null);
   // While Arkta's own scroll runs, scroll events don't count as the reader leaving.
   const pinUntil = useRef(0);
   const pinned = () => atBottom.current || Date.now() < pinUntil.current;
@@ -296,9 +308,14 @@ export function useStickToBottom(id: string) {
     retries.current.forEach((t) => clearTimeout(t));
     retries.current = [90, 280].map((ms) => setTimeout(() => atBottom.current && scroll(false), ms));
   };
+  const scrollTo = (offset: number) =>
+    lynx.createSelectorQuery().select(`#${id}`).invoke({ method: 'scrollTo', params: { index: 0, offset, smooth: false } }).exec();
   return {
     pinned,
     toBottom,
+    holdPlace: () => {
+      hold.current = { top: top.current, h: contentH.current, until: Date.now() + 15000 };
+    },
     view: {
       bindlayoutchange: (e: any) => {
         viewH.current = layoutHeight(e);
@@ -310,8 +327,18 @@ export function useStickToBottom(id: string) {
       },
       bindscroll: (e: any) => {
         const d = e?.detail ?? {};
+        if (typeof d.scrollTop === 'number') {
+          const up = d.scrollTop < top.current;
+          top.current = d.scrollTop;
+          // Scrolling (or pulling) up near the top: older messages.
+          if (up && d.scrollTop < Math.max(240, viewH.current * 0.6) && Date.now() >= pinUntil.current) nearTop.current?.();
+        }
         if (Date.now() < pinUntil.current || typeof d.scrollTop !== 'number' || typeof d.scrollHeight !== 'number') return;
         atBottom.current = d.scrollTop + viewH.current >= d.scrollHeight - 48;
+      },
+      // Pulling down at the very top (no scroll event when already there).
+      bindscrolltoupper: () => {
+        if (!pinned()) nearTop.current?.();
       },
     },
     content: {
@@ -319,7 +346,21 @@ export function useStickToBottom(id: string) {
         const h = layoutHeight(e);
         if (h === contentH.current) return;
         contentH.current = h;
-        if (pinned()) toBottom(false);
+        if (pinned()) {
+          hold.current = null;
+          toBottom(false);
+          return;
+        }
+        const held = hold.current;
+        if (held && Date.now() < held.until && h > held.h) {
+          // Older messages arrived above: keep what was on screen in place.
+          hold.current = null;
+          // From where the reader is now (a fling may have carried on since the request).
+          const offset = top.current + (h - held.h);
+          top.current = offset;
+          scrollTo(offset);
+          setTimeout(() => scrollTo(offset), 60);
+        }
       },
     },
   };

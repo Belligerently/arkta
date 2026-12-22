@@ -32,6 +32,33 @@ export interface HistoryItem {
   replace?: string | null;
   reply?: ReplyRef | null;
   attachment?: XAttachment | null;
+  /** End-to-end: `omemo`, `omemo_untrusted` (from a device you haven't trusted), `omemo_error` (couldn't be decrypted; the body says why). */
+  e2ee?: E2ee | null;
+}
+
+/** OMEMO end-to-end encryption state of a message. */
+export type E2ee = 'omemo' | 'omemo_untrusted' | 'omemo_error';
+
+/** One OMEMO device (theirs, or one of your own other devices). */
+export interface OmemoDevice {
+  id: number;
+  /** Hex in groups of 8, once its key is known. */
+  fingerprint?: string | null;
+  trust: 'trusted' | 'verified' | 'undecided' | 'distrusted';
+  active: boolean;
+  own: boolean;
+}
+
+/** A 1:1 chat's OMEMO state. */
+export interface OmemoChat {
+  jid: string;
+  /** What you send now is encrypted. */
+  enabled: boolean;
+  /** Your choice (`null`: on when they publish devices). */
+  choice?: boolean | null;
+  /** They publish OMEMO devices. */
+  available: boolean;
+  devices: OmemoDevice[];
 }
 
 /** A message saved on this computer (XMPP history kept between sessions). */
@@ -53,6 +80,8 @@ export interface SavedMsg {
   attachment?: XAttachment | null;
   /** Reactions by sender. */
   reactions?: Record<string, string[]>;
+  /** End-to-end: `omemo`, `omemo_untrusted` (from a device you haven't trusted), `omemo_error` (couldn't be decrypted; the body says why). */
+  e2ee?: E2ee | null;
 }
 
 /** What a message replies to (XEP-0461): rooms use the id the room gave it. */
@@ -406,12 +435,16 @@ export type BackendEvent =
       attachment?: XAttachment | null;
       /** A private message from a room occupant: `from` is `room@service/nick`. */
       muc_pm?: boolean;
+      e2ee?: E2ee | null;
     }
+  /** This device's OMEMO identity, or why OMEMO is off (`error`). */
+  | { type: 'omemo_own'; device_id?: number | null; fingerprint?: string | null; error?: string | null; locked?: boolean }
+  | ({ type: 'omemo_chat' } & OmemoChat)
   | { type: 'chat_state'; from: string; state: 'active' | 'composing' | 'paused' | 'inactive' | 'gone' }
   | { type: 'message_delivered'; from: string; id: string }
   | { type: 'own_presence'; show: MyShow; status?: string | null }
   | { type: 'history'; jid: string; before?: string | null; messages: HistoryItem[]; complete: boolean; room?: boolean; error?: string | null }
-  | { type: 'message_sent'; id: string; client_id?: string | null; to: string; body: string; timestamp: number; attachment?: XAttachment | null; replace?: string | null; reply?: ReplyRef | null }
+  | { type: 'message_sent'; id: string; client_id?: string | null; to: string; body: string; timestamp: number; attachment?: XAttachment | null; replace?: string | null; reply?: ReplyRef | null; e2ee?: E2ee | null }
   | { type: 'contacts'; items: Contact[] }
   | { type: 'presence'; jid: string; show: Show; status?: string | null }
   | { type: 'avatar'; jid: string; data?: string | null }
@@ -492,6 +525,9 @@ export type Command =
   | { type: 'invite_to_room'; room: string; jid: string; reason?: string }
   | { type: 'moderate'; room: string; nick: string; action: 'kick' | 'ban' | 'mute' | 'unmute'; reason?: string }
   | { type: 'set_subject'; room: string; subject: string }
+  | { type: 'omemo_chat'; jid: string }
+  | { type: 'omemo_set'; jid: string; enabled: boolean | null }
+  | { type: 'omemo_trust'; jid: string; device: number; trust: 'verified' | 'trusted' | 'distrusted' }
   | { type: 'history_settings'; keep: boolean }
   | { type: 'media_settings'; any_site: boolean }
   | { type: 'clear_history' }

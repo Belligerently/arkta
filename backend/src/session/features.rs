@@ -231,11 +231,18 @@ impl Ctx {
                 self.on_chat(stream, inner, true).await;
             }
         } else if let Some(s) = sent {
-            let inner = s.forwarded.message;
+            let mut inner = s.forwarded.message;
             let Some(to) = inner.to.as_ref().map(|t| t.to_bare()) else { return true };
             if to == self.own || self.rooms.contains_key(&to) || inner.type_ == MessageType::Groupchat {
                 return true;
             }
+            // Sent from another of our devices, encrypted (for us too, if it trusts this device).
+            let own = self.own.clone();
+            let e2ee = match self.omemo_open(&own, &mut inner, false) {
+                super::e2ee::Opened::Drop => return true,
+                super::e2ee::Opened::Show { e2ee, .. } => Some(e2ee.to_string()),
+                super::e2ee::Opened::Plain => None,
+            };
             if let Some(sp) = super::extras::special(&inner) {
                 let (chat, sender) = (to.to_string(), self.own.to_string());
                 self.emit(match sp {
@@ -260,6 +267,7 @@ impl Ctx {
                     reply: extra.reply,
                     attachment,
                     muc_pm: false,
+                    e2ee,
                 });
             }
         }
@@ -272,11 +280,26 @@ impl Ctx {
     }
 
     /// A 1:1 message (direct, or the inner message of a received carbon).
-    pub(super) async fn on_chat(&mut self, stream: &mut StanzaStream, m: Message, carbon: bool) {
+    pub(super) async fn on_chat(&mut self, stream: &mut StanzaStream, mut m: Message, carbon: bool) {
         let Some(from) = m.from.clone() else { return };
         let peer = from.to_bare();
         // A private message from a room occupant: keyed by their full JID.
         let pm = !carbon && from.resource().is_some() && self.rooms.contains_key(&peer);
+        // OMEMO (1:1 only): decrypt in place.
+        let e2ee = if pm {
+            None
+        } else {
+            match self.omemo_open(&peer, &mut m, false) {
+                super::e2ee::Opened::Drop => return,
+                super::e2ee::Opened::Plain => None,
+                super::e2ee::Opened::Show { e2ee, prekey } => {
+                    if let Some(device) = prekey {
+                        self.omemo_after_prekey(stream, &peer, device).await;
+                    }
+                    Some(e2ee.to_string())
+                }
+            }
+        };
         let key = if pm { from.to_string() } else { peer.to_string() };
         if let Some(r) = payload::<receipts::Received>(&m, "received", ns::RECEIPTS) {
             self.emit(Event::MessageDelivered { from: key.clone(), id: r.id });
@@ -335,6 +358,7 @@ impl Ctx {
             reply: extra.reply,
             attachment,
             muc_pm: pm,
+            e2ee,
         });
     }
 
@@ -411,6 +435,28 @@ impl Ctx {
                 return true; // not part of this conversation
             }
         };
+        // OMEMO (1:1 history only). A prekey used here is republished at the next sweep.
+        let mut opened;
+        let mut e2ee = None;
+        let inner = if q.room {
+            inner
+        } else {
+            let sender = if mine { own.clone() } else { q.jid.clone() };
+            opened = inner.clone();
+            let is_omemo = opened.payloads.iter().any(|p| p.is("encrypted", crate::omemo::NS));
+            if is_omemo {
+                match self.omemo_open(&sender, &mut opened, true) {
+                    super::e2ee::Opened::Drop => return true,
+                    super::e2ee::Opened::Show { e2ee: tag, prekey } => {
+                        self.e2ee.republish |= prekey.is_some();
+                        e2ee = Some(tag.to_string());
+                    }
+                    super::e2ee::Opened::Plain => {}
+                }
+            }
+            &opened
+        };
+        let Some(q) = self.mam.get_mut(&qid) else { return true };
         if let Some(sp) = super::extras::special(inner) {
             let chat = q.jid.to_string();
             let occupant_id = if q.room {
@@ -439,6 +485,7 @@ impl Ctx {
             replace: extra.replace,
             reply: extra.reply,
             attachment,
+            e2ee,
         });
         true
     }

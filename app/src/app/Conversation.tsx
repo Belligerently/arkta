@@ -4,10 +4,12 @@
 import { useEffect, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { claimProps, type Claim, type GestureProps } from './gestures';
 import { viewImage, viewerReady } from './viewer';
-import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
 import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
 import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
 import { sizeLabel } from './sbmodel';
+import { OmemoBadge, type OmemoOwn } from './Omemo';
+import type { OmemoChat } from './xmpp';
 
 export interface ConvoProps {
   /** Phones: back to the list (shows a back button in the header). */
@@ -71,6 +73,9 @@ export interface ConvoProps {
   onLeave: () => void;
   onForget: () => void;
   onE2eeInfo: () => void;
+  /** 1:1 chats: OMEMO state (the badge opens the encryption sheet through `onE2eeInfo`). */
+  omemo?: OmemoChat;
+  omemoOwn?: OmemoOwn;
 }
 
 /** Messages that arrive while the view is open animate in; history does not. */
@@ -258,9 +263,10 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
           {m.retracted ? (
             <text className={`XDeleted XDeleted-${side}`}>Message deleted</text>
           ) : text ? (
-            <text className={`BubbleText BubbleText-${side}`}>
+            <text className={`BubbleText BubbleText-${side} ${m.e2ee === 'omemo_error' ? 'XUndecrypted' : ''}`}>
               {text}
               {m.edited ? <text className={`XEdited XEdited-${side}`}>{'  edited'}</text> : null}
+              {m.e2ee === 'omemo_untrusted' ? <text className={`XEdited XEdited-${side} XUntrusted`}>{'  · from a device you haven\'t trusted'}</text> : null}
             </text>
           ) : null}
         </view>
@@ -990,7 +996,23 @@ export function Conversation(props: ConvoProps) {
   const canSend = conn === 'online' && joined;
 
   // Stay at the bottom while reading there, through new messages and resizes.
-  const stick = useStickToBottom('timeline');
+  // Scrolling (or pulling) up to the top pages back in the archive, as the button does.
+  const olderRef = useRef<() => void>(() => {});
+  const stick = useStickToBottom('timeline', () => olderRef.current());
+  const hist = props.history;
+  const older = () => {
+    if (props.standby || !props.canOlder || !props.onOlder || conn !== 'online' || !hist || hist.loading || hist.error) return;
+    stick.holdPlace();
+    props.onOlder();
+  };
+  olderRef.current = older;
+  // Opening a chat shows about three pages (OPEN_MESSAGES, saved history included), then more on demand.
+  const autoAt = useRef<Record<string, number>>({});
+  useEffect(() => {
+    if (!hist || hist.loading || hist.complete || hist.error || messages.length >= OPEN_MESSAGES || autoAt.current[id] === messages.length) return;
+    autoAt.current[id] = messages.length;
+    older();
+  }, [id, messages.length, hist?.loading, hist?.complete, !!props.canOlder, conn, !!props.standby]);
   const last = messages[messages.length - 1];
   useEffect(() => {
     if (!last) return;
@@ -1141,7 +1163,7 @@ export function Conversation(props: ConvoProps) {
       </view>
     ) : props.canOlder && props.onOlder && conn === 'online' ? (
       <view className="SbTopRow">
-        <Btn label="Load earlier messages" kind="secondary" onTap={props.onOlder} />
+        <Btn label="Load earlier messages" kind="secondary" onTap={older} />
       </view>
     ) : null;
   const sub = isRoom
@@ -1168,10 +1190,14 @@ export function Conversation(props: ConvoProps) {
             {sub}
           </text>
         </view>
-        <view className="Transport" bindtap={props.onE2eeInfo}>
-          <Icon name="lockOpen" color={p.warn} size={12} />
-          <text className="TransportText">{isCompact() ? 'No E2EE' : 'Not end-to-end encrypted'}</text>
-        </view>
+        {!isRoom && !props.pm ? (
+          <OmemoBadge chat={props.omemo} own={props.omemoOwn ?? null} onTap={props.onE2eeInfo} />
+        ) : (
+          <view className="Transport" bindtap={props.onE2eeInfo}>
+            <Icon name="lockOpen" color={p.warn} size={12} />
+            <text className="TransportText">{isCompact() ? 'No E2EE' : 'Not end-to-end encrypted'}</text>
+          </view>
+        )}
         <IconBtn icon="search" active={searching} onTap={() => (searching ? closeSearch() : setSearching(true))} title="Find in conversation" />
         <IconBtn icon="sidebarRight" active={props.membersOpen} onTap={props.onToggleMembers} title={isRoom ? 'Room details' : 'Contact details'} />
       </view>
@@ -1195,7 +1221,7 @@ export function Conversation(props: ConvoProps) {
         </view>
       ) : null}
 
-      <scroll-view id="timeline" className="Timeline SwipeScroll" scroll-orientation="vertical" {...stick.view} bindtap={held ? () => hold(null) : undefined}>
+      <scroll-view id="timeline" className="Timeline SwipeScroll" scroll-orientation="vertical" upper-threshold={8} {...stick.view} bindtap={held ? () => hold(null) : undefined}>
         <view className="TimelineContent" {...stick.content}>
         {top ? <view className="XHistTop">{top}</view> : null}
         {items.length === 0 && !h?.loading ? (
@@ -1207,7 +1233,11 @@ export function Conversation(props: ConvoProps) {
                 ? joined
                   ? 'No messages yet.'
                   : 'Messages appear here once you join.'
-                : `Messages to ${id} travel over TLS to your server. They are not end-to-end encrypted.`}
+                : props.pm
+                  ? `Messages to ${id} travel over TLS to your server. They are not end-to-end encrypted.`
+                  : props.omemo?.enabled
+                    ? `Messages to ${id} are end-to-end encrypted with OMEMO. Tap the lock above to compare fingerprints.`
+                    : `Messages to ${id} travel over TLS to your server. They are end-to-end encrypted only when ${title}'s app supports OMEMO.`}
             </text>
           </view>
         ) : null}
@@ -1264,7 +1294,7 @@ export function Conversation(props: ConvoProps) {
       ) : (
         <Composer
           enabled={canSend}
-          placeholder={conn !== 'online' ? 'Offline. Reconnect from the account menu to send.' : editing ? 'Edit your message' : `Message ${title}`}
+          placeholder={conn !== 'online' ? 'Offline. Reconnect from the account menu to send.' : editing ? 'Edit your message' : props.omemo?.enabled ? `Encrypted message to ${title}` : `Message ${title}`}
           onSend={send}
           onInput={props.onInput}
           onAttach={props.onAttach && !editing ? props.onAttach : undefined}

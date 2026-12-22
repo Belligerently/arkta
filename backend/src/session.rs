@@ -57,6 +57,7 @@ use tokio_xmpp::stanzastream::{
 use tokio_xmpp::xmlstream::{StreamHeader, Timeouts};
 use tokio_xmpp::{Error as XmppError, Stanza, error::AuthError};
 
+mod e2ee;
 mod edits;
 mod extras;
 mod features;
@@ -556,6 +557,21 @@ enum Pending {
     },
     /// An upload slot request (XEP-0363).
     Upload(extras::UploadJob),
+    /// Someone's OMEMO device list (ours included).
+    OmemoList {
+        jid: String,
+    },
+    /// One device's OMEMO bundle.
+    OmemoBundle {
+        jid: String,
+        device: u32,
+    },
+    /// Publishing our OMEMO device list or bundle (`options`: with open access).
+    OmemoPublish {
+        node: String,
+        payload: Element,
+        options: bool,
+    },
 }
 
 impl Pending {
@@ -649,6 +665,8 @@ struct Ctx {
     mam: HashMap<String, features::MamQuery>,
     /// The server's upload service (XEP-0363) and its size limit, once found.
     upload: Option<(String, Option<u64>)>,
+    /// OMEMO (see `e2ee.rs`).
+    e2ee: e2ee::E2ee,
 }
 
 fn our_disco() -> DiscoInfoResult {
@@ -668,6 +686,8 @@ fn our_disco() -> DiscoInfoResult {
         ns::OOB,
         "urn:xmpp:avatar:metadata+notify",
         "urn:xmpp:bookmarks:1+notify",
+        // OMEMO device lists of contacts (and our own other devices).
+        "eu.siacs.conversations.axolotl.devicelist+notify",
     ];
     DiscoInfoResult {
         node: None,
@@ -780,6 +800,7 @@ impl Ctx {
             chat_peers: HashSet::new(),
             mam: HashMap::new(),
             upload: None,
+            e2ee: e2ee::E2ee::default(),
         }
     }
 
@@ -1880,6 +1901,16 @@ impl Ctx {
                     self.on_avatar_metadata(stream, from.to_string(), md).await;
                 }
             }
+            crate::omemo::DEVICELIST => {
+                let list = published
+                    .into_iter()
+                    .next()
+                    .and_then(|i| i.payload)
+                    .and_then(|p| tokio_xmpp::parsers::legacy_omemo::DeviceList::try_from(p).ok());
+                if list.is_some() {
+                    self.on_omemo_list(stream, from.as_str(), e2ee::ListAnswer::List(list)).await;
+                }
+            }
             ns::BOOKMARKS2 if from == self.own => {
                 for item in published {
                     if let Some((room, conf)) = muc::parse_bookmark(
@@ -2159,6 +2190,22 @@ impl Ctx {
             (Pending::Admin { .. }, Ok(_)) => {}
             (Pending::Admin { what }, Err(e)) => self.admin_done(&what, Some(&e)),
             (Pending::Upload(job), r) => self.on_slot(job, r.map_err(Some)),
+            (Pending::OmemoList { jid }, r) => {
+                let answer = match r {
+                    Ok(p) => match pubsub_items(p).into_iter().next().and_then(|i| i.payload) {
+                        None => e2ee::ListAnswer::List(None),
+                        Some(p) => tokio_xmpp::parsers::legacy_omemo::DeviceList::try_from(p).map_or(e2ee::ListAnswer::Refused, |l| e2ee::ListAnswer::List(Some(l))),
+                    },
+                    Err(e) if e.defined_condition == DefinedCondition::ItemNotFound => e2ee::ListAnswer::List(None),
+                    Err(_) => e2ee::ListAnswer::Refused,
+                };
+                self.on_omemo_list(stream, &jid, answer).await;
+            }
+            (Pending::OmemoBundle { jid, device }, r) => {
+                let b = r.ok().and_then(|p| pubsub_items(p).into_iter().next()).and_then(|i| i.payload).and_then(|p| tokio_xmpp::parsers::legacy_omemo::Bundle::try_from(p).ok());
+                self.on_omemo_bundle(stream, jid, device, b).await;
+            }
+            (Pending::OmemoPublish { node, payload, options }, r) => self.on_omemo_published(stream, node, payload, options, r.is_ok()).await,
             (Pending::RoomConfig { .. }, Ok(_)) => {}
             (Pending::RoomConfig { room }, Err(e)) => {
                 if let Ok(r) = BareJid::new(&room) {
@@ -2209,8 +2256,18 @@ impl Ctx {
                 Pending::Admin { what } => self.admin_done(&what, None),
                 Pending::Upload(job) => self.on_slot(job, Err(None)),
                 Pending::RosterSet { jid, what } => self.roster_failed(&jid, what, None),
+                Pending::OmemoList { jid } => self.on_omemo_list(stream, &jid, e2ee::ListAnswer::Silent).await,
+                Pending::OmemoBundle { jid, device } => self.on_omemo_bundle(stream, jid, device, None).await,
+                Pending::OmemoPublish { node, payload, options } => self.on_omemo_published(stream, node, payload, options, false).await,
                 _ => {}
             }
+        }
+        if std::mem::take(&mut self.e2ee.republish) {
+            if let Some(a) = self.e2ee.acct.as_mut() {
+                let _ = a.top_up_prekeys();
+            }
+            self.omemo_save();
+            self.omemo_publish_bundle(stream).await;
         }
     }
 
@@ -2258,6 +2315,7 @@ impl Ctx {
             .await;
         let own = self.own.to_string();
         self.get_avatar(stream, own).await;
+        self.omemo_start(stream).await;
         if self.services.is_none() {
             self.scan_services(stream, false).await;
         }
@@ -2380,7 +2438,7 @@ impl Ctx {
                 client_id,
                 replace,
                 reply,
-            } => self.send_chat(stream, to, body, client_id, replace, reply, vec![], None).await,
+            } => self.send_chat_job(stream, e2ee::OutJob { to, body, client_id, replace, reply, extra: vec![], attachment: None }).await,
             SessionCmd::JoinRoom {
                 room,
                 nick,
@@ -2424,18 +2482,18 @@ impl Ctx {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn send_chat(
-        &mut self,
-        stream: &mut StanzaStream,
-        to: String,
-        body: String,
-        client_id: Option<String>,
-        replace: Option<String>,
-        reply: Option<crate::ipc::ReplyTo>,
-        extra: Vec<Element>,
-        attachment: Option<crate::ipc::XAttachment>,
-    ) {
+    /// Send a 1:1 message now (`encrypt`: OMEMO, which `e2ee::send_chat_job` decided).
+    async fn send_chat_now(&mut self, stream: &mut StanzaStream, job: e2ee::OutJob, encrypt: bool) {
+        let e2ee::OutJob { to, body, client_id, replace, reply, extra, attachment } = job;
+        if encrypt && attachment.is_some() {
+            return self.emit(Event::Error {
+                code: "e2ee",
+                message: "Files can't be sent end-to-end encrypted yet. Turn off encryption for this chat to send it unencrypted.".into(),
+                client_id,
+                room: None,
+                condition: None,
+            });
+        }
         let to_jid = match Jid::from_str(to.trim()) {
             Ok(j) => j,
             Err(e) => {
@@ -2466,7 +2524,20 @@ impl Ctx {
         }
         let reply_ref = reply.as_ref().map(|r| crate::ipc::ReplyRef { id: r.id.clone(), to: r.to.clone() });
         msg.id = Some(MessageId(id.clone()));
-        msg.bodies.insert(Lang::default(), text);
+        if encrypt {
+            match self.omemo_seal(to_jid.to_bare().as_str(), &text) {
+                Ok(parts) => {
+                    msg.payloads.extend(parts);
+                    msg.bodies.insert(Lang::default(), crate::omemo::FALLBACK.into());
+                }
+                Err(message) => {
+                    return self.emit(Event::Error { code: "e2ee", message, client_id, room: None, condition: None });
+                }
+            }
+        } else {
+            msg.bodies.insert(Lang::default(), text);
+        }
+        let e2ee = encrypt.then(|| "omemo".to_string());
         let mut token = stream.send(Box::new(msg.into())).await;
         let out = self.out.clone();
         tokio::spawn(async move {
@@ -2488,6 +2559,7 @@ impl Ctx {
                         attachment,
                         replace,
                         reply: reply_ref,
+                        e2ee,
                     });
                     return;
                 }

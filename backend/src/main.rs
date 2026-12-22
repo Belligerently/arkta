@@ -11,6 +11,7 @@ mod disco;
 mod ipc;
 mod keychain;
 mod muc;
+mod omemo;
 mod resolve;
 mod sasl_select;
 mod session;
@@ -555,8 +556,11 @@ async fn run() {
             | Command::Retract { .. }
             | Command::InviteToRoom { .. }
             | Command::Moderate { .. }
-            | Command::SetSubject { .. }) => {
-                let quiet = matches!(cmd, Command::GetMedia { .. });
+            | Command::SetSubject { .. }
+            | Command::OmemoChat { .. }
+            | Command::OmemoSet { .. }
+            | Command::OmemoTrust { .. }) => {
+                let quiet = matches!(cmd, Command::GetMedia { .. } | Command::OmemoChat { .. });
                 let c = if let Command::SendFile { client_id, .. } = &cmd { client_id.clone() } else { None };
                 if quiet {
                     if let Some(h) = &session {

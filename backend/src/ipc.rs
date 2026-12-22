@@ -447,6 +447,22 @@ pub enum Command {
         room: String,
         subject: String,
     },
+    /// OMEMO state of a 1:1 chat (answered with `omemo_chat`); looks up their devices if needed.
+    OmemoChat {
+        jid: String,
+    },
+    /// Encrypt this chat (`true`), don't (`false`), or decide by whether they publish devices (`null`).
+    OmemoSet {
+        jid: String,
+        enabled: Option<bool>,
+    },
+    /// Trust one of a contact's (or your own other) devices: `verified` (you compared the
+    /// fingerprint), `trusted` (trust without checking) or `distrusted`.
+    OmemoTrust {
+        jid: String,
+        device: u32,
+        trust: String,
+    },
     /// Keep (or stop keeping) XMPP message history on this computer.
     HistorySettings {
         keep: bool,
@@ -593,6 +609,37 @@ pub struct HistoryItem {
     pub reply: Option<ReplyRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment: Option<XAttachment>,
+    /// End-to-end encryption: `omemo` (decrypted from a device you trust), `omemo_untrusted`
+    /// (decrypted, but from a device you haven't trusted), `omemo_error` (couldn't be decrypted
+    /// here; `body` says so). Absent: not end-to-end encrypted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub e2ee: Option<String>,
+}
+
+/// One OMEMO device in `omemo_chat`.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct OmemoDevice {
+    pub id: u32,
+    /// Hex in groups of 8, once its key is known.
+    pub fingerprint: Option<String>,
+    /// `trusted` | `verified` | `undecided` | `distrusted`.
+    pub trust: &'static str,
+    /// In the device list they publish now.
+    pub active: bool,
+    /// One of your own other devices.
+    pub own: bool,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct OmemoChat {
+    pub jid: String,
+    /// Messages you send now are encrypted.
+    pub enabled: bool,
+    /// Your choice for this chat (`null`: on once they've published devices).
+    pub choice: Option<bool>,
+    /// They publish OMEMO devices.
+    pub available: bool,
+    pub devices: Vec<OmemoDevice>,
 }
 
 /// A file shared over XMPP (its https link, from XEP-0066 OOB).
@@ -635,6 +682,9 @@ pub struct SavedMsg {
     pub reply: Option<ReplyRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<XAttachment>,
+    /// End-to-end encryption (see `HistoryItem::e2ee`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub e2ee: Option<String>,
     /// Reactions by sender (bare JID or nick).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub reactions: std::collections::BTreeMap<String, Vec<String>>,
@@ -1031,6 +1081,11 @@ pub enum Event {
         /// A private message from a room occupant: `from` is `room@service/nick`.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         muc_pm: bool,
+        /// End-to-end encryption: `omemo` (decrypted from a device you trust), `omemo_untrusted`
+        /// (decrypted, but from a device you haven't trusted), `omemo_error` (couldn't be decrypted
+        /// here; `body` says so). Absent: not end-to-end encrypted.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        e2ee: Option<String>,
     },
     MessageSent {
         id: String,
@@ -1047,7 +1102,21 @@ pub enum Event {
         /// Your reply's reference (kept with saved history).
         #[serde(skip_serializing_if = "Option::is_none")]
         reply: Option<ReplyRef>,
+        /// Sent OMEMO-encrypted (`omemo`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        e2ee: Option<String>,
     },
+    /// This device's OMEMO identity after sign-in, or why OMEMO is off (`error`).
+    OmemoOwn {
+        device_id: Option<u32>,
+        fingerprint: Option<String>,
+        error: Option<String>,
+        /// An identity exists but couldn't be opened: 1:1 messages are held back until the user
+        /// chooses, chat by chat, to send unencrypted.
+        locked: bool,
+    },
+    /// A chat's OMEMO state (after `omemo_chat`, and whenever it changes).
+    OmemoChat(OmemoChat),
     Contacts {
         items: Vec<Contact>,
     },
