@@ -14,6 +14,7 @@ pub mod api;
 pub mod cache;
 mod gateway;
 mod manage;
+mod voice;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -189,6 +190,7 @@ pub(crate) struct Ctx {
     /// SHA-256 of this connection's gateway session id, to tell it apart in the device list.
     pub session: Arc<Mutex<Option<String>>>,
     kept: Kept,
+    pub voice: Arc<voice::Voice>,
 }
 
 impl Ctx {
@@ -205,6 +207,7 @@ impl Ctx {
             vault: None,
             session: Arc::new(Mutex::new(None)),
             kept: Default::default(),
+            voice: Default::default(),
         }
     }
 
@@ -691,6 +694,8 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
     }
     ctx.kept = kept.clone();
     ctx.sent = Arc::new(Mutex::new(images));
+    // However this session ends, so does its call.
+    let _hang_up = voice::HangUp(ctx.voice.clone());
     for cmd in later {
         // What needs the gateway (a status) is sent again when it opens.
         if let Next::Close { .. } = ctx.handle(cmd) {

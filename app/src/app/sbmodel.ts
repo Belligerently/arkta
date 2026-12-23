@@ -35,6 +35,10 @@ import type {
   SbFolder,
   SbSettings,
   SbCustomStatus,
+  SbVoiceState,
+  SbCallState,
+  SbVoiceTrouble,
+  SbVoiceDevice,
 } from './xmpp';
 
 export interface SbMsg {
@@ -135,6 +139,16 @@ export interface SbState {
   /** guild id → member list from the gateway. */
   lists: Record<string, SbMemberList>;
   presence: Record<string, string>;
+  /** Who is in a voice channel, by user id. */
+  voice: Record<string, SbVoiceState>;
+  /** The call you're in. */
+  call: { state: SbCallState; guildId: string | null; channelId: string; trouble?: SbVoiceTrouble | null } | null;
+  /** Who is speaking in it. */
+  speaking: Record<string, boolean>;
+  /** Your microphone off, and hearing nobody. Kept between calls. */
+  mic: { muted: boolean; deafened: boolean };
+  /** Microphones and speakers to choose from (null: not asked yet). */
+  voiceDevices: { inputs: SbVoiceDevice[]; outputs: SbVoiceDevice[] } | null;
   /** Custom status / activity text by user id (online people only). */
   activity: Record<string, string>;
   /** Everyone seen (authors, mentions, members), for showing `<@id>`. */
@@ -222,6 +236,11 @@ export const sbInitial: SbState = {
   members: {},
   lists: {},
   presence: {},
+  voice: {},
+  call: null,
+  speaking: {},
+  mic: { muted: false, deafened: false },
+  voiceDevices: null,
   activity: {},
   users: {},
   profile: null,
@@ -266,6 +285,10 @@ export type SbAction =
   | { t: 'mfaSent' }
   | { t: 'loginError'; message: string }
   | { t: 'signout' }
+  /** Your microphone and hearing, in calls. */
+  | { t: 'mic'; muted: boolean; deafened: boolean }
+  /** You asked to join a voice channel: shown at once. */
+  | { t: 'joining'; guildId: string | null; channelId: string }
   /** `stay`: phones show the channel list first instead of reopening the last channel. */
   | { t: 'view'; id: string; stay?: boolean }
   /** Phones: back from a channel to the list (nothing is open). */
@@ -332,6 +355,8 @@ function msgCmp(a: SbMsg, b: SbMsg): number {
   return idCmp(a.id, b.id);
 }
 
+/** A voice channel. */
+export const VOICE = 2;
 export const chanText = (k: number) => k === 0 || k === 5;
 /** 10 announcement thread, 11 public thread, 12 private thread. */
 export const isThread = (k: number) => k === 10 || k === 11 || k === 12;
@@ -523,6 +548,12 @@ function switchGuild(s: SbState, id: string): SbState {
 }
 
 /** Make `id` the open channel; it is being read, so its counts clear (unless the screens are hidden). */
+function without<T>(o: Record<string, T>, key: string): Record<string, T> {
+  const n = { ...o };
+  delete n[key];
+  return n;
+}
+
 function landOn(s: SbState, id: string | null): SbState {
   const n = { ...s, active: id };
   return id && !s.hidden && s.chans[id] ? withChan(n, id, readNow) : n;
@@ -607,7 +638,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       const n: SbState = { ...s, conn: ev.state, instance: ev.instance ?? s.instance };
       if (ev.state === 'online') return { ...n, signedIn: true, busy: false, mfa: false, loginError: '', me: ev.user ?? s.me };
       // The session is gone (failed sign-in, expired token, or closed).
-      if (ev.state === 'disconnected') return { ...n, busy: false, mfa: false, signedIn: false };
+      if (ev.state === 'disconnected') return { ...n, busy: false, mfa: false, signedIn: false, voice: {}, call: null, speaking: {} };
       return n;
     }
     case 'sb_mfa_required':
@@ -642,7 +673,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       for (const x of ev.notify ?? []) notify[x.guild_id] = x;
       // Shown from the last session's copy: the app opens signed in while it still connects.
       const early = ev.cached ? { signedIn: true, busy: false, loginError: '' } : {};
-      let n: SbState = { ...s, ...early, cached: !!ev.cached, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, relationships, chans, pings, notify };
+      let n: SbState = { ...s, ...early, cached: !!ev.cached, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, voice: {}, relationships, chans, pings, notify };
       for (const m of ev.members ?? []) n = putMember(n, m);
       return withUsers(n, [ev.user, ...ev.dms.flatMap((d) => d.recipients), ...(ev.relationships ?? []).map((r) => r.user)]);
     }
@@ -766,6 +797,40 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       }
       return { ...n, presence, activity };
     }
+    case 'sb_voice_states': {
+      const voice: Record<string, SbVoiceState> = {};
+      for (const v of ev.states) if (v.channel_id) voice[v.user_id] = v;
+      return { ...s, voice };
+    }
+    case 'sb_voice_state': {
+      const v = ev.state;
+      const voice = { ...s.voice };
+      if (v.channel_id) voice[v.user_id] = v;
+      else delete voice[v.user_id];
+      // Gone from your call: no longer speaking in it.
+      const gone = s.speaking[v.user_id] && v.channel_id !== s.call?.channelId;
+      return { ...s, voice, ...(gone ? { speaking: without(s.speaking, v.user_id) } : {}) };
+    }
+    case 'sb_voice': {
+      if (ev.state === 'idle' || !ev.channel_id) {
+        const n: SbState = { ...s, call: null, speaking: {} };
+        return ev.error ? addNotice(n, 'sb_voice', ev.error) : n;
+      }
+      const same = s.call?.channelId === ev.channel_id;
+      return {
+        ...s,
+        call: { state: ev.state, guildId: ev.guild_id ?? null, channelId: ev.channel_id, trouble: same ? s.call!.trouble : null },
+        speaking: ev.state === 'connected' ? s.speaking : {},
+      };
+    }
+    case 'sb_speaking':
+      if (!!s.speaking[ev.user_id] === ev.on || (ev.on && !s.call)) return s;
+      return { ...s, speaking: ev.on ? { ...s.speaking, [ev.user_id]: true } : without(s.speaking, ev.user_id) };
+    case 'sb_voice_trouble':
+      // Not allowed to use the microphone: it is off, whatever the button said.
+      return s.call ? { ...s, call: { ...s.call, trouble: ev.what }, mic: ev.what === 'denied' ? { ...s.mic, muted: true } : s.mic } : s;
+    case 'sb_voice_devices':
+      return { ...s, voiceDevices: { inputs: ev.inputs, outputs: ev.outputs } };
     case 'sb_presence':
     {
       const activity = { ...s.activity };
@@ -1049,11 +1114,16 @@ function reduceInner(s: SbState, a: SbAction): SbState {
     case 'loginError':
       return { ...s, busy: false, loginError: a.message };
     case 'signout':
-      return { ...sbInitial, mutedDms: s.mutedDms };
+      return { ...sbInitial, mutedDms: s.mutedDms, mic: s.mic, voiceDevices: s.voiceDevices };
     case 'view': {
       const last = a.id === HOME ? s.lastIn[HOME] : s.lastIn[a.id];
       return landOn({ ...s, view: a.id }, a.stay ? null : last ?? null);
     }
+    case 'mic':
+      // The note about a silent microphone was about the one that is off now.
+      return { ...s, mic: { muted: a.muted, deafened: a.deafened }, call: s.call && { ...s.call, trouble: s.call.trouble === 'no_speakers' ? s.call.trouble : null } };
+    case 'joining':
+      return { ...s, call: { state: 'joining', guildId: a.guildId, channelId: a.channelId }, speaking: {} };
     case 'close':
       return s.active ? { ...s, active: null } : s;
     case 'open': {
@@ -1267,10 +1337,13 @@ export interface ChannelGroup {
  * With `s`, channels you can't view are left out (and so are categories
  * that end up empty).
  */
-export function channelGroups(g: SbGuild, s?: Pick<SbState, 'me' | 'members'>): ChannelGroup[] {
+/** `voice`: with voice channels, below the text ones of their category. */
+export function channelGroups(g: SbGuild, s?: Pick<SbState, 'me' | 'members'>, voice = false): ChannelGroup[] {
   const all = g.channels ?? [];
   const cats = sortChannels(all.filter((c) => c.kind === 4));
-  const text = sortChannels(all.filter((c) => chanText(c.kind) && (!s || can(s, g, c, P.VIEW_CHANNEL))));
+  const seen = (c: SbChannel) => !s || can(s, g, c, P.VIEW_CHANNEL);
+  const text = sortChannels(all.filter((c) => chanText(c.kind) && seen(c)));
+  if (voice) text.push(...sortChannels(all.filter((c) => c.kind === VOICE && seen(c))));
   const catIds = new Set(cats.map((c) => c.id));
   const out: ChannelGroup[] = [];
   const loose = text.filter((c) => !c.parent_id || !catIds.has(c.parent_id));
@@ -1294,6 +1367,8 @@ export const P = {
   ADD_REACTIONS: 1 << 6,
   VIEW_CHANNEL: 1 << 10,
   SEND_MESSAGES: 1 << 11,
+  CONNECT: 1 << 20,
+  SPEAK: 1 << 21,
   MANAGE_MESSAGES: 1 << 13,
   ATTACH_FILES: 1 << 15,
   READ_MESSAGE_HISTORY: 1 << 16,
@@ -2255,9 +2330,11 @@ export const EMOJI_GROUPS: { label: string; list: string[] }[] = [
 
 // ---- Channel permission overwrites ----
 
-/** What a channel overwrite can set, by bit index (some are above 32 bits). */
+/** What a channel overwrite can set, by bit index (some are above 32 bits). See `overwritePerms`. */
 export const OVERWRITE_PERMS: { index: number; label: string }[] = [
   { index: 10, label: 'View channel' },
+  { index: 20, label: 'Join the voice channel' },
+  { index: 21, label: 'Speak' },
   { index: 11, label: 'Send messages' },
   { index: 16, label: 'Read message history' },
   { index: 6, label: 'Add reactions' },
@@ -2304,3 +2381,41 @@ export function overwriteName(s: Pick<SbState, 'users' | 'members'>, g: SbGuild,
   const u = s.users?.[o.id] ?? s.members[g.id]?.[o.id]?.user;
   return u ? userName(u) : 'A member';
 }
+
+// ---- Voice ----
+
+/** Who is in a voice channel, by name. People you can't put a name to yet show as such. */
+export function inVoice(s: Pick<SbState, 'voice' | 'users' | 'members'>, guildId: string | null, channelId: string): { user: SbUser; name: string; state: SbVoiceState }[] {
+  return Object.values(s.voice)
+    .filter((v) => v.channel_id === channelId)
+    .map((state) => {
+      const user = s.users[state.user_id] ?? s.members[guildId ?? '']?.[state.user_id]?.user;
+      return user ? { user, name: memberName(s, guildId, user), state } : { user: { id: state.user_id, username: 'Someone' }, name: 'Someone', state };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || idCmp(a.user.id, b.user.id));
+}
+
+/** Whether you may join (the instance doesn't check this itself), and whether you may talk there. */
+export function voiceAccess(s: Pick<SbState, 'me' | 'members'>, g: SbGuild, c: SbChannel): { join: boolean; speak: boolean } {
+  const join = can(s, g, c, P.VIEW_CHANNEL) && can(s, g, c, P.CONNECT);
+  return { join, speak: join && can(s, g, c, P.SPEAK) };
+}
+
+/** After tapping the microphone: talking again also means hearing again. */
+export const tapMic = (m: { muted: boolean; deafened: boolean }) => (m.deafened || m.muted ? { muted: false, deafened: false } : { muted: true, deafened: false });
+/** After tapping the headphones: the microphone goes back to how it was. */
+export const tapDeafen = (m: { muted: boolean; deafened: boolean }) => ({ muted: m.muted, deafened: !m.deafened });
+
+export const CALL_LABEL: Record<SbCallState, string> = { joining: 'Joining…', connecting: 'Connecting…', connected: 'In voice', reconnecting: 'Reconnecting…' };
+
+export function troubleText(t: SbVoiceTrouble, phone: boolean): string {
+  if (t === 'no_speakers') return "Arkta can't play sound: no speakers or headphones work.";
+  if (t === 'denied') return 'Arkta may not use the microphone, so nobody hears you. Allow it in the system settings, then unmute.';
+  if (t === 'silent_microphone') return phone ? 'Your microphone gives no sound. Another app may be using it.' : 'Your microphone gives no sound. Check that the system lets Arkta use it, or pick another one.';
+  return 'No microphone works, so nobody hears you.';
+}
+
+const VOICE_ONLY = [20, 21];
+/** The permissions that mean something in a kind of channel. */
+export const overwritePerms = (kind: number) =>
+  OVERWRITE_PERMS.filter((x) => (kind === 4 ? true : kind === VOICE ? VOICE_ONLY.includes(x.index) || [10, 4].includes(x.index) : !VOICE_ONLY.includes(x.index)));

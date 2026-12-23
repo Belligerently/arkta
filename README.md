@@ -25,7 +25,7 @@ servers yet: see [what is tested](docs/KNOWN_ISSUES.md) and the [terms](TERMS.md
   files, GIFs, emoji and polls; an inbox, search, profiles, friends, statuses; roles, bans and
   other server management; account settings.
 - **Both:** signed in to both at once, two looks (Arkta and Material 3 Expressive), light and
-  dark, notifications. No voice or video.
+  dark, notifications. Voice channels on Spacebar; no video.
 
 The full list is in [docs/FEATURES.md](docs/FEATURES.md).
 

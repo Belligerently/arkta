@@ -306,6 +306,36 @@ pub enum Command {
     SbSetStatus {
         status: String,
     },
+    /// Join a voice channel (or, without a guild, the call of a direct message).
+    SbVoiceJoin {
+        #[serde(default)]
+        guild_id: Option<String>,
+        channel_id: String,
+        #[serde(default)]
+        muted: bool,
+        #[serde(default)]
+        deafened: bool,
+        /// Devices from `sb_voice_devices`; none: the system's choice.
+        #[serde(default)]
+        input: Option<String>,
+        #[serde(default)]
+        output: Option<String>,
+    },
+    SbVoiceLeave,
+    /// Ask for the microphones and speakers there are.
+    SbVoiceDevices,
+    /// Use other ones, also in the middle of a call.
+    SbVoiceUse {
+        #[serde(default)]
+        input: Option<String>,
+        #[serde(default)]
+        output: Option<String>,
+    },
+    /// Your microphone and what you hear, in the call you are in.
+    SbVoiceMute {
+        muted: bool,
+        deafened: bool,
+    },
     /// Your custom status; nothing in it clears it. `expires_at`: when it goes away (ms).
     SbSetCustomStatus {
         #[serde(default)]
@@ -994,6 +1024,23 @@ pub struct SbChannel {
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbVoiceDevice {
+    pub id: String,
+    pub name: String,
+}
+
+/// Someone's place in voice. No channel: not in voice.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbVoiceState {
+    pub user_id: String,
+    pub guild_id: Option<String>,
+    pub channel_id: Option<String>,
+    /// Muted, by themselves or by a moderator.
+    pub muted: bool,
+    pub deafened: bool,
 }
 
 /// Your notification settings in a guild (READY's `user_guild_settings`).
@@ -1837,6 +1884,35 @@ pub enum Event {
         entries: Vec<SbListEntry>,
         member_count: u64,
         online_count: u64,
+    },
+    /// Who is in voice in your servers, as of now (replaces everything known).
+    SbVoiceStates {
+        states: Vec<SbVoiceState>,
+    },
+    /// One person joined, left (no channel), moved, muted or deafened.
+    SbVoiceState {
+        state: SbVoiceState,
+    },
+    /// The call you are in. `state`: joining | connecting | connected | reconnecting | idle.
+    /// `idle` with an `error`: the call ended or never started, and why.
+    SbVoice {
+        state: &'static str,
+        guild_id: Option<String>,
+        channel_id: Option<String>,
+        error: Option<String>,
+    },
+    /// Someone in your call started or stopped speaking.
+    SbSpeaking {
+        user_id: String,
+        on: bool,
+    },
+    /// The call goes on, but: no_microphone | no_speakers | silent_microphone.
+    SbVoiceTrouble {
+        what: &'static str,
+    },
+    SbVoiceDevices {
+        inputs: Vec<SbVoiceDevice>,
+        outputs: Vec<SbVoiceDevice>,
     },
     SbPresence {
         user_id: String,

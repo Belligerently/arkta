@@ -109,6 +109,11 @@ class ArktaHost(private val app: Context) {
             "sb_create_thread",
             "sb_vote",
             "sb_set_status",
+            "sb_voice_join",
+            "sb_voice_leave",
+            "sb_voice_mute",
+            "sb_voice_devices",
+            "sb_voice_use",
             "sb_group_dm",
             "sb_notify_guild",
             "sb_notify_channel",
@@ -206,13 +211,16 @@ class ArktaHost(private val app: Context) {
     private val picked = java.util.concurrent.ConcurrentHashMap<String, File>()
     private var pendingClick: Pair<String, String>? = null
 
+    val audio = CallAudio(app) { toUI(it) }
     private val backend = Backend(
         app,
         secrets,
+        audio.name,
         onLine = ::onBackendLine,
         onExit = { code ->
             lastState = DISCONNECTED
             lastSbState = SB_DISCONNECTED
+            main.post { endCall() }
             toUI(JSONObject().put("type", "error").put("code", "backend").put("message", "Backend stopped unexpectedly ($code). Restarting…").toString())
             toUI(lastState)
             toUI(lastSbState)
@@ -225,6 +233,7 @@ class ArktaHost(private val app: Context) {
     fun start() {
         notifier.ensureChannel()
         io.execute { files.cleanOld() }
+        audio.start()
         backend.start()
         watchNetwork()
     }
@@ -310,9 +319,11 @@ class ArktaHost(private val app: Context) {
                 lastState = line
                 if (line.contains("\"state\":\"online\"")) main.post { activity?.maybeAskForNotifications() }
             }
+            "sb_voice" -> if (JSONObject(line).optString("state") == "idle") main.post { endCall() }
             "sb_state" -> {
                 lastSbState = line
                 if (line.contains("\"state\":\"online\"")) main.post { activity?.maybeAskForNotifications() }
+                if (line.contains("\"state\":\"disconnected\"")) main.post { endCall() }
             }
             "ready" -> backend.resetRestarts()
         }
@@ -422,6 +433,9 @@ class ArktaHost(private val app: Context) {
                 val type = args.opt("type")
                 if (type !is String || type !in ALLOWED) {
                     reply(Json.reply(false, "error" to "unknown command"))
+                } else if (type.startsWith("sb_voice_") && type != "sb_voice_leave") {
+                    main.post { voiceCommand(type, args) }
+                    reply(Json.reply(true))
                 } else {
                     reply(Json.reply(backend.send(args.toString())))
                 }
@@ -541,6 +555,61 @@ class ArktaHost(private val app: Context) {
             }
             else -> reply(Json.reply(false))
         }
+    }
+
+    // ---- calls: the microphone, where the sound goes, and staying alive (main thread) ----
+
+    @Volatile
+    var inCall = false
+        private set
+
+    private fun voiceCommand(type: String, args: JSONObject) {
+        when (type) {
+            "sb_voice_devices" -> audio.tell()
+            "sb_voice_use" -> audio.use(args.opt("output") as? String)
+            "sb_voice_join" -> {
+                audio.use(args.opt("output") as? String)
+                // The phone's devices are chosen here, not in the backend.
+                args.remove("input")
+                args.remove("output")
+                inCall = true
+                withMicrophone(args) {
+                    // Left again while Android was asking.
+                    if (!inCall) return@withMicrophone
+                    audio.begin()
+                    CallService.start(app)
+                    if (!backend.send(args.toString())) endCall()
+                }
+            }
+            "sb_voice_mute" -> withMicrophone(args) {
+                if (!inCall) return@withMicrophone
+                // Allowed just now: the notification's service has to say so.
+                CallService.start(app)
+                backend.send(args.toString())
+            }
+        }
+    }
+
+    /** Asks for the microphone if [args] want it on; without it, they go on muted and the UI says why. */
+    private fun withMicrophone(args: JSONObject, go: () -> Unit) {
+        if (args.opt("muted") == true || args.opt("deafened") == true || audio.mayRecord()) return go()
+        val done = { ok: Boolean ->
+            if (!ok) args.put("muted", true)
+            go()
+            if (!ok) toUI("{\"type\":\"sb_voice_trouble\",\"what\":\"denied\"}")
+        }
+        activity?.askForMicrophone(done) ?: done(false)
+    }
+
+    fun leaveCall() {
+        backend.send("{\"type\":\"sb_voice_leave\"}")
+        main.post { endCall() }
+    }
+
+    private fun endCall() {
+        inCall = false
+        audio.end()
+        CallService.stop(app)
     }
 
     private fun parseOr(json: String, fallback: String): JavaOnlyMap = try {

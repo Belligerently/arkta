@@ -114,12 +114,20 @@ The full list, with limits. What has and hasn't been tried on real servers is in
   each shown only with the permission it needs.
 - **Signed-in devices:** see where your account is signed in and sign a device out.
 - **Status:** Online, Idle, Do not disturb or Invisible from your profile menu (kept
-  across reconnects). Voice is not supported (it needs an audio/WebRTC stack).
+  across reconnects).
 - **Server menu:** *Invite people* (an invite code to copy, if you may create
   invites), *Server settings* (name and description, editable with Manage Server; owner,
   your roles, the role list) and *Leave server* (with a confirmation; not offered to the
   owner).
-- Not yet: voice and video, stickers, setting up two-step sign-in, changing your password
+- **Voice channels:** see who is in each one, tap to join, mute, deafen, see who is
+  speaking, choose the microphone and speakers (on Android: loudspeaker, earpiece,
+  headphones or Bluetooth), and leave. Echo and background noise are removed. If the
+  connection or the voice server drops, Arkta joins again by itself. On Android a call goes
+  on while another app is in front, with a notification to go back or leave.
+  Calls are encrypted on the way to the instance, **not end to end**: whoever runs it
+  could listen in. The microphone is only open while you are in a call and not muted, and
+  nothing is recorded.
+- Not yet: video, screen sharing, calls in direct messages or on XMPP, stickers, setting up two-step sign-in, changing your password
   or email, writing forum posts, server folders, and bots' slash commands.
 
 ## XMPP

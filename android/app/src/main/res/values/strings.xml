@@ -3,4 +3,8 @@
     <string name="app_name">Arkta</string>
     <string name="channel_messages">Messages</string>
     <string name="channel_messages_desc">Direct messages and mentions</string>
+    <string name="channel_calls">Calls</string>
+    <string name="call_title">In a voice channel</string>
+    <string name="call_text">Tap to go back to Arkta</string>
+    <string name="call_leave">Leave</string>
 </resources>

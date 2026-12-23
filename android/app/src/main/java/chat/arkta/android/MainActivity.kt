@@ -32,6 +32,11 @@ class MainActivity : ComponentActivity() {
     private val multiPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         host.onPickedMany(uris)
     }
+    private var microphoneAnswer: ((Boolean) -> Unit)? = null
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        microphoneAnswer?.invoke(ok)
+        microphoneAnswer = null
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -168,6 +173,18 @@ class MainActivity : ComponentActivity() {
                 else -> if (m3) R.style.Theme_Arkta_M3 else R.style.Theme_Arkta
             }
         )
+    }
+
+    /** Asks for the microphone; Android answers "no" at once if it was refused for good. */
+    fun askForMicrophone(then: (Boolean) -> Unit) {
+        if (microphoneAnswer != null) return then(false)
+        microphoneAnswer = then
+        try {
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+        } catch (_: Exception) {
+            microphoneAnswer = null
+            then(false)
+        }
     }
 
     /**

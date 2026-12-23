@@ -70,6 +70,12 @@ const P: Record<string, string> = {
   folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.3h7a2 2 0 0 1 2 2v7.7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   grip: '<circle cx="9" cy="6.5" r="0.5"/><circle cx="15" cy="6.5" r="0.5"/><circle cx="9" cy="12" r="0.5"/><circle cx="15" cy="12" r="0.5"/><circle cx="9" cy="17.5" r="0.5"/><circle cx="15" cy="17.5" r="0.5"/>',
   more: '<circle cx="6" cy="12" r="0.7"/><circle cx="12" cy="12" r="0.7"/><circle cx="18" cy="12" r="0.7"/>',
+  speaker: '<path d="M4 9.5v5h3.5l5 4.2V5.3l-5 4.2z"/><path d="M16 9a4.2 4.2 0 0 1 0 6"/><path d="M18.6 6.4a8 8 0 0 1 0 11.2"/>',
+  mic: '<rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3"/>',
+  micOff: '<path d="M9 9.2v2.3a3 3 0 0 0 4.8 2.4"/><path d="M15 11V6a3 3 0 0 0-5.6-1.5"/><path d="M5.5 11.5a6.5 6.5 0 0 0 10.6 5"/><path d="M18.5 11.5a6.4 6.4 0 0 1-.6 2.7"/><path d="M12 18v3"/><path d="M4 4l16 16"/>',
+  headphones: '<path d="M4 17v-4.5a8 8 0 0 1 16 0V17"/><rect x="3.5" y="14" width="4" height="6.5" rx="1.6"/><rect x="16.5" y="14" width="4" height="6.5" rx="1.6"/>',
+  headphonesOff: '<path d="M4 17v-4.5a8 8 0 0 1 2-5.3"/><path d="M9.2 5a8 8 0 0 1 10.8 7.5V15"/><rect x="3.5" y="14" width="4" height="6.5" rx="1.6"/><path d="M16.5 16.5v2.4a1.6 1.6 0 0 0 1.6 1.6"/><path d="M4 4l16 16"/>',
+  hangUp: '<path d="M3 14.6c-.6-1.7-.3-3.3 1-4.3a13.2 13.2 0 0 1 16 0c1.3 1 1.6 2.6 1 4.3l-.4 1a1 1 0 0 1-1.3.6l-3.2-1.2a1 1 0 0 1-.7-1v-1.9a11 11 0 0 0-6.8 0V14a1 1 0 0 1-.7 1l-3.2 1.2a1 1 0 0 1-1.3-.6z"/>',
   poll: '<path d="M5 19.5V11M10 19.5V5M15 19.5v-6M20 19.5V9"/>',
 };
 

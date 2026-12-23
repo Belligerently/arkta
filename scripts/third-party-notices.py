@@ -153,6 +153,13 @@ def rust():
         rows["rust"].append((name, ver, p.get("license") or "?", p.get("repository") or "", hs))
         if not hs:
             missing.append((rows["rust"][-1], p.get("authors") or []))
+    # One crate of a project may lack the text its sisters carry (same repository, same licence).
+    for row, authors in missing[:]:
+        name, ver, lic, repo, hs = row
+        kin = next((r for r in rows["rust"] if repo and r[3] == repo and r[2] == lic and r[4]), None)
+        if kin:
+            hs += [add_text(texts[h], f"{name} {ver}") for h in kin[4]]
+            missing.remove((row, authors))
 
 
 # --- npm ---

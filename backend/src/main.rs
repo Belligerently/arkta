@@ -512,6 +512,11 @@ async fn run() {
             | Command::SbCreateThread { .. }
             | Command::SbVote { .. }
             | Command::SbSetStatus { .. }
+            | Command::SbVoiceJoin { .. }
+            | Command::SbVoiceLeave
+            | Command::SbVoiceMute { .. }
+            | Command::SbVoiceDevices
+            | Command::SbVoiceUse { .. }
             | Command::SbSetCustomStatus { .. }
             | Command::SbSetFolders { .. }
             | Command::SbAccount

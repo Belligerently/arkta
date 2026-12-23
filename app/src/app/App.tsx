@@ -1163,6 +1163,8 @@ export function App() {
         <SbShell
           s={sb}
           width={width}
+          audio={{ input: settings.voiceInput, output: settings.voiceOutput }}
+          onAudio={(a) => updateSettings({ ...settingsRef.current, voiceInput: a.input, voiceOutput: a.output })}
           backRef={sbBack}
           onBackState={setSbCanBack}
           onChatState={setSbInChat}

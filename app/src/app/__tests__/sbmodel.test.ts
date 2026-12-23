@@ -3,8 +3,8 @@
 
 import { describe, expect, it, test } from '@rstest/core';
 import { initialState, reduce } from '../model.js';
-import { HOME, KEEP_BACKGROUND, imageOnly, linkShownAsImage, applyMentions, applyReaction, mentionCandidates, mentionsIn, pingsMe, channelGroups, friendRows, idCmp, inviteCode, parseTag, readable, sbInitial, sbReduce, sbTimeline, setBit, typingLine, unreadIn, userTag, type SbState } from '../sbmodel.js';
-import type { BackendEvent, SbGuild, SbMessage, SbUser } from '../xmpp.js';
+import { HOME, KEEP_BACKGROUND, imageOnly, linkShownAsImage, applyMentions, applyReaction, mentionCandidates, mentionsIn, pingsMe, channelGroups, inVoice, tapDeafen, tapMic, voiceAccess, friendRows, idCmp, inviteCode, parseTag, readable, sbInitial, sbReduce, sbTimeline, setBit, typingLine, unreadIn, userTag, type SbState } from '../sbmodel.js';
+import type { BackendEvent, SbChannel, SbGuild, SbMessage, SbUser } from '../xmpp.js';
 
 const ev = (s: SbState, e: BackendEvent) => sbReduce(s, { t: 'event', ev: e });
 const me: SbUser = { id: '1', username: 'me' };
@@ -152,6 +152,56 @@ test('channels group under categories; voice is left out', () => {
     [null, ['rules']],
     ['Chat', ['general']],
   ]);
+});
+
+test('voice channels come after the text ones when asked for', () => {
+  const g: SbGuild = { ...guild, channels: [{ id: '90', guild_id: '7', kind: 2, name: 'Lounge', position: 0, parent_id: null, recipients: [] }, ...guild.channels!] };
+  expect(channelGroups(g, undefined, true)[0].channels.map((c) => c.name)).toEqual(['rules', 'Lounge']);
+  expect(channelGroups(g)[0].channels.map((c) => c.name)).toEqual(['rules']);
+});
+
+test('a voice call: who is in it, who speaks, and how it ends', () => {
+  let s = online();
+  const at = (user_id: string, channel_id: string | null, more = {}) => ({ user_id, guild_id: channel_id && '7', channel_id, muted: false, deafened: false, ...more });
+  s = ev(s, { type: 'sb_voice_states', states: [at('2', '90'), at('99', '90', { muted: true }), at('98', null)] });
+  expect(inVoice(s, '7', '90').map((x) => [x.name, x.state.muted])).toEqual([['Ana', false], ['Someone', true]]);
+  s = sbReduce(s, { t: 'joining', guildId: '7', channelId: '90' });
+  expect(s.call?.state).toBe('joining');
+  s = ev(s, { type: 'sb_voice', state: 'connected', guild_id: '7', channel_id: '90' });
+  s = ev(s, { type: 'sb_speaking', user_id: '2', on: true });
+  expect(s.speaking).toEqual({ '2': true });
+  s = ev(s, { type: 'sb_voice_trouble', what: 'silent_microphone' });
+  expect(s.call?.trouble).toBe('silent_microphone');
+  s = sbReduce(s, { t: 'mic', muted: true, deafened: false });
+  expect([s.mic.muted, s.call?.trouble]).toEqual([true, null]);
+  // They leave while speaking.
+  s = ev(s, { type: 'sb_voice_state', state: at('2', null) });
+  expect([s.speaking, inVoice(s, '7', '90').length]).toEqual([{}, 1]);
+  const left = ev(s, { type: 'sb_voice', state: 'idle' });
+  expect([left.call, left.notices.length]).toEqual([null, s.notices.length]);
+  const failed = ev(s, { type: 'sb_voice', state: 'idle', error: 'The voice server went away.' });
+  expect([failed.call, failed.notices[failed.notices.length - 1].message]).toEqual([null, 'The voice server went away.']);
+  // Late news after hanging up changes nothing.
+  expect(ev(left, { type: 'sb_speaking', user_id: '2', on: true }).speaking).toEqual({});
+  expect(ev(s, { type: 'sb_state', state: 'disconnected' }).call).toBe(null);
+  // Muting is remembered for the next call.
+  expect(sbReduce(s, { t: 'signout' }).mic.muted).toBe(true);
+});
+
+test('the microphone and headphone buttons', () => {
+  expect(tapMic({ muted: false, deafened: false })).toEqual({ muted: true, deafened: false });
+  expect(tapMic({ muted: true, deafened: true })).toEqual({ muted: false, deafened: false });
+  expect(tapDeafen({ muted: true, deafened: false })).toEqual({ muted: true, deafened: true });
+  expect(tapDeafen({ muted: false, deafened: true })).toEqual({ muted: false, deafened: false });
+});
+
+test('joining and speaking follow the channel', () => {
+  const g = permGuild();
+  const voice = (deny: number) => ({ id: '90', guild_id: '7', kind: 2, name: 'Lounge', position: 9, recipients: [], overwrites: [{ id: '7', kind: 0, allow: String((1 << 10) | (((1 << 20) | (1 << 21)) & ~deny)), deny: String(deny) }] }) as SbChannel;
+  const s = { me: { ...me, id: '55' }, members: { '7': { '55': { guild_id: '7', user: { ...me, id: '55' }, roles: [] } } } };
+  expect(voiceAccess(s, g, voice(0))).toEqual({ join: true, speak: true });
+  expect(voiceAccess(s, g, voice(1 << 21))).toEqual({ join: true, speak: false });
+  expect(voiceAccess(s, g, voice(1 << 20))).toEqual({ join: false, speak: false });
 });
 
 test('mentions and custom emoji read as text', () => {

@@ -51,6 +51,14 @@ impl Ctx {
 
     pub(crate) fn ui(&self, cmd: Command) -> Next {
         match cmd {
+            Command::SbVoiceJoin { guild_id, channel_id, muted, deafened, input, output } => {
+                self.voice_use(input, output);
+                return self.voice_join(guild_id, channel_id, muted, deafened);
+            }
+            Command::SbVoiceUse { input, output } => self.voice_use(input, output),
+            Command::SbVoiceDevices => self.voice_devices(),
+            Command::SbVoiceLeave => return self.voice_leave(),
+            Command::SbVoiceMute { muted, deafened } => return self.voice_mute(muted, deafened),
             Command::SbEdit { channel_id, message_id, body } => {
                 if !is_snowflake(&channel_id) || !is_snowflake(&message_id) {
                     return Next::Continue;
@@ -363,7 +371,7 @@ impl Ctx {
                 });
             }
             Command::SbCreateChannel { guild_id, name, kind, parent_id } => {
-                if !is_snowflake(&guild_id) || parent_id.as_deref().is_some_and(|p| !is_snowflake(p)) || !matches!(kind, 0 | 4 | 5) {
+                if !is_snowflake(&guild_id) || parent_id.as_deref().is_some_and(|p| !is_snowflake(p)) || !matches!(kind, 0 | 2 | 4 | 5) {
                     return Next::Continue;
                 }
                 let name = name.trim().to_string();

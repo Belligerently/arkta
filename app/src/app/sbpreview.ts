@@ -54,7 +54,7 @@ export function previewSbState(which: string): SbState {
     { id: '901', name: 'Contributors', color: 0x3498db, position: 2, hoist: true, permissions: '0' },
     { id: '902', name: 'Night shift', color: 0x9b59b6, position: 1, hoist: false, permissions: '0' },
     // @everyone: view, send, history, invite.
-    { id: '7', name: '@everyone', color: 0, position: 0, hoist: false, permissions: String((1 << 10) | (1 << 11) | (1 << 16) | (1 << 15) | (1 << 6) | 1) },
+    { id: '7', name: '@everyone', color: 0, position: 0, hoist: false, permissions: String((1 << 10) | (1 << 11) | (1 << 16) | (1 << 15) | (1 << 6) | 1 | (1 << 20) | (1 << 21)) },
   ];
   const noSend = [{ id: '7', kind: 0, allow: '0', deny: String(1 << 11) }];
   const hidden = [{ id: '7', kind: 0, allow: '0', deny: String(1 << 10) }];
@@ -82,6 +82,8 @@ export function previewSbState(which: string): SbState {
         ch('32', 0, 'show-and-tell', 5, '30'),
         ch('33', 0, 'help', 6, '30'),
         ch('34', 2, 'Voice', 7, '30'),
+        ch('38', 2, 'Listening room', 8, '30', undefined, [{ id: '7', kind: 0, allow: '0', deny: String(1 << 21) }]),
+        ch('39', 2, 'Core team', 9, '30', undefined, [{ id: '7', kind: 0, allow: '0', deny: String(1 << 20) }]),
         { ...ch('35', 11, 'Small window sizes', 0, '31'), parent_id: '31' },
         { ...ch('36', 11, 'Title bar drag regions', 0, '31'), parent_id: '31' },
         { ...ch('37', 11, 'Release checklist', 0, '31'), parent_id: '31' },
@@ -258,6 +260,19 @@ export function previewSbState(which: string): SbState {
       custom: which.includes('sbcustom') ? { text: 'Mapping the harbour, back around lunch', emoji: '🧭', expires_at: now + 95 * 60000 } : null,
       folders: /sbfold|sbarrange|sbguildpage/.test(which) ? [{ guild_ids: ['7'] }, { id: 11, name: which.includes('sbfoldnoname') ? null : 'Side projects', color: 0xe67e22, guild_ids: ['8', '9'] }] : [],
     },
+    // sbvoice: people in voice; sbcall: you among them (sbcallwait: still connecting, sbcalltrouble: no sound).
+    voice: /sbvoice|sbcall/.test(which)
+      ? Object.fromEntries(
+          [
+            { user_id: '101', muted: false, deafened: false },
+            { user_id: '102', muted: true, deafened: false },
+            { user_id: '103', muted: true, deafened: true },
+            ...(which.includes('sbcall') ? [{ user_id: '100', muted: false, deafened: false }] : []),
+          ].map((v) => [v.user_id, { ...v, guild_id: '7', channel_id: '34' }])
+        )
+      : {},
+    call: which.includes('sbcall') ? { state: which.includes('sbcallwait') ? 'connecting' : 'connected', guildId: '7', channelId: '34', trouble: which.includes('sbcalltrouble') ? 'silent_microphone' : null } : null,
+    speaking: which.includes('sbcall') && !which.includes('sbcallwait') ? { '101': true } : {},
     activity: { '101': 'Shipping 0.4 today', '102': '☕ back in 10', '105': 'Watching main' },
     users: Object.fromEntries([me, theo, priya, jun, ana, bot, rory, sam, spam].map((u) => [u.id, u])),
     relationships: {
@@ -349,6 +364,18 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
     return [{ type: 'sb_done', op: 'sb_account' }, { type: 'sb_account', account }];
   };
   switch (c.type) {
+    case 'sb_voice_join':
+      return [
+        { type: 'sb_voice', state: 'connecting', guild_id: c.guild_id, channel_id: c.channel_id },
+        { type: 'sb_voice_state', state: { user_id: s.me!.id, guild_id: c.guild_id, channel_id: c.channel_id, muted: c.muted, deafened: c.deafened } },
+        { type: 'sb_voice', state: 'connected', guild_id: c.guild_id, channel_id: c.channel_id },
+      ];
+    case 'sb_voice_leave':
+      return { type: 'sb_voice_state', state: { user_id: s.me!.id, muted: false, deafened: false } };
+    case 'sb_voice_mute':
+      return { type: 'sb_voice_state', state: { user_id: s.me!.id, guild_id: s.call?.guildId, channel_id: s.call?.channelId, muted: c.muted, deafened: c.deafened } };
+    case 'sb_voice_devices':
+      return { type: 'sb_voice_devices', inputs: [{ id: 'm1', name: 'MacBook Pro Microphone' }, { id: 'm2', name: 'USB headset' }], outputs: [{ id: 'o1', name: 'MacBook Pro Speakers' }, { id: 'o2', name: 'USB headset' }] };
     case 'sb_account':
       return { type: 'sb_account', account };
     case 'sb_edit_account':

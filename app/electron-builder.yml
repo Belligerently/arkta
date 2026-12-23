@@ -33,6 +33,8 @@ mac:
     - from: ../backend/target/release/xmpp-core
       to: bin/xmpp-core
   artifactName: Arkta-${version}-mac-${arch}.${ext}
+  extendInfo:
+    NSMicrophoneUsageDescription: For voice channels, while you are in one and not muted.
   category: public.app-category.social-networking
   target:
     - target: dmg

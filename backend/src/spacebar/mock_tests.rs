@@ -18,8 +18,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use super::voice::{audio, devices, mock_server};
 use super::{Params, SbCmd, start};
-use crate::ipc::{ConnState, Event};
+use crate::ipc::{Command, ConnState, Event};
 
 const PASSWORD: &str = "s3cret-pass-word";
 const TOKEN: &str = "tok-0123456789";
@@ -35,6 +36,7 @@ struct Mock {
     log: Log,
     /// Set: the gateway stops answering heartbeats (a socket that died quietly).
     mute: Arc<AtomicBool>,
+    voice: Arc<mock_server::Seen>,
 }
 
 impl Mock {
@@ -288,7 +290,7 @@ fn add_unread_guild(d: &mut Value, log: &Log) {
     d["read_state"] = json!({"entries": last.into_values().collect::<Vec<_>>()});
 }
 
-async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
+async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>, voice_port: u16) {
     let Ok(mut ws) = tokio_tungstenite::accept_async(s).await else { return };
     let send = |v: Value| Message::Text(v.to_string().into());
     let _ = ws.send(send(json!({"op": 10, "d": {"heartbeat_interval": 45000}}))).await;
@@ -307,12 +309,13 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
         "user": {"id": "1", "username": "me", "global_name": "Me", "avatar": null},
         "guilds": [{"id": "7", "name": "Club", "icon": null, "banner": null, "owner_id": "2", "description": "A club",
             "roles": [
-                {"id": "7", "name": "@everyone", "color": 0, "position": 0, "hoist": false, "permissions": "3072"},
+                {"id": "7", "name": "@everyone", "color": 0, "position": 0, "hoist": false, "permissions": "3148800"},
                 {"id": "70", "name": "Mods", "color": 15158332, "position": 2, "hoist": true, "permissions": "8192"}
             ],
             "channels": [
                 {"id": "10", "type": 0, "name": "general", "position": 1, "guild_id": "7", "permission_overwrites": []},
                 {"id": "9", "type": 4, "name": "Text", "position": 0, "guild_id": "7"},
+                {"id": "12", "type": 2, "name": "Lounge", "position": 3, "guild_id": "7", "permission_overwrites": []},
                 {"id": "11", "type": 0, "name": "announcements", "position": 2, "guild_id": "7",
                     "permission_overwrites": [{"id": "7", "type": 0, "allow": "0", "deny": "2048"}]}
             ]}],
@@ -332,6 +335,11 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
         add_unread_guild(&mut ready["d"], &log);
     }
     let _ = ws.send(send(ready)).await;
+    let _ = ws.send(send(json!({"op": 0, "s": 1, "t": "READY_SUPPLEMENTAL", "d": {"guilds": [{"id": "7", "voice_states": [
+        {"user_id": "2", "channel_id": "12", "self_mute": true, "self_deaf": false, "mute": false, "deaf": false, "session_id": "other", "token": "someone-elses-voice-token"}
+    ]}], "merged_members": []}}))).await;
+    // Where you are in voice, as the instance has it.
+    let mut in_voice: Option<String> = None;
     let mut live = msg("250", "2", "hello from ana");
     live["guild_id"] = json!("7");
     live["member"] = json!({"roles": ["70"], "nick": null});
@@ -361,6 +369,22 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
             if v["op"] == 3 {
                 log.lock().unwrap().push(("WS".into(), "3 activities".into(), v["d"]["activities"].to_string()));
                 log.lock().unwrap().push(("WS".into(), "3".into(), v["d"]["status"].as_str().unwrap_or("").into()));
+            }
+            if v["op"] == 4 {
+                let d = &v["d"];
+                log.lock().unwrap().push(("WS".into(), "4".into(), d.to_string()));
+                let to = d["channel_id"].as_str().map(str::to_string);
+                let state = json!({"user_id": "1", "guild_id": d["guild_id"], "channel_id": to, "session_id": "S",
+                    "self_mute": d["self_mute"], "self_deaf": d["self_deaf"], "mute": false, "deaf": false, "suppress": false, "self_video": false});
+                // Leaving is told twice.
+                for _ in 0..if to.is_none() { 2 } else { 1 } {
+                    let _ = ws.send(send(json!({"op": 0, "s": 5, "t": "VOICE_STATE_UPDATE", "d": state}))).await;
+                }
+                if to.is_some() && to != in_voice {
+                    let _ = ws.send(send(json!({"op": 0, "s": 6, "t": "VOICE_SERVER_UPDATE", "d": {
+                        "token": mock_server::TOKEN, "guild_id": d["guild_id"], "endpoint": format!("127.0.0.1:{voice_port}")}}))).await;
+                }
+                in_voice = to;
             }
             // Lazy request: answer like Spacebar's LazyRequest.ts.
             // A second page: only the range Arkta asked for.
@@ -408,6 +432,7 @@ async fn mock() -> Mock {
     let (lo, l1, l2) = (logged_out.clone(), log.clone(), log.clone());
     let mute = Arc::new(AtomicBool::new(false));
     let mu = mute.clone();
+    let (voice_port, voice) = mock_server::serve().await;
     tokio::spawn(async move {
         while let Ok((s, _)) = http.accept().await {
             tokio::spawn(http_conn(s, http_port, ws_port, lo.clone(), l1.clone()));
@@ -415,10 +440,10 @@ async fn mock() -> Mock {
     });
     tokio::spawn(async move {
         while let Ok((s, _)) = ws.accept().await {
-            tokio::spawn(ws_conn(s, l2.clone(), mu.clone()));
+            tokio::spawn(ws_conn(s, l2.clone(), mu.clone(), voice_port));
         }
     });
-    Mock { http_port, ws_port, logged_out, log, mute }
+    Mock { http_port, ws_port, logged_out, log, mute, voice }
 }
 
 fn params(port: u16, password: &str) -> Params {
@@ -484,7 +509,7 @@ async fn signs_in_reads_sends_and_signs_out() {
     assert_eq!((ann.overwrites[0].kind, ann.overwrites[0].deny.as_str()), (0, "2048"));
     assert_eq!(user.display_name.as_deref(), Some("Me"));
     let ch = guilds[0].channels.as_ref().unwrap();
-    assert_eq!(ch.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["9", "10", "11"]);
+    assert_eq!(ch.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["9", "10", "11", "12"]);
     assert_eq!(dms[0].recipients[0].username, "ana");
     ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
 
@@ -1077,4 +1102,69 @@ async fn a_saved_sign_in_starts_from_what_was_kept() {
     ev.until("online again", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
     assert!(!ev.seen.iter().any(|l| l.contains("cached")));
     ev.assert_no_secrets();
+}
+
+/// A whole call: join, hear yourself come back as someone else, mute, lose the voice server and
+/// get it back, leave. Sound is made up and recorded; the connection is a real one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_voice_call_from_start_to_end() {
+    let played: Arc<Mutex<Vec<i16>>> = Default::default();
+    let p = played.clone();
+    *devices::FAKE.lock().unwrap() = Some(Arc::new(move || Box::new(audio::fake::Fake { tone: 440.0, played: p.clone(), rate: 48_000 })));
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, PASSWORD), tx).expect("start");
+    ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+
+    // Who is in voice already, with nothing that isn't ours to show.
+    let states = ev.until("voice states", |e| matches!(e, Event::SbVoiceStates { .. })).await;
+    let Event::SbVoiceStates { states } = states else { unreachable!() };
+    assert_eq!((states.len(), states[0].user_id.as_str(), states[0].channel_id.as_deref(), states[0].muted), (1, "2", Some("12"), true));
+
+    let state = |want: &'static str| move |e: &Event| matches!(e, Event::SbVoice { state, .. } if *state == want);
+    h.tx.send(SbCmd::Ui(Command::SbVoiceJoin { guild_id: Some("7".into()), channel_id: "12".into(), muted: false, deafened: false, input: None, output: None })).await.unwrap();
+    ev.until("joining", state("joining")).await;
+    ev.until("my voice state", |e| matches!(e, Event::SbVoiceState { state } if state.user_id == "1" && state.channel_id.as_deref() == Some("12"))).await;
+    let c = ev.until("connected", state("connected")).await;
+    let Event::SbVoice { guild_id, channel_id, error, .. } = c else { unreachable!() };
+    assert_eq!((guild_id.as_deref(), channel_id.as_deref(), error), (Some("7"), Some("12"), None));
+
+    ev.until("ana speaking", |e| matches!(e, Event::SbSpeaking { user_id, on: true } if user_id == "2")).await;
+    // Before that, and maybe even before the connection: you.
+    assert!(ev.seen.iter().any(|l| l.contains(r#""sb_speaking","user_id":"1","on":true"#)));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let hz = {
+        let p = played.lock().unwrap();
+        audio::fake::pitch(&p[p.len() - 24_000..], 48_000)
+    };
+    assert!((hz - 440.0).abs() < 15.0, "what comes back is what was said: {hz} Hz");
+    assert_eq!(m.voice.speaking.lock().unwrap().last(), Some(&1));
+
+    // Muted: nobody hears you any more, and the instance is told.
+    h.tx.send(SbCmd::Ui(Command::SbVoiceMute { muted: true, deafened: false })).await.unwrap();
+    ev.until("silence", |e| matches!(e, Event::SbSpeaking { user_id, on: false } if user_id == "2")).await;
+    assert!(m.log.lock().unwrap().iter().any(|(_, op, d)| op == "4" && d.contains("\"self_mute\":true") && d.contains("\"12\"")));
+    h.tx.send(SbCmd::Ui(Command::SbVoiceMute { muted: false, deafened: false })).await.unwrap();
+    ev.until("speaking again", |e| matches!(e, Event::SbSpeaking { user_id, on: true } if user_id == "2")).await;
+
+    // The voice server goes away; the call comes back without being asked.
+    m.voice.crashes.store(1, Ordering::SeqCst);
+    ev.until("reconnecting", state("reconnecting")).await;
+    ev.until("connected again", state("connected")).await;
+    assert_eq!(m.voice.calls.load(Ordering::SeqCst), 2);
+
+    h.tx.send(SbCmd::Ui(Command::SbVoiceLeave)).await.unwrap();
+    let end = ev.until("idle", state("idle")).await;
+    assert!(matches!(end, Event::SbVoice { error: None, channel_id: None, .. }));
+    ev.until("left", |e| matches!(e, Event::SbVoiceState { state } if state.user_id == "1" && state.channel_id.is_none())).await;
+    // Really gone: no more sound arrives.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let n = m.voice.packets.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(m.voice.packets.load(Ordering::SeqCst), n);
+    for line in &ev.seen {
+        assert!(!line.contains(mock_server::TOKEN) && !line.contains("someone-elses"), "voice token leaked: {line}");
+    }
+    ev.assert_no_secrets();
+    *devices::FAKE.lock().unwrap() = None;
 }

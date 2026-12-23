@@ -90,6 +90,11 @@ const ALLOWED = new Set([
   'sb_create_thread',
   'sb_vote',
   'sb_set_status',
+  'sb_voice_join',
+  'sb_voice_leave',
+  'sb_voice_mute',
+  'sb_voice_devices',
+  'sb_voice_use',
   'sb_group_dm',
   'sb_notify_guild',
   'sb_notify_channel',
@@ -229,6 +234,8 @@ const SETTINGS_SCHEMA: Record<string, readonly string[]> = {
   // The version of the terms accepted here.
   terms: ['1'],
 };
+/** The chosen microphone and speakers: the system's own ids, so any text of a sane length. */
+const SETTINGS_IDS = ['voiceInput', 'voiceOutput'];
 
 function cleanSettings(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
@@ -238,6 +245,10 @@ function cleanSettings(raw: unknown): Record<string, string> {
     // The default style was called after the app's old name.
     if (k === 'look' && v === 'rel' + 'ay') v = 'arkta';
     if (typeof v === 'string' && allowed.includes(v)) out[k] = v;
+  }
+  for (const k of SETTINGS_IDS) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === 'string' && v && v.length <= 512) out[k] = v;
   }
   return out;
 }

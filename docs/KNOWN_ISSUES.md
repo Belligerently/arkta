@@ -24,6 +24,9 @@
 | Spacebar friends, replies, reactions, edit/delete, file upload (multipart), typing, instance-only image fetching, invites, server/channel/role/thread creation, polls, status | **Verified against the mock instance only** (`friends_reactions_files_and_more` checks the requests Arkta sends) and in the preview. **Not verified on a real instance** |
 | Spacebar backend error paths offline (no session, plain HTTP refused, missing input, unknown instance, no saved token) and no secret in the output | **Verified** (`scripts/smoke-backend.sh`) |
 | Live Spacebar use with a real account (sign-in, guilds, messages, reconnects, saved token on relaunch) | **Not verified.** No account was available and none was created |
+| Spacebar voice channels: joining, hearing and being heard, muting, a voice server that crashes, leaving | **Verified against a mock voice server only** (`a_voice_call_from_start_to_end`, written from spacebarchat/server's source; a test tone comes back at the right pitch and speed). **Not verified on a real Spacebar voice server**, nor with a second person |
+| Voice on Android: microphone question and refusal, the call going on in the background, leaving from its notification or by swiping Arkta away | **Verified** on the emulator with the mock server. The emulator has no sound hardware, so sound, echo removal and switching to earpiece or Bluetooth are **not verified** on a phone |
+| Voice on the Mac | Joining and the speakers opening: **verified** with the mock server. The real microphone and macOS's question for it: **not verified** |
 | Offline answers for `resolve_address` / `discover_rooms` | **Verified** (`scripts/smoke-backend.sh`) |
 | Live sign-in, roster, DMs, rooms, address detection, room directory, invites, bookmarks, avatars against a real server and another client | **Not verified.** No test account or server was available. See [INTEROP_TEST.md](INTEROP_TEST.md) |
 | OMEMO 0.3 in 1:1 chats: sessions from published bundles, encrypting for every trusted device, decrypting (live, carbons, server history), refusing tampered or foreign messages, blind trust then verification, copies for your other devices, keys sealed at rest | **Verified by unit tests only** (two in-memory parties exchanging real stanzas; `omemo` and `session::e2ee` tests). **Not verified against another client** (Conversations, Gajim, Dino, Monal) or a real server's PEP: no test accounts were available. See [INTEROP_TEST.md](INTEROP_TEST.md), step 9 |
@@ -73,7 +76,7 @@ only, certificates a user installed are not trusted, no iOS.
 - **Spacebar:** sign-in takes the account's **email or phone number**, never a username:
   the standard server only looks those two up, so a username-only account can't sign in
   with a password from any client. No captcha (instances that require one at sign-in
-  can't be used), no security-key (WebAuthn) sign-in, and **no voice or video**. Images from other sites than the instance and the GIF services
+  can't be used), no security-key (WebAuthn) sign-in, and **no video**. Images from other sites than the instance and the GIF services
   (Tenor, Giphy, Klipy) aren't shown, only linked; animated WebP and GIF videos (MP4)
   show at most a still picture. Not yet seen on a live instance: Tenor/Giphy embeds
   loading and animating (checked with a local GIF in the design preview). Reactions can

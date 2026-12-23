@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from '@lynx-js/react';
 import { Scrim, Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } from './ui';
 import type { Command, SbChannel, SbGuild, SbOverwrite, SbRole } from './xmpp';
-import { OVERWRITE_PERMS, ROLE_PERMS, inviteCode, myTopRole, overwriteBit, roleHas, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
+import { overwritePerms, ROLE_PERMS, VOICE, inviteCode, myTopRole, overwriteBit, roleHas, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
 
 import { SlowPicker } from './SbExtras';
 
@@ -210,7 +210,7 @@ export function JoinSheet({
   );
 }
 
-const KIND_LABEL: Record<number, string> = { 0: 'Text', 5: 'Announcements', 4: 'Category' };
+const KIND_LABEL: Record<number, string> = { 0: 'Text', 2: 'Voice', 5: 'Announcements', 4: 'Category' };
 
 /** Create a channel, or rename / delete one (Manage Channels). */
 export function ChannelSheet({
@@ -241,7 +241,7 @@ export function ChannelSheet({
   command: (c: Command) => void;
 }) {
   const p = usePalette();
-  const [kind, setKind] = useState<'0' | '5' | '4'>(channel ? (String(channel.kind) as '0') : '0');
+  const [kind, setKind] = useState<'0' | '2' | '5' | '4'>(channel ? (String(channel.kind) as '0') : '0');
   const [parent, setParent] = useState<string | null>(channel ? channel.parent_id ?? null : parentId ?? null);
   const form = useRef({ name: channel?.name ?? '', topic: channel?.topic ?? '' });
   const [err, setErr] = useState('');
@@ -253,7 +253,7 @@ export function ChannelSheet({
   const save = () => {
     // Spacebar keeps text channel names lower-case with dashes, like Discord.
     let name = form.current.name.trim();
-    if (kind !== '4') name = name.toLowerCase().replace(/\s+/g, '-');
+    if (kind !== '4' && kind !== '2') name = name.toLowerCase().replace(/\s+/g, '-');
     if (!name) return setErr('Give the channel a name.');
     if (Array.from(name).length > 100) return setErr('Channel names can be at most 100 characters.');
     setErr('');
@@ -280,7 +280,7 @@ export function ChannelSheet({
     count.current = (guild.channels ?? []).length;
   }, [(guild.channels ?? []).length]);
   return (
-    <SheetFrame title={channel ? `#${channel.name ?? 'channel'} settings` : 'Create a channel'} exiting={exiting} onClose={onClose} wide={tab === 'perms'}>
+    <SheetFrame title={channel ? `${channel.kind === VOICE || channel.kind === 4 ? '' : '#'}${channel.name ?? 'channel'} settings` : 'Create a channel'} exiting={exiting} onClose={onClose} wide={tab === 'perms'}>
       {channel && canPerms ? (
         <view className="SbSheetTabs">
           <Tabs
@@ -305,6 +305,7 @@ export function ChannelSheet({
               onChange={setKind}
               options={[
                 { value: '0', label: 'Text' },
+                { value: '2', label: 'Voice' },
                 { value: '5', label: 'Announcements' },
                 { value: '4', label: 'Category' },
               ]}
@@ -312,8 +313,8 @@ export function ChannelSheet({
           </>
         )}
         <text className={`LoginLabel ${channel ? 'SetLabel-first' : ''}`}>{kind === '4' ? 'Category name' : 'Channel name'}</text>
-        <Field id="sb-chan-name" icon={kind === '4' ? undefined : 'hash'} placeholder={kind === '4' ? 'New category' : 'new-channel'} defaultValue={form.current.name} autoFocus onInput={(v) => (form.current.name = v)} onConfirm={save} next={channel ? 'sb-chan-topic' : undefined} />
-        {channel && channel.kind !== 4 ? (
+        <Field id="sb-chan-name" icon={kind === '4' ? undefined : kind === '2' ? 'speaker' : 'hash'} placeholder={kind === '4' ? 'New category' : kind === '2' ? 'New voice channel' : 'new-channel'} defaultValue={form.current.name} autoFocus onInput={(v) => (form.current.name = v)} onConfirm={save} next={channel && channel.kind !== 4 && channel.kind !== VOICE ? 'sb-chan-topic' : undefined} />
+        {channel && channel.kind !== 4 && channel.kind !== VOICE ? (
           <>
             <text className="LoginLabel">Topic</text>
             <Field id="sb-chan-topic" placeholder="What this channel is for" defaultValue={form.current.topic} onInput={(v) => (form.current.topic = v)} onConfirm={save} prev="sb-chan-name" />
@@ -342,12 +343,6 @@ export function ChannelSheet({
           <view className="FootGap" />
           {channel ? <Btn label={channel.kind === 4 ? 'Delete category' : 'Delete channel'} kind="danger" icon="trash" onTap={() => onDelete(channel)} /> : null}
         </view>
-        {channel ? null : (
-          <view className="SbSheetNote">
-            <Icon name="info" color={p.text3} size={12} />
-            <text className="SetHint SbSheetNoteText">Voice channels aren't offered: Arkta can't do voice calls.</text>
-          </view>
-        )}
       </view>
       )}
     </SheetFrame>
@@ -515,7 +510,7 @@ function PermsEditor({ guild, channel, command, nameOf }: { guild: SbGuild; chan
       <view className="SbPermsMain">
         <scroll-view className="SbPermsList" scroll-orientation="vertical">
           {d
-            ? OVERWRITE_PERMS.map((x) => {
+            ? overwritePerms(channel.kind).map((x) => {
                 const v = overwriteBit(d, x.index);
                 return (
                   <view key={x.index} className="SbPermRow">

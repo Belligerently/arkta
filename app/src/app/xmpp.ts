@@ -450,6 +450,22 @@ export interface SbReadState {
   mentions: number;
 }
 
+/** Where someone is in voice (no channel: nowhere). */
+export interface SbVoiceState {
+  user_id: string;
+  guild_id?: string | null;
+  channel_id?: string | null;
+  muted: boolean;
+  deafened: boolean;
+}
+export type SbCallState = 'joining' | 'connecting' | 'connected' | 'reconnecting';
+/** The call goes on, but something about its sound doesn't work. */
+export type SbVoiceTrouble = 'no_microphone' | 'no_speakers' | 'silent_microphone' | 'denied';
+export interface SbVoiceDevice {
+  id: string;
+  name: string;
+}
+
 export type SbEvent =
   | { type: 'sb_progress'; step: string }
   | { type: 'sb_state'; state: ConnState; user?: SbUser | null; instance?: string | null }
@@ -506,6 +522,15 @@ export type SbEvent =
       online_count: number;
     }
   | { type: 'sb_presence'; user_id: string; status: string; activity?: string | null }
+  /** Everyone in voice in your servers (replaces what was known). */
+  | { type: 'sb_voice_states'; states: SbVoiceState[] }
+  /** Someone joined, moved, muted, or left (no channel). */
+  | { type: 'sb_voice_state'; state: SbVoiceState }
+  /** Your call. `idle` with an error: it ended, or never started, and why. */
+  | { type: 'sb_voice'; state: SbCallState | 'idle'; guild_id?: string | null; channel_id?: string | null; error?: string | null }
+  | { type: 'sb_speaking'; user_id: string; on: boolean }
+  | { type: 'sb_voice_trouble'; what: SbVoiceTrouble }
+  | { type: 'sb_voice_devices'; inputs: SbVoiceDevice[]; outputs: SbVoiceDevice[] }
   | { type: 'sb_role'; guild_id: string; role: SbRole }
   | { type: 'sb_role_removed'; guild_id: string; role_id: string }
   | ({ type: 'sb_profile' } & SbProfile)
@@ -670,6 +695,11 @@ export type Command =
   | { type: 'sb_create_thread'; channel_id: string; message_id: string; name: string }
   | { type: 'sb_vote'; channel_id: string; message_id: string; answer_ids: string[] }
   | { type: 'sb_set_status'; status: SbStatus }
+  | { type: 'sb_voice_join'; guild_id?: string; channel_id: string; muted: boolean; deafened: boolean; input?: string; output?: string }
+  | { type: 'sb_voice_leave' }
+  | { type: 'sb_voice_mute'; muted: boolean; deafened: boolean }
+  | { type: 'sb_voice_devices' }
+  | { type: 'sb_voice_use'; input?: string; output?: string }
   /** Empty text and no emoji: clear it. */
   | { type: 'sb_set_custom_status'; text: string; emoji?: string; expires_at?: number }
   | { type: 'sb_set_folders'; folders: SbFolder[] }
@@ -751,6 +781,9 @@ export interface Settings {
   cache?: 'keep' | 'off';
   /** The terms accepted on this device (Terms.tsx). */
   terms?: '1';
+  /** The microphone and speakers for calls (unset: the system's choice). */
+  voiceInput?: string;
+  voiceOutput?: string;
 }
 export const DEFAULT_SETTINGS: Settings = { look: 'arkta', mode: 'system', motion: 'full', platform: 'xmpp', notify: 'text', history: 'keep' };
 

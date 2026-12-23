@@ -35,9 +35,9 @@ pub enum End {
     Retry(SbError),
 }
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(super) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
-type Ws = WebSocketStream<Box<dyn Io>>;
+pub(super) type Ws = WebSocketStream<Box<dyn Io>>;
 
 fn gw_error(host: &str, what: &str) -> SbError {
     SbError::new("sb_network", format!("Could not {what} the gateway at {host}."))
@@ -45,8 +45,13 @@ fn gw_error(host: &str, what: &str) -> SbError {
 
 async fn open(ctx: &Ctx) -> Result<Ws, SbError> {
     let mut url = ctx.rest.ep.gateway.clone();
-    api::check_secure(&url)?;
     url.query_pairs_mut().clear().append_pair("encoding", "json");
+    connect(&url).await
+}
+
+/// A WebSocket to a gateway (also the voice server's), with Arkta's TLS rules.
+pub(super) async fn connect(url: &reqwest::Url) -> Result<Ws, SbError> {
+    api::check_secure(url)?;
     let host = url.host_str().unwrap_or_default().to_string();
     let tls = url.scheme() == "wss";
     let port = url.port().unwrap_or(if tls { 443 } else { 80 });
@@ -156,6 +161,11 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
         tokio::select! {
             _ = tokio::time::sleep(custom_ends.unwrap_or_default()), if custom_ends.is_some() => {
                 if ws.send(Message::Text(ctx.custom_ended().to_string().into())).await.is_err() {
+                    return End::Retry(gw_error(&host, "talk to"));
+                }
+            }
+            v = ctx.voice.next_request(), if *ready => {
+                if ws.send(Message::Text(v.to_string().into())).await.is_err() {
                     return End::Retry(gw_error(&host, "talk to"));
                 }
             }
@@ -407,6 +417,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
                 use sha2::Digest;
                 *s = d.get("session_id").and_then(Value::as_str).map(|i| crate::avatar::hex(&sha2::Sha256::digest(i.as_bytes())));
             }
+            ctx.voice_ready(d.get("session_id").and_then(Value::as_str));
             let empty = Vec::new();
             let raw = d.get("guilds").and_then(Value::as_array).unwrap_or(&empty);
             let guilds: Vec<_> = raw.iter().filter_map(api::guild_from).collect();
@@ -584,6 +595,9 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
                 ctx.emit(Event::SbMember { member });
             }
         }
+        "READY_SUPPLEMENTAL" => ctx.voice_states(d),
+        "VOICE_STATE_UPDATE" => ctx.voice_state(d),
+        "VOICE_SERVER_UPDATE" => ctx.voice_server(d),
         "PRESENCE_UPDATE" => presence(ctx, d),
         "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
             if let Some(r) = api::relationship_from(d) {

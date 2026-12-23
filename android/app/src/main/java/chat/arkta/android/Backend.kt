@@ -30,6 +30,8 @@ import kotlin.concurrent.thread
 class Backend(
     private val context: Context,
     private val secrets: SecretStore,
+    /** The local socket for calls' sound. */
+    private val audio: String,
     private val onLine: (String) -> Unit,
     private val onExit: (code: Int) -> Unit,
     private val onMissing: () -> Unit,
@@ -87,6 +89,7 @@ class Backend(
         // No credentials in argv or env: they are only ever written to stdin.
         val pb = ProcessBuilder(bin.absolutePath).directory(dataDir)
         pb.environment()["ARKTA_DATA_DIR"] = dataDir.absolutePath
+        pb.environment()["ARKTA_AUDIO"] = audio
         val p = try {
             pb.start()
         } catch (_: IOException) {

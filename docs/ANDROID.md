@@ -118,6 +118,14 @@ Seen working:
   checks, and the bridge's JSON conversion (3 tests pass).
 - Logcat shows bridge method names only, never payloads.
 
+Voice (`CallAudio.kt`, `CallService.kt`): only an app may use the microphone and speakers,
+so the backend borrows them over a local socket (a random name; the other end must be
+Arkta's own user id), one connection for each device. `CallService` is the foreground
+service Android requires for a call to go on in the background. Checked on the emulator
+against the mock server: the microphone question and refusing it, joining, recording and
+playing at the right speed in the background, leaving from the notification, and swiping
+Arkta away. The emulator has no sound hardware, so nothing was actually heard.
+
 Not verified:
 - **Any real sign-in or message**, on either platform, from Android. Nothing has been
   sent to a live server from the phone build.

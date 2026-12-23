@@ -53,6 +53,7 @@ import {
   toWire,
   canSend,
   channelGroups,
+  VOICE,
   channelTitle,
   dmTitle,
   isImage,
@@ -109,6 +110,7 @@ import { FriendsPage } from './SbFriends';
 import { ArrangeSheet, FolderTile, folderColor, folderName, type ArrangePage } from './SbServers';
 import { accountPlace } from './SbAccount';
 import { StatusSheet, atLabel } from './SbStatus';
+import { CallBar, VoiceChannel, VoiceSheet, voiceCtl, type AudioChoice, type VoiceCtl } from './SbVoice';
 import { InboxPanel } from './SbInbox';
 import { inlinePlain, mayHaveMarkdown, parseMd, type Block, type Inline } from './markdown';
 
@@ -460,7 +462,14 @@ function ChannelPane({
   onInbox,
   lit,
   onChanMenu,
+  ctl,
+  onCall,
+  onPerson,
 }: {
+  ctl: VoiceCtl;
+  /** Show the call you're in. */
+  onCall: () => void;
+  onPerson: (id: string) => void;
   onChanMenu: (c: SbChannel) => void;
   s: SbState;
   /** The highlighted channel: the open one, or on phones the one you came back from. */
@@ -487,7 +496,7 @@ function ChannelPane({
   const guild = s.view === HOME ? null : s.guilds.find((g) => g.id === s.view) ?? null;
   const manage = guild ? can(s, guild, null, P.MANAGE_CHANNELS) : false;
   const incoming = Object.values(s.relationships).filter((r) => r.kind === REL.INCOMING).length;
-  const all = useMemo(() => (guild ? channelGroups(guild, s) : []), [guild, s.members, s.me]);
+  const all = useMemo(() => (guild ? channelGroups(guild, s, true) : []), [guild, s.members, s.me]);
   const quiet = (id: string) => isMuted(s, id, s.view);
   // "Hide muted channels": gone unless open or naming you.
   const groups =
@@ -528,7 +537,7 @@ function ChannelPane({
             </view>
           ) : groups.length === 0 ? (
             <view>
-              <text className="SectionEmpty">{all.length ? 'Every channel here is muted and hidden. Change that under Notifications in the server menu.' : 'No text channels you can see here.'}</text>
+              <text className="SectionEmpty">{all.length ? 'Every channel here is muted and hidden. Change that under Notifications in the server menu.' : 'No channels you can see here.'}</text>
               {manage ? (
                 <view className="SbSideAction">
                   <Btn label="Create a channel" kind="plain" icon="plus" onTap={() => onCreateChannel(null)} />
@@ -568,6 +577,8 @@ function ChannelPane({
                     </view>
                   ) : null}
                   {g.channels.map((c) => {
+                        if (c.kind === VOICE)
+                          return <VoiceChannel key={c.id} s={s} guild={guild} channel={c} shut={shut} onJoin={() => ctl.join(guild, c)} onOpen={onCall} onPerson={onPerson} onMenu={() => onChanMenu(c)} onSettings={manage ? () => onChannelSettings(c) : undefined} />;
                         const all = threadsOf(guild, c.id);
                         // Hidden threads (the open thread always stays visible). A shut category hides them all.
                         const shutT = shut || shutSet.has(`t:${c.id}`);
@@ -641,6 +652,7 @@ function ChannelPane({
         )}
         <view className="ListPad" />
       </scroll-view>
+      <CallBar s={s} ctl={ctl} onOpen={onCall} />
       <view {...me.bind} className={`Account ${me.hover || menuOpen ? 'Account-hover' : ''} ${me.pressed ? 'Pressed-row' : ''}`} bindtap={onMenu}>
         <Avatar id={s.me?.id ?? '?'} label={userName(s.me)} src={s.me ? s.images[`u:${s.me.id}`] : null} size={26} />
         <view className="AccountInfo">
@@ -3304,7 +3316,12 @@ export function SbShell({
   backRef,
   onBackState,
   onChatState,
+  audio,
+  onAudio,
 }: {
+  /** The microphone and speakers chosen for calls. */
+  audio: AudioChoice;
+  onAudio: (a: AudioChoice) => void;
   /** Phones: what the system back button does here (set every render). */
   backRef?: { current: { can: boolean; go: () => void } };
   /** Phones: whether back has something to close here (a channel, the friends page, members). */
@@ -3393,6 +3410,10 @@ export function SbShell({
   const lastReactors = useRef(s.reactors);
   if (s.reactors) lastReactors.current = s.reactors;
   // Your custom status; the order of your servers, and folders.
+  // The call you're in.
+  const [callOpen, setCallOpen] = useState(preview.includes('sbcallsheet'));
+  const callP = usePresence(callOpen);
+  const ctl = voiceCtl(s, act, command, audio);
   const [customOpen, setCustomOpen] = useState(preview.includes('sbstatus'));
   const customP = usePresence(customOpen);
   const [arrange, setArrange] = useState<ArrangePage | null>(
@@ -3588,6 +3609,8 @@ export function SbShell({
       ? () => setHeld(null)
       : arrange
       ? () => setArrange(null)
+      : callOpen && !s.profile
+      ? () => setCallOpen(false)
       : customOpen
       ? () => setCustomOpen(false)
       : chanMenu
@@ -3729,8 +3752,7 @@ export function SbShell({
     setGuildMenu(false);
   }, [s.view]);
 
-  const profile = (userId: string) => {
-    const g = activeGuild ?? viewGuild;
+  const profile = (userId: string, g = activeGuild ?? viewGuild) => {
     act({ t: 'profile', userId, guildId: g?.id });
     command({ type: 'sb_profile', user_id: userId, guild_id: g?.id });
   };
@@ -3769,6 +3791,9 @@ export function SbShell({
       <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} />
       <ChannelPane
         s={s}
+        ctl={ctl}
+        onCall={() => setCallOpen(true)}
+        onPerson={(id) => profile(id, viewGuild)}
         lit={s.active ?? (compact ? s.lastIn[s.view] ?? null : null)}
         width={compact ? Math.max(200, width - 72) : sideW}
         menuOpen={menu}
@@ -3811,6 +3836,7 @@ export function SbShell({
             <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
           </view>
         ) : null}
+        {compact ? <CallBar s={s} ctl={ctl} onOpen={() => setCallOpen(true)} strip /> : null}
         {s.conn !== 'online' ? (
           <view className={`Banner ${mo('enter-fade')}`}>
             {s.conn === 'disconnected' ? null : <Spinner size={11} />}
@@ -4040,6 +4066,7 @@ export function SbShell({
         ]}
       />
       {arrangeP.mounted && lastArrange.current ? <ArrangeSheet s={s} start={lastArrange.current} exiting={arrangeP.state === 'exit'} onClose={() => setArrange(null)} command={command} act={act} /> : null}
+      {callP.mounted ? <VoiceSheet s={s} ctl={ctl} audio={audio} exiting={callP.state === 'exit'} onAudio={onAudio} onClose={() => setCallOpen(false)} onPerson={(id) => (setCallOpen(false), profile(id, s.guilds.find((g) => g.id === s.call?.guildId)))} command={command} /> : null}
       {customP.mounted ? (
         <StatusSheet
           s={s}
