@@ -277,6 +277,33 @@ const layoutHeight = (e: any): number => Number(e?.detail?.height ?? e?.params?.
  * messages). Call `holdPlace()` just before older messages are added above: the
  * messages on screen then stay where they are instead of being pushed down.
  */
+/** True once `on` has lasted a while: a message is dimmed only when sending it is slow (most aren't). */
+export function useSlow(on: boolean, ms = 900): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!on) return setSlow(false);
+    const t = setTimeout(() => setSlow(true), ms);
+    return () => clearTimeout(t);
+  }, [on]);
+  return on && slow;
+}
+
+/** How long a new message takes to glide in (Android's own smooth scroll: 250 ms). */
+export const GLIDE_MS = 250;
+
+/**
+ * Whether the newest message was added to the list you were reading (then it glides in),
+ * rather than the list being opened, reloaded or switched. Call it from an effect on the last key.
+ */
+export function useAppended() {
+  const prev = useRef({ id: '', key: '' });
+  return (id: string, keys: string[]): boolean => {
+    const was = prev.current;
+    prev.current = { id, key: keys[keys.length - 1] ?? '' };
+    return was.id === id && !!was.key && was.key !== prev.current.key && keys.lastIndexOf(was.key) >= 0;
+  };
+}
+
 export function useStickToBottom(id: string, onNearTop?: () => void) {
   const viewH = useRef(0);
   const contentH = useRef(0);
@@ -296,6 +323,56 @@ export function useStickToBottom(id: string, onNearTop?: () => void) {
       .invoke({ method: 'scrollTo', params: { index: 0, offset: contentH.current + viewH.current + 1000, smooth } })
       .exec();
   const retries = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // A new message glides up into view. Android's smooth scroll takes 250 ms and becomes a
+  // jump if it's asked for again meanwhile, so each glide is one call: `armed` until the
+  // message has its size, then `running`; anything that changes size meanwhile waits (`again`).
+  const glide = useRef<{ state: 'idle' | 'armed' | 'running'; again: boolean; timer?: ReturnType<typeof setTimeout> }>({ state: 'idle', again: false });
+  const after = (ms: number, f: () => void) => {
+    if (glide.current.timer !== undefined) clearTimeout(glide.current.timer);
+    glide.current.timer = setTimeout(f, ms);
+  };
+  const startGlide = () => {
+    glide.current.state = 'running';
+    glide.current.again = false;
+    pinUntil.current = Date.now() + 450;
+    scroll(true);
+    after(GLIDE_MS + 50, () => {
+      if (glide.current.again && atBottom.current) return startGlide();
+      glide.current.state = 'idle';
+      if (atBottom.current) scroll(false);
+    });
+  };
+  /** Something changed size. True: a glide is taking care of it. */
+  const gliding = (native: boolean): boolean => {
+    const g = glide.current;
+    if (g.state === 'idle') return false;
+    if (g.state === 'running') g.again = true;
+    // The layout event can come before the native view knows its new size (see below).
+    else if (native) startGlide();
+    else after(IS_MOBILE ? 50 : 0, startGlide);
+    return true;
+  };
+  /** A message was added at the end: glide to it once it's laid out. */
+  const arrive = () => {
+    if (reducedMotion) return toBottom(true);
+    atBottom.current = true;
+    pinUntil.current = Date.now() + 600;
+    retries.current.forEach((t) => clearTimeout(t));
+    if (glide.current.state === 'running') {
+      glide.current.again = true;
+      return;
+    }
+    glide.current.state = 'armed';
+    after(120, startGlide);
+  };
+  /** A message was added to a list too short to scroll: leave it alone while the space above closes. */
+  const settle = (ms: number) => {
+    atBottom.current = true;
+    pinUntil.current = Date.now() + ms + 200;
+    retries.current.forEach((t) => clearTimeout(t));
+    glide.current.state = 'running';
+    after(ms, startGlide);
+  };
   const toBottom = (smooth: boolean) => {
     atBottom.current = true;
     pinUntil.current = Date.now() + (smooth ? 600 : 450);
@@ -313,17 +390,19 @@ export function useStickToBottom(id: string, onNearTop?: () => void) {
   return {
     pinned,
     toBottom,
+    arrive,
+    settle,
     holdPlace: () => {
       hold.current = { top: top.current, h: contentH.current, until: Date.now() + 15000 };
     },
     view: {
       bindlayoutchange: (e: any) => {
         viewH.current = layoutHeight(e);
-        if (pinned()) toBottom(false);
+        if (pinned() && !gliding(false)) toBottom(false);
       },
       // The native size of what scrolls changed: keep the newest message in view.
       bindcontentsizechanged: () => {
-        if (pinned()) toBottom(false);
+        if (pinned() && !gliding(true)) toBottom(false);
       },
       bindscroll: (e: any) => {
         const d = e?.detail ?? {};
@@ -348,7 +427,7 @@ export function useStickToBottom(id: string, onNearTop?: () => void) {
         contentH.current = h;
         if (pinned()) {
           hold.current = null;
-          toBottom(false);
+          if (!gliding(false)) toBottom(false);
           return;
         }
         const held = hold.current;

@@ -93,6 +93,29 @@ test('history merges by id, oldest first, and sent messages replace their placeh
   expect(s.chans['10'].complete).toBe(true);
 });
 
+test('the live copy of a sent message takes over its row at once', () => {
+  const out = (key: string, content: string) =>
+    ({ t: 'outgoing', channel: '10', msg: { key, author: me, own: true, content, ts: 2_000_000, edited: false, attachments: [], status: 'pending' } }) as Parameters<typeof sbReduce>[1];
+  const rows = (x: SbState) => x.chans['10'].messages.map((m) => [m.key, m.id, m.status]);
+  let s = sbReduce(sbReduce(online(), { t: 'open', id: '10' }), out('c1', 'hi '));
+  // Never two rows, and the row keeps its key (so it isn't rebuilt) from sending to edited.
+  s = ev(s, { type: 'sb_message', message: msg('400', me, 'hi') });
+  expect(rows(s)).toEqual([['c1', '400', 'sent']]);
+  s = ev(s, { type: 'sb_message', message: msg('400', me, 'hi'), client_id: 'c1' });
+  s = ev(s, { type: 'sb_message_updated', message: { ...msg('400', me, 'hi!'), edited: true } });
+  expect(rows(s)).toEqual([['c1', '400', 'sent']]);
+  // Two alike on their way: wait for the answers, which say which is which.
+  s = sbReduce(sbReduce(s, out('c2', 'a')), out('c3', 'a'));
+  s = ev(s, { type: 'sb_message', message: msg('501', me, 'a') });
+  s = ev(s, { type: 'sb_message', message: msg('501', me, 'a'), client_id: 'c2' });
+  s = ev(s, { type: 'error', code: 'sb_send_failed', message: 'no', client_id: 'c3', room: '10' });
+  expect(rows(s).map((r) => r.slice(1))).toEqual([['400', 'sent'], ['501', 'sent'], [undefined, 'failed']]);
+  // Someone else saying the same doesn't confirm yours.
+  s = sbReduce(s, out('c4', 'yes'));
+  s = ev(s, { type: 'sb_message', message: msg('600', ana, 'yes') });
+  expect(rows(s).filter((r) => r[2] === 'pending')).toEqual([['c4', undefined, 'pending']]);
+});
+
 test('failed sends are marked; unread counts only for other channels', () => {
   let s = sbReduce(online(), { t: 'open', id: '10' });
   s = sbReduce(s, {

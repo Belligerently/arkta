@@ -519,12 +519,14 @@ export function App() {
       });
       send({ type: 'sb_send', channel_id: channel, body, client_id: key, ...(replyTo?.id ? { reply_to: replyTo.id } : {}) }).then((ok) => !ok && sbDispatch({ t: 'failed', key }));
       if (previewMode) {
-        const ev: BackendEvent = {
+        const ev: Extract<BackendEvent, { type: 'sb_message' }> = {
           type: 'sb_message',
           client_id: key,
           message: { id: String(BigInt(Date.now() - 1420070400000) << 22n), channel_id: channel, author: sb.me, content: body, timestamp: Date.now(), edited: false, attachments: [], own: true, kind: reply ? 19 : 0, reply },
         };
-        setTimeout(() => sbDispatch({ t: 'event', ev }), 500);
+        // Like a real instance: the live copy first, then the answer to the send.
+        setTimeout(() => sbDispatch({ t: 'event', ev: { ...ev, client_id: undefined } }), 190);
+        setTimeout(() => sbDispatch({ t: 'event', ev }), 280);
       }
     },
     [sb.active, sb.me]

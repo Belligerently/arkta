@@ -6,7 +6,7 @@
 // (Discord-style) communities are organised: guilds → categories → channels.
 
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
-import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, useStickToBottom, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
 import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
@@ -1048,6 +1048,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
   const fresh = useRef(Date.now() - m.ts < FRESH_MS).current;
   const { hover, bind } = useHover();
   const [picking, setPicking] = useState(false);
+  const slow = useSlow(m.status === 'pending');
   const embeds = m.embeds ?? [];
   // Only emoji (custom ones as images, unicode ones as text): shown large.
   const jumbo = m.content && !m.attachments.length ? emojiOnly(m.content) : null;
@@ -1063,7 +1064,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
       {...claimProps(ctx.claim, m.key, live && ctx.canWrite)}
       bindlongpress={isTouch() && live ? () => ctx.onHold?.(m.key) : undefined}
       id={m.id ? `sbm-${m.id}` : undefined}
-      className={`SbLine ${m.status === 'pending' ? 'SbLine-pending' : ''} ${(hover && live && !isTouch()) || ctx.held === m.key ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
+      className={`SbLine ${slow ? 'SbLine-pending' : ''} ${(hover && live && !isTouch()) || ctx.held === m.key ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
     >
       {ctx.claim && live && ctx.canWrite ? (
         <view className="SwipeReply">
@@ -1132,8 +1133,8 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
             Remove
           </text>
         </view>
-      ) : m.edited || m.status !== 'sent' ? (
-        <text className="SbMeta">{m.status === 'pending' ? (m.attachments.length ? 'uploading…' : 'sending…') : 'edited'}</text>
+      ) : m.edited || (m.status === 'pending' && m.attachments.length) ? (
+        <text className="SbMeta">{m.status === 'pending' ? 'uploading…' : 'edited'}</text>
       ) : null}
       {(hover || picking) && live && !isTouch() ? (
         <view className={`SbTools ${mo('enter-fade')}`} catchtap={() => ctx.onHold?.(null)}>
@@ -1724,9 +1725,22 @@ function SbConvo({
     older();
   }, [id, named, ch?.loading, ch?.complete, ch?.loaded, !!ch?.jumped, !!standby, s.conn]);
   const lastOwn = msgs.length ? msgs[msgs.length - 1].own : false;
+  const appended = useAppended();
+  // Short conversations have nothing to scroll: there the spacer closes smoothly instead.
+  const [ease, setEase] = useState(false);
   useEffect(() => {
+    if (!ease) return;
+    const t = setTimeout(() => setEase(false), GLIDE_MS + 200);
+    return () => clearTimeout(t);
+  }, [ease, lastKey]);
+  useEffect(() => {
+    const added = appended(id, msgs.map((m) => m.key));
     if (!lastKey) return;
-    if (stick.pinned() || lastOwn) stick.toBottom(true);
+    if (added && spacer > 0) {
+      setEase(true);
+      stick.settle(GLIDE_MS + 150);
+    }
+    else if (stick.pinned() || lastOwn) added ? stick.arrive() : stick.toBottom(true);
   }, [lastKey]);
 
   const replyName = replyTo ? memberName(s, guild?.id, replyTo.author) : '';
@@ -1816,7 +1830,7 @@ function SbConvo({
         bindcontentsizechanged={stick.view.bindcontentsizechanged}
         bindtap={held ? () => hold(null) : undefined}
       >
-        <view style={{ height: `${spacer}px` }} />
+        <view className={ease ? 'SbSpacer-ease' : ''} style={{ height: `${spacer}px` }} />
         <view
           className="SbContent"
           bindlayoutchange={(e: any) => {

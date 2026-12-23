@@ -28,7 +28,7 @@ import type {
 } from './xmpp';
 
 export interface SbMsg {
-  /** Message id, or the client id while it is being sent. */
+  /** Stable while it's on screen: the client id for one sent from here (also once it has its id), else the message id. */
   key: string;
   id?: string;
   author: SbUser;
@@ -462,10 +462,25 @@ function merge(list: SbMsg[], add: SbMsg[]): SbMsg[] {
   const byId = new Map<string, SbMsg>();
   const rest: SbMsg[] = [];
   for (const m of [...list, ...add]) {
-    if (m.id) byId.set(m.id, m);
+    // Same message again: it keeps its key, so its row isn't rebuilt (which would replay its entrance).
+    if (m.id) byId.set(m.id, { ...m, key: byId.get(m.id)?.key ?? m.key });
     else rest.push(m);
   }
   return [...byId.values(), ...rest].sort(msgCmp);
+}
+
+/**
+ * The message being sent that this one confirms. The answer to a send names it; the live
+ * copy usually arrives first and doesn't, so it's matched by what it says. With two alike on
+ * their way there's no telling which: those wait for their answers.
+ */
+function sentAs(list: SbMsg[], m: SbMsg, clientId: string | null | undefined): SbMsg | undefined {
+  if (clientId) return list.find((x) => !x.id && x.key === clientId);
+  if (!m.own || list.some((x) => x.id === m.id)) return undefined;
+  const like = list.filter(
+    (x) => !x.id && x.status === 'pending' && x.content.trim() === m.content.trim() && (x.reply?.id ?? null) === (m.reply?.id ?? null) && x.attachments.length === m.attachments.length
+  );
+  return like.length === 1 ? like[0] : undefined;
 }
 
 function addNotice(s: SbState, code: string, message: string): SbState {
@@ -685,14 +700,15 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       }
       return withChan(withUsers(typed, msgUsers(ev.message)), ch, (c) => {
         const known = c.messages.some((x) => x.id === m.id);
-        const kept = ev.client_id ? c.messages.filter((x) => x.key !== ev.client_id) : c.messages;
+        const mine = sentAs(c.messages, m, ev.client_id);
+        const kept = mine ? c.messages.filter((x) => x !== mine) : c.messages;
         const fresh = !known && !m.own && (s.active !== ch || s.hidden);
         const ping = fresh && pingsMe(s, ev.message);
         const unread = c.unread + (fresh ? 1 : 0);
         const mentions = (c.mentions ?? 0) + (ping ? 1 : 0);
-        const added = fresh ? { ...m, counted: true, ping } : m;
+        const added = fresh ? { ...m, counted: true, ping } : mine ? { ...m, key: mine.key } : m;
         // Looking at older messages (a jump): the live one would sit after a gap. It shows on "Jump to present".
-        const next = { ...c, messages: c.jumped && !ev.client_id ? kept : merge(kept, [added]), unread, mentions };
+        const next = { ...c, messages: c.jumped && !ev.client_id && !mine ? kept : merge(kept, [added]), unread, mentions };
         // Channels you aren't reading only keep their newest messages.
         return s.active === ch ? next : trimChan(next);
       });
@@ -702,7 +718,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
     case 'sb_message_updated': {
       // A change (edit, new thread, embeds…) to a message we have; never adds one.
       const w = ev.message;
-      return patchMsg(withUsers(s, msgUsers(w)), w.channel_id, w.id, (old) => ({ ...fromWire(w), counted: old.counted, ping: old.ping }));
+      return patchMsg(withUsers(s, msgUsers(w)), w.channel_id, w.id, (old) => ({ ...fromWire(w), key: old.key, counted: old.counted, ping: old.ping }));
     }
     case 'sb_message_deleted': {
       const c = s.chans[ev.channel_id];
@@ -803,7 +819,8 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
     }
     case 'error': {
       let n = s;
-      if (ev.client_id) n = patch(n, ev.client_id, { status: 'failed' });
+      // (Not one that already has its id: it was posted.)
+      if (ev.client_id && !Object.values(n.chans).some((c) => c.messages.some((m) => m.key === ev.client_id && m.id))) n = patch(n, ev.client_id, { status: 'failed' });
       if (ev.code === 'sb_history' && ev.room) {
         return withChan(n, ev.room, (c) => ({ ...c, loading: false, loaded: true, error: ev.message }));
       }

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { claimProps, type Claim, type GestureProps } from './gestures';
 import { viewImage, viewerReady } from './viewer';
-import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useStickToBottom, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useAppended, useSlow, useStickToBottom, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
 import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
 import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
 import { sizeLabel } from './sbmodel';
@@ -213,6 +213,7 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
   const react = ctx.canReact(m);
   const del = ctx.canRetract(m);
   const fresh = useRef(Date.now() - m.ts < FRESH_MS && !m.delayed).current;
+  const slow = useSlow(m.status === 'pending');
   const side = own ? 'own' : 'in';
   const att = m.retracted ? null : m.attachment;
   // A file's link is its body: show the file, not the link.
@@ -243,7 +244,7 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
       ) : null}
       {bubble ? (
         <view
-          className={`Bubble Bubble-${side} ${m.status === 'pending' ? 'Bubble-pending' : ''} ${m.status === 'failed' ? 'Bubble-failed' : ''} ${m.retracted ? 'XBubble-deleted' : ''} ${ctx.flash === m.key ? 'XBubble-flash' : ''} ${fresh ? mo(`enter-item-${side}`) : ''}`}
+          className={`Bubble Bubble-${side} ${slow ? 'Bubble-pending' : ''} ${m.status === 'failed' ? 'Bubble-failed' : ''} ${m.retracted ? 'XBubble-deleted' : ''} ${ctx.flash === m.key ? 'XBubble-flash' : ''} ${fresh ? mo(`enter-item-${side}`) : ''}`}
           style={corners}
         >
           {m.reply && !m.retracted ? (
@@ -1015,9 +1016,11 @@ export function Conversation(props: ConvoProps) {
     older();
   }, [id, messages.length, hist?.loading, hist?.complete, !!props.canOlder, conn, !!props.standby]);
   const last = messages[messages.length - 1];
+  const appended = useAppended();
   useEffect(() => {
+    const added = appended(id, messages.map((m) => m.key));
     if (!last) return;
-    if (stick.pinned() || last.own) stick.toBottom(true);
+    if (stick.pinned() || last.own) added ? stick.arrive() : stick.toBottom(true);
   }, [last?.key]);
   useEffect(() => stick.toBottom(false), [id]);
 
