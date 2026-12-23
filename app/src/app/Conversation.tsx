@@ -1000,7 +1000,7 @@ export function Conversation(props: ConvoProps) {
   // Stay at the bottom while reading there, through new messages and resizes.
   // Scrolling (or pulling) up to the top pages back in the archive, as the button does.
   const olderRef = useRef<() => void>(() => {});
-  const stick = useStickToBottom('timeline', () => olderRef.current());
+  const stick = useStickToBottom('timeline', () => olderRef.current(), messages[0]?.key ?? '', messages[messages.length - 1]?.key ?? '');
   const hist = props.history;
   const older = () => {
     if (props.standby || !props.canOlder || !props.onOlder || conn !== 'online' || !hist || hist.loading || hist.error) return;

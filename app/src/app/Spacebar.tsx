@@ -1708,7 +1708,7 @@ function SbConvo({
   // Follow new messages and resizes only while the reader is at the bottom.
   // Scrolling (or pulling) up to the top loads older messages, as the button does.
   const olderRef = useRef<() => void>(() => {});
-  const stick = useStickToBottom('sbtimeline', () => olderRef.current());
+  const stick = useStickToBottom('sbtimeline', () => olderRef.current(), msgs[0]?.key ?? '', lastKey);
   const older = () => {
     if (standby || !ch || ch.loading || ch.complete || ch.error || s.conn !== 'online') return;
     stick.holdPlace();
@@ -1820,19 +1820,18 @@ function SbConvo({
         id="sbtimeline"
         className="Timeline SbTimeline SwipeScroll"
         scroll-orientation="vertical"
+        {...stick.view}
         bindlayoutchange={(e: any) => {
           setViewH(heightOf(e));
           stick.view.bindlayoutchange(e);
         }}
-        bindscroll={stick.view.bindscroll}
         upper-threshold={8}
-        bindscrolltoupper={stick.view.bindscrolltoupper}
-        bindcontentsizechanged={stick.view.bindcontentsizechanged}
         bindtap={held ? () => hold(null) : undefined}
       >
         <view className={ease ? 'SbSpacer-ease' : ''} style={{ height: `${spacer}px` }} />
         <view
           className="SbContent"
+          {...stick.content}
           bindlayoutchange={(e: any) => {
             setContentH(heightOf(e));
             stick.content.bindlayoutchange(e);

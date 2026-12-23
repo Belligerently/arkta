@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
-import { createContext, useContext, useEffect, useRef, useState } from '@lynx-js/react';
+import { createContext, useContext, useEffect, useMainThreadRef, useRef, useState } from '@lynx-js/react';
+import type { MainThread } from '@lynx-js/types';
 import { iconSvg, type IconName } from './icons';
 import { useSheetDrag } from './gestures';
 import { glyphs, hue, initials, type Show } from './xmpp';
@@ -304,7 +305,68 @@ export function useAppended() {
   };
 }
 
-export function useStickToBottom(id: string, onNearTop?: () => void) {
+export function useStickToBottom(id: string, onNearTop: (() => void) | undefined, first: string, last: string) {
+  // Older messages go in above what's on screen, which pushes it down. Making up for it from here
+  // would come a few frames later, after the wrong messages had shown. So it's done on Lynx's main
+  // thread, in two steps: the list is shifted up by what was added as part of that same layout
+  // (Android can't scroll there yet: it doesn't know its new length), and the shift comes off in
+  // the frame where the scroll lands.
+  const box = useMainThreadRef<MainThread.Element | null>(null);
+  const list = useMainThreadRef<MainThread.Element | null>(null);
+  // `want`: where the scroll belongs. What it's short of that is the shift.
+  const seen = useMainThreadRef({ first: '', last: '', h: 0, top: 0, shift: 0, want: 0, until: 0 });
+  const setShift = (px: number) => {
+    'main thread';
+    seen.current.shift = px;
+    list.current?.setStyleProperties({ transform: `translateY(${-px}px)` });
+  };
+  const keepPlace = (e: any) => {
+    'main thread';
+    const s = seen.current;
+    const h = Number(e?.detail?.height ?? e?.params?.height ?? 0);
+    const grew = h - s.h;
+    const older = s.first !== '' && s.first !== first && s.last === last && grew > 0;
+    // Another chat now: nothing to make up for.
+    if (s.until && s.first !== first && s.last !== last) {
+      s.until = 1;
+      setShift(0);
+    }
+    s.first = first;
+    s.last = last;
+    s.h = h;
+    if (!older) return;
+    const running = s.until > 0;
+    s.want = s.top + s.shift + grew;
+    s.until = Date.now() + 400;
+    setShift(s.shift + grew);
+    if (running) return;
+    // (A plain inner function: a main-thread function can't pass itself on.)
+    const catchUp = () => {
+      if (Date.now() > s.until) {
+        s.until = 0;
+        // It never landed: better a jump than a list that stays shifted.
+        if (s.shift) setShift(0);
+        return;
+      }
+      if (s.shift) box.current?.invoke('scrollTo', { index: 0, offset: s.want, smooth: false }).catch(() => {});
+      requestAnimationFrame(catchUp);
+    };
+    // (Not on the very next frame: Android still refuses it there.)
+    requestAnimationFrame(() => requestAnimationFrame(catchUp));
+  };
+  const track = (e: any) => {
+    'main thread';
+    const s = seen.current;
+    const t = e?.detail?.scrollTop;
+    if (typeof t !== 'number') return;
+    const by = t - s.top;
+    s.top = t;
+    if (!s.until) return;
+    // It landed (or part of the way: the rest stays shifted).
+    if (s.shift && by > 0) setShift(s.want - t < 2 ? 0 : s.want - t);
+    // Android's own layout can still cut a scroll back to the old length, before it's drawn.
+    else if (!s.shift && by < -100) setShift(s.want - t);
+  };
   const viewH = useRef(0);
   const contentH = useRef(0);
   const atBottom = useRef(true);
@@ -396,6 +458,8 @@ export function useStickToBottom(id: string, onNearTop?: () => void) {
       hold.current = { top: top.current, h: contentH.current, until: Date.now() + 15000 };
     },
     view: {
+      'main-thread:ref': box,
+      'main-thread:bindscroll': track,
       bindlayoutchange: (e: any) => {
         viewH.current = layoutHeight(e);
         if (pinned() && !gliding(false)) toBottom(false);
@@ -421,6 +485,8 @@ export function useStickToBottom(id: string, onNearTop?: () => void) {
       },
     },
     content: {
+      'main-thread:ref': list,
+      'main-thread:bindlayoutchange': keepPlace,
       bindlayoutchange: (e: any) => {
         const h = layoutHeight(e);
         if (h === contentH.current) return;
@@ -434,6 +500,8 @@ export function useStickToBottom(id: string, onNearTop?: () => void) {
         if (held && Date.now() < held.until && h > held.h) {
           // Older messages arrived above: keep what was on screen in place.
           hold.current = null;
+          // Phones: `keepPlace` has it, and a second scroll could pull back a moving finger.
+          if (IS_MOBILE) return;
           // From where the reader is now (a fling may have carried on since the request).
           const offset = top.current + (h - held.h);
           top.current = offset;
