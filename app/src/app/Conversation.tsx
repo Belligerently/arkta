@@ -566,7 +566,8 @@ export function Composer({
           bindfocus={() => setFocus(true)}
           bindblur={() => setFocus(false)}
         />
-        <view className={`SendBtn ${live ? 'SendBtn-live' : ''}`} bindtap={send}>
+        {/* `ignore-focus`: a tap here leaves the field focused, so a phone's keyboard stays up. */}
+        <view className={`SendBtn ${live ? 'SendBtn-live' : ''}`} bindtap={send} ignore-focus>
           <Icon name="send" color={live ? p.onAccent : p.text3} size={14} stroke={2.2} />
         </view>
       </view>

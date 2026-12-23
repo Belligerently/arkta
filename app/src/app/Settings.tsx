@@ -241,7 +241,8 @@ export function SettingsSheet({
   const [page, setPage] = useState<SettingsPage>(initialPage);
   // Phones: the page list first, then one page with a back button.
   const compact = isCompact();
-  const [navShown, setNavShown] = useState(true);
+  // Phones start at the list of pages, unless a certain page was asked for.
+  const [navShown, setNavShown] = useState(initialPage === 'appearance');
   const index = PAGES.findIndex((x) => x.id === page);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...settings, [k]: v });
 

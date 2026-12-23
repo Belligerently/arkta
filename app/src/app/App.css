@@ -798,11 +798,14 @@
 .MenuText { color: var(--text); font-size: 13px; margin-left: 9px; }
 .MenuText-hover { color: var(--menu-hover-text); }
 
-.Toasts { position: absolute; right: 16px; bottom: 80px; display: flex; flex-direction: column; width: 320px; }
+.Toasts { position: absolute; left: 14px; right: 14px; bottom: 80px; display: flex; flex-direction: column; align-items: center; }
 .Toast {
   display: flex;
+  flex-shrink: 0;
   flex-direction: row;
-  align-items: flex-start;
+  align-items: center;
+  width: 340px;
+  max-width: 100%;
   margin-top: 8px;
   padding: 11px 13px;
   border-radius: var(--r-card);
@@ -1041,9 +1044,9 @@
 .SbEmbedFieldName { color: var(--text); font-size: 12px; font-weight: 650; }
 .SbEmbedNote { color: var(--text-3); font-size: 11px; font-style: italic; margin-top: 6px; }
 .SbEmbedFoot { color: var(--text-3); font-size: 10.5px; margin-top: 7px; }
-.SbPoll { display: flex; flex-direction: column; align-self: flex-start; width: 340px; margin-top: 5px; padding: 11px 12px; border-radius: var(--r-card); background-color: var(--sunken); }
+.SbPoll { display: flex; flex-direction: column; align-self: flex-start; width: 100%; max-width: 340px; margin-top: 5px; padding: 11px 12px; border-radius: var(--r-card); background-color: var(--sunken); }
 .SbPollQ { color: var(--text); font-size: 13.5px; font-weight: 700; margin-bottom: 4px; }
-.SbPollA { display: flex; height: 32px; align-items: center; margin-top: 5px; padding: 0px 11px; border-radius: var(--r-field); background-color: var(--canvas); border-width: 1px; border-style: solid; border-color: var(--line); }
+.SbPollA { display: flex; min-height: 32px; align-items: center; margin-top: 5px; padding: 6px 11px; border-radius: var(--r-field); background-color: var(--canvas); border-width: 1px; border-style: solid; border-color: var(--line); }
 .SbPollAText { color: var(--text); font-size: 13px; }
 .SbSticker { display: flex; flex-direction: row; align-items: center; align-self: flex-start; height: 28px; margin-top: 5px; padding: 0px 10px; border-radius: 14px; background-color: var(--sunken); }
 .SbStickerText { color: var(--text-2); font-size: 12px; margin-left: 6px; }
@@ -1067,7 +1070,7 @@
 .SbProfileScroll { flex-shrink: 1; min-height: 0px; }
 .SbProfileInner { position: relative; display: flex; flex-direction: column; }
 .SbProfileBody { display: flex; flex-direction: column; padding: 54px 20px 18px 20px; }
-.SbProfileName { color: var(--text); font-size: 19px; font-weight: 750; letter-spacing: -0.3px; }
+.SbProfileName { flex-shrink: 1; color: var(--text); font-size: 19px; font-weight: 750; letter-spacing: -0.3px; }
 .SbProfileUser { color: var(--text-2); font-size: 12.5px; margin-top: 2px; }
 .SbProfileErr { color: var(--danger); font-size: 12px; line-height: 17px; margin-top: 12px; }
 .SbProfileLoading { justify-content: flex-start; }
@@ -1113,7 +1116,10 @@
 /* ---- Spacebar: member rows with presence rings and custom statuses */
 .SbMember { height: 44px; }
 .SbMemberText { display: flex; flex-direction: column; flex: 1; margin-left: 10px; }
-.SbMemberName { font-size: 13px; font-weight: 550; }
+.SbMemberName { flex-shrink: 1; font-size: 13px; font-weight: 550; }
+.SbNameRow { display: flex; flex-direction: row; align-items: center; }
+.SbBot { display: flex; flex-shrink: 0; align-items: center; justify-content: center; height: 15px; margin-left: 5px; padding: 0px 4px; border-radius: 4px; background-color: var(--signal); }
+.SbBotText { color: var(--on-signal); font-size: 9.5px; line-height: 13px; font-weight: 700; letter-spacing: 0.3px; }
 .SbMemberNote { color: var(--text-2); font-size: 11.5px; margin-top: 1px; }
 .SbMemberHead { display: flex; flex-direction: row; align-items: center; margin: 8px 10px 4px 10px; cursor: pointer; }
 .SbMemberLabel { flex: 1; margin: 0px; font-size: 10.5px; letter-spacing: 0.4px; }
@@ -1160,15 +1166,15 @@
 .SbFile-link { cursor: pointer; }
 .SbFile-hover { border-color: var(--line-strong); }
 .SbPollHead { display: flex; flex-direction: row; align-items: center; }
-.SbPollQ-head { margin-left: 7px; margin-bottom: 0px; }
+.SbPollQ-head { flex: 1; margin-left: 7px; margin-bottom: 0px; }
 .SbPollA { position: relative; flex-direction: row; overflow: hidden; }
 .SbPollA-live { cursor: pointer; }
 .SbPollA-me { border-color: var(--signal); }
 .SbPollBar { position: absolute; left: 0px; top: 0px; bottom: 0px; background-color: var(--signal-tint); }
-.SbPollTick { display: flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 8px; border-radius: 8px; border-width: 1.5px; border-style: solid; border-color: var(--line-strong); }
+.SbPollTick { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 8px; border-radius: 8px; border-width: 1.5px; border-style: solid; border-color: var(--line-strong); }
 .SbPollTick-on { background-color: var(--signal); border-color: var(--signal); }
 .SbPollAText { flex: 1; }
-.SbPollCount { color: var(--text-2); font-size: 11px; font-family: Menlo; }
+.SbPollCount { flex-shrink: 0; margin-left: 8px; color: var(--text-2); font-size: 11px; font-family: Menlo; }
 .SbThreadChip { display: flex; flex-direction: row; align-items: center; align-self: flex-start; height: 30px; margin-top: 6px; padding: 0px 12px; border-radius: var(--r-field); background-color: var(--sunken); border-width: 1px; border-style: solid; border-color: var(--line); cursor: pointer; }
 .SbThreadName { color: var(--text); font-size: 12.5px; font-weight: 700; margin-left: 7px; max-width: 260px; }
 .SbThreadOpen { color: var(--signal); font-size: 11.5px; margin-left: 10px; }
@@ -1303,10 +1309,8 @@
    ============================================================ */
 .PhoneStage { display: flex; flex-direction: row; justify-content: center; width: 100%; height: 100%; background-color: #000000; }
 .Main-compact { margin: 0px; border-radius: 0px; border-width: 0px; box-shadow: none; }
-.MainHidden { position: absolute; left: 0px; right: 0px; bottom: 0px; height: 0px; }
 .Members-full { left: 0px; width: 100%; box-shadow: none; border-left-width: 0px; }
 .Sheet { max-width: 94%; }
-.Toasts { max-width: 90%; }
 .WelcomeFacts { max-width: 92%; }
 .SbProfile { max-width: 94%; }
 .SbProfileBanner { max-width: 100%; }

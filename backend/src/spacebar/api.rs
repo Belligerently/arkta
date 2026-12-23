@@ -770,6 +770,8 @@ pub fn user_from(v: &Value) -> Option<SbUser> {
         display_name: s(v, "global_name"),
         avatar: s(v, "avatar").filter(|h| is_hash(h)),
         discriminator: s(v, "discriminator").filter(|d| d.len() <= 4 && d.bytes().all(|b| b.is_ascii_digit()) && d.bytes().any(|b| b != b'0')),
+        // Some places leave `bot` out but keep the flags (1 << 16: verified bot).
+        bot: v.get("bot").and_then(Value::as_bool).unwrap_or(false) || v.get("public_flags").and_then(Value::as_u64).is_some_and(|f| f & (1 << 16) != 0),
         id,
     })
 }
@@ -1051,7 +1053,8 @@ pub fn snowflake_ms(id: &str) -> u64 {
 pub fn message_from(v: &Value, me: Option<&str>) -> Option<SbMessage> {
     let id = s(v, "id")?;
     let channel_id = s(v, "channel_id")?;
-    let author = v.get("author").and_then(user_from)?;
+    let mut author = v.get("author").and_then(user_from)?;
+    author.bot |= s(v, "webhook_id").is_some();
     let timestamp = v
         .get("timestamp")
         .and_then(Value::as_str)
@@ -1441,6 +1444,19 @@ mod tests {
         let m = mention_list(&list, Some("2"));
         assert_eq!((m.len(), m[0].channel_id.as_str()), (1, "7"));
         assert!(mention_list(&json!({"message": "x"}), None).is_empty());
+    }
+
+    #[test]
+    fn bots_and_webhooks_are_marked() {
+        let bot = |v: Value| user_from(&v).unwrap().bot;
+        assert!(bot(json!({"id": "1", "username": "ci", "bot": true})));
+        assert!(bot(json!({"id": "1", "username": "ci", "public_flags": 1 << 16})));
+        assert!(!bot(json!({"id": "1", "username": "ana", "bot": false, "public_flags": 64})));
+        let msg = |hook: Value| json!({"id": "5", "channel_id": "7", "author": {"id": "1", "username": "a"}, "content": "x", "webhook_id": hook});
+        assert!(message_from(&msg(json!("9")), None).unwrap().author.bot);
+        let plain = message_from(&msg(Value::Null), None).unwrap().author;
+        assert!(!plain.bot);
+        assert!(serde_json::to_value(&plain).unwrap().get("bot").is_none());
     }
 
     #[test]

@@ -330,7 +330,7 @@ variable is set.
 ## Tests
 
 ```bash
-cd backend && cargo test          # 107 tests: OMEMO (two parties through published bundles and real stanzas, tampering, trust, own devices, sealed keys), IPC contract, encrypted history, streamed uploads, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
+cd backend && cargo test          # 108 tests: OMEMO (two parties through published bundles and real stanzas, tampering, trust, own devices, sealed keys), IPC contract, encrypted history, streamed uploads, link-preview addresses, uploads/reactions/deletion/moderation stanzas, saved history, MUC/bookmarks, disco, invites, images, Keychain naming,
                                   #   Spacebar discovery/sign-in/message/member parsing and a mock-instance session test
 cd app && npm test                # 148 tests: OMEMO marks and header wording, markdown, inbox, timestamps, both reducers, reactions/deletion/attachments/cached history, Spacebar search/emoji/overwrites, address parsing, join problems, Spacebar grouping/mentions,
                                   #   Spacebar permissions (hidden channels, read-only channels, owner/admin/timeout), roles, member grouping and presence,

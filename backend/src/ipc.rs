@@ -723,6 +723,9 @@ pub struct SbUser {
     pub avatar: Option<String>,
     /// The four digits after `#` ("1234"); None when the instance has none ("0").
     pub discriminator: Option<String>,
+    /// A bot account, or a webhook's message.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]

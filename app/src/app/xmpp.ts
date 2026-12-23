@@ -145,6 +145,8 @@ export interface SbUser {
   avatar?: string | null;
   /** "1234"; null (or "0") when the instance has none. */
   discriminator?: string | null;
+  /** A bot account, or a webhook's message (absent: a person, as far as is known). */
+  bot?: boolean;
 }
 
 /** 1 friend, 2 blocked, 3 incoming request, 4 outgoing request. */

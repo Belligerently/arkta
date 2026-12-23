@@ -279,7 +279,7 @@ export function App() {
         setTimeout(() => {
           updateCall('app:checkUpdate').then((a) => {
             if (!a.ok || !a.available) return;
-            const n = { t: 'notice' as const, code: 'update', message: `Arkta ${a.version} is available. Settings › About to update.` };
+            const n = { t: 'notice' as const, code: 'update', message: `Arkta ${a.version} is available. Tap to update.` };
             if (settingsRef.current.platform === 'spacebar') sbDispatch(n);
             else dispatch(n);
           });
@@ -316,6 +316,7 @@ export function App() {
         });
         if (sbPv) sbDispatch({ t: 'replace', state: previewSbState(pv) });
         if (pv.includes('sbmenu')) setSbMenu(true);
+        if (pv.includes('updnotice')) setTimeout(() => (sbPv ? sbDispatch : dispatch)({ t: 'notice', code: 'update', message: 'Arkta 0.4.0-alpha is available. Tap to update.' }), 3000);
         if (pv.includes('sbthreadshut')) setCollapsed(['t:31']);
         if (pv.includes('settings')) setSettingsOpen(pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : pv.includes('about') ? 'about' : 'appearance');
         if (pv.includes('saved')) setSaved({ jid: 'mara@arkta.example', server: '', remember: true }, false);
@@ -357,6 +358,7 @@ export function App() {
     dispatch({ t: 'closing', id });
     setTimeout(() => dispatch({ t: 'dismiss', id }), MOTION.fast);
   }, []);
+  const openUpdate = useCallback(() => setSettingsOpen('about'), []);
   const closeSbNotice = useCallback((id: number) => {
     sbDispatch({ t: 'closing', id });
     setTimeout(() => sbDispatch({ t: 'dismiss', id }), MOTION.fast);
@@ -1089,6 +1091,7 @@ export function App() {
             })
           }
           onDismiss={closeSbNotice}
+          onUpdate={openUpdate}
           collapsed={collapsed}
           onToggleCollapsed={toggleCollapsed}
         />
@@ -1229,9 +1232,7 @@ export function App() {
         />
         )}
         {compact && !s.active ? (
-          <view className="MainHidden">
-            <Toasts notices={s.notices} onDismiss={closeNotice} />
-          </view>
+          <Toasts notices={s.notices} onDismiss={closeNotice} onUpdate={openUpdate} />
         ) : null}
         {compact && !active ? null : (
         <view
@@ -1362,7 +1363,7 @@ export function App() {
               </view>
             </view>
           )}
-          {standby ? null : <Toasts notices={s.notices} onDismiss={closeNotice} />}
+          {standby ? null : <Toasts notices={s.notices} onDismiss={closeNotice} onUpdate={openUpdate} />}
         </view>
         )}
         {accountP.mounted ? (

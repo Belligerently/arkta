@@ -441,9 +441,10 @@ function withUsers(s: SbState, list: (SbUser | null | undefined)[]): SbState {
   for (const u of list) {
     if (!u) continue;
     const old = (users ?? s.users)[u.id];
-    if (old && old.username === u.username && old.display_name === u.display_name && old.avatar === u.avatar) continue;
+    if (old && old.username === u.username && old.display_name === u.display_name && old.avatar === u.avatar && (old.bot || !u.bot)) continue;
     users = users ?? { ...s.users };
-    users[u.id] = u;
+    // Some payloads leave the bot flag out; an account doesn't stop being a bot.
+    users[u.id] = old?.bot && !u.bot ? { ...u, bot: true } : u;
   }
   return users ? { ...s, users } : s;
 }

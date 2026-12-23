@@ -443,11 +443,18 @@ export function AccountMenu({
   );
 }
 
-function Toast({ n, onDismiss }: { n: Notice; onDismiss: () => void }) {
+function Toast({ n, onDismiss, onUpdate }: { n: Notice; onDismiss: () => void; onUpdate?: () => void }) {
   const p = usePalette();
+  const update = n.code === 'update';
+  const calm = update || n.code === 'info';
   return (
-    <view className={`Toast ${n.closing ? mo('exit-drop') : mo('enter-drop')}`} bindtap={onDismiss}>
-      <Icon name={n.code === 'info' ? 'info' : 'alert'} color={n.code === 'info' ? p.text2 : p.danger} size={15} />
+    <view className={`Toast ${n.closing ? mo('exit-drop') : mo('enter-drop')}`}
+      bindtap={() => {
+        onDismiss();
+        if (update) onUpdate?.();
+      }}
+    >
+      <Icon name={update ? 'download' : calm ? 'info' : 'alert'} color={update ? p.accent : calm ? p.text2 : p.danger} size={15} />
       <view className="ToastBody">
         <text className="ToastTitle">{TITLES[n.code] ?? 'Something went wrong'}</text>
         <text className="ToastText">{n.message}</text>
@@ -456,12 +463,12 @@ function Toast({ n, onDismiss }: { n: Notice; onDismiss: () => void }) {
   );
 }
 
-export function Toasts({ notices, onDismiss }: { notices: Notice[]; onDismiss: (id: number) => void }) {
+export function Toasts({ notices, onDismiss, onUpdate }: { notices: Notice[]; onDismiss: (id: number) => void; /** Tapping "Update available" opens the update page. */ onUpdate?: () => void }) {
   if (notices.length === 0) return null;
   return (
     <view className="Toasts">
       {notices.map((n) => (
-        <Toast key={n.id} n={n} onDismiss={() => onDismiss(n.id)} />
+        <Toast key={n.id} n={n} onDismiss={() => onDismiss(n.id)} onUpdate={onUpdate} />
       ))}
     </view>
   );
@@ -469,6 +476,7 @@ export function Toasts({ notices, onDismiss }: { notices: Notice[]; onDismiss: (
 
 const TITLES: Record<string, string> = {
   info: 'About encryption',
+  update: 'Update available',
   auth: 'Authentication failed',
   tls: 'Secure connection failed',
   network: 'Network problem',

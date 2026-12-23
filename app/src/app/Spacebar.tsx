@@ -1189,6 +1189,16 @@ function SysLine({ m, name, onProfile }: { m: SbMsg; name: string; onProfile: ()
   );
 }
 
+/** Marks bots (and webhooks) beside their name. */
+function BotTag({ s, u }: { s: SbState; u: SbUser | null | undefined }) {
+  if (!u || !(u.bot || s.users[u.id]?.bot)) return null;
+  return (
+    <view className="SbBot" accessibility-element accessibility-label="Bot">
+      <text className="SbBotText">BOT</text>
+    </view>
+  );
+}
+
 function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUser; msgs: SbMsg[]; onProfile: (userId: string) => void }) {
   const p = usePalette();
   const { s, guild } = ctx;
@@ -1212,6 +1222,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
           <text className="SbReplyName" style={replyColor ? { color: replyColor } : undefined} catchtap={reply.author ? () => onProfile(reply.author!.id) : undefined}>
             {replyName ?? 'Original message was deleted'}
           </text>
+          <BotTag s={s} u={reply.author} />
           {reply.author ? (
             <text className="SbReplyText L1" text-maxline="1">
               {reply.content ? ctx.render(reply.content) : 'Click to see attachment'}
@@ -1228,6 +1239,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
             <text className="SbAuthor L1" style={{ color: color ?? p.text }} text-maxline="1" bindtap={() => onProfile(author.id)}>
               {name}
             </text>
+            <BotTag s={s} u={author} />
             <text className="SbTime">{timeLabel(first.ts)}</text>
           </view>
           {msgs.map((m) => (
@@ -2028,9 +2040,12 @@ function MemberRow({ s, guild, e, index, onTap }: { s: SbState; guild: SbGuild; 
     >
       <Avatar id={uid} label={name} src={s.images[`u:${uid}`]} size={34} show={showOf(e.status)} halo />
       <view className="SbMemberText">
-        <text className="SbMemberName L1" style={{ color: color ?? p.text }} text-maxline="1">
-          {name}
-        </text>
+        <view className="SbNameRow">
+          <text className="SbMemberName L1" style={{ color: color ?? p.text }} text-maxline="1">
+            {name}
+          </text>
+          <BotTag s={s} u={e.member.user} />
+        </view>
         {note ? (
           <text className="SbMemberNote L1" text-maxline="1">
             {note}
@@ -2216,9 +2231,12 @@ function ProfileCard({
           <Avatar id={cur.userId} label={name} src={s.images[`u:${cur.userId}`]} size={80} show={showOf(status)} halo />
         </view>
         <view className="SbProfileBody">
-          <text className="SbProfileName" text-maxline="2">
-            {name}
-          </text>
+          <view className="SbNameRow">
+            <text className="SbProfileName" text-maxline="2">
+              {name}
+            </text>
+            <BotTag s={s} u={u} />
+          </view>
           <text className="SbProfileUser L1" text-maxline="1">
             {u ? userTag(u) : cur.userId}
             {d?.pronouns ? ` · ${d.pronouns}` : ''}
@@ -2784,6 +2802,7 @@ export function SbShell({
   onSignOut,
   onE2eeInfo,
   onDismiss,
+  onUpdate,
   collapsed,
   onToggleCollapsed,
   backRef,
@@ -2819,6 +2838,7 @@ export function SbShell({
   onSignOut: () => void;
   onE2eeInfo: () => void;
   onDismiss: (id: number) => void;
+  onUpdate: () => void;
 }) {
   const sideW = Math.round(Math.min(260, Math.max(200, width * 0.2)));
   const viewGuild = s.view === HOME ? undefined : s.guilds.find((g) => g.id === s.view);
@@ -3157,9 +3177,7 @@ export function SbShell({
         );
       })()}
       {compact && !mainShown ? (
-        <view className="MainHidden">
-          <Toasts notices={s.notices} onDismiss={onDismiss} />
-        </view>
+        <Toasts notices={s.notices} onDismiss={onDismiss} onUpdate={onUpdate} />
       ) : null}
       {compact && !mainShown && !standby ? null : (
       <view
@@ -3237,7 +3255,7 @@ export function SbShell({
             )
           ) : null}
         </view>
-        {standby ? null : <Toasts notices={s.notices} onDismiss={onDismiss} />}
+        {standby ? null : <Toasts notices={s.notices} onDismiss={onDismiss} onUpdate={onUpdate} />}
       </view>
       )}
       {inboxP.mounted ? (

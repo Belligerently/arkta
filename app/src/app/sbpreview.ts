@@ -27,7 +27,7 @@ export function previewSbState(which: string): SbState {
   const priya = user('102', 'priya', 'Priya', '0042');
   const jun = user('103', 'jun', 'Jun Park', '7310');
   const ana = user('104', 'ana', 'Ana', '2001');
-  const bot = user('105', 'ci-bot', 'CI', '0001');
+  const bot = { ...user('105', 'ci-bot', 'CI', '0001'), bot: true };
   const rory = user('106', 'rory', '🔥 Rory', '5150');
   const sam = user('107', 'sam', 'Sam', '9001');
   const spam = user('108', 'deals4u', 'Deals', '6666');
@@ -124,11 +124,11 @@ export function previewSbState(which: string): SbState {
     m(theo, "On it. I'll post in <#33> if anything breaks.", 31, { edited: true }),
     m(theo, '', 30, {
       poll: {
-        question: 'Meetup in May: which day?',
+        question: which.includes('sblongpoll') ? 'Which of these long weekends in May works best for everyone who said they want to come to the meetup?' : 'Meetup in May: which day?',
         answers: [
           { id: '1', text: 'Saturday 10th', count: 3, me: true },
           { id: '2', text: 'Sunday 11th', count: 1, me: false },
-          { id: '3', text: "Can't make it", count: 0, me: false },
+          { id: '3', text: which.includes('sblongpoll') ? "Can't make either of those, but I could do the weekend after if others can" : "Can't make it", count: 0, me: false },
         ],
         multi: false,
       },
