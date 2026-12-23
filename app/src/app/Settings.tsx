@@ -3,8 +3,12 @@
 
 import { useEffect, useState } from '@lynx-js/react';
 import type { IconName } from './icons';
-import { Avatar, Btn, Checkbox, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
-import { knownUpdate, onGlobal, updateCall, type ConnState, type SbUser, type Settings, type UpdateAnswer } from './xmpp';
+import { Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
+import { hideKeyboard } from './gestures';
+import { SbAccountPage, type SbAccountProps } from './SbAccount';
+import { TermsText } from './Terms';
+import { sizeLabel } from './sbmodel';
+import { knownUpdate, onGlobal, updateCall, type ConnState, type Settings, type UpdateAnswer } from './xmpp';
 
 export type SettingsPage = 'appearance' | 'account' | 'privacy' | 'about';
 
@@ -14,6 +18,40 @@ const PAGES: { id: SettingsPage; label: string; icon: IconName }[] = [
   { id: 'privacy', label: 'Privacy & security', icon: 'shield' },
   { id: 'about', label: 'About', icon: 'info' },
 ];
+
+/** What the search finds: a setting, other words for it, and its page. */
+const INDEX: { label: string; words: string; page: SettingsPage }[] = [
+  { label: 'Style', words: 'theme look material you colour color arkta', page: 'appearance' },
+  { label: 'Light or dark', words: 'mode night auto theme', page: 'appearance' },
+  { label: 'Motion', words: 'animation reduced accessibility', page: 'appearance' },
+  { label: 'Notifications', words: 'alerts sound mute pings', page: 'appearance' },
+  { label: 'XMPP history', words: 'messages saved delete keep storage', page: 'appearance' },
+  { label: 'Spacebar on this device', words: 'cache storage offline clear space keep', page: 'appearance' },
+  { label: 'XMPP picture', words: 'avatar photo profile pfp', page: 'account' },
+  { label: 'Saved password', words: 'forget keychain remember xmpp', page: 'account' },
+  { label: 'Username and tag', words: 'name discriminator rename spacebar', page: 'account' },
+  { label: 'Email', words: 'mail address spacebar', page: 'account' },
+  { label: 'Password', words: 'change spacebar security', page: 'account' },
+  { label: 'Two-factor authentication', words: '2fa mfa totp authenticator code backup codes security', page: 'account' },
+  { label: 'Security keys', words: 'passkey webauthn yubikey', page: 'account' },
+  { label: 'Switch account', words: 'accounts add another multiple', page: 'account' },
+  { label: 'Sign out', words: 'log out logout leave', page: 'account' },
+  { label: 'Disable or delete account', words: 'close remove', page: 'account' },
+  { label: 'Link previews', words: 'embeds pictures ip privacy sites', page: 'privacy' },
+  { label: 'Encryption', words: 'omemo e2ee end-to-end keys fingerprint tls', page: 'privacy' },
+  ...(IS_MOBILE ? [{ label: 'Updates', words: 'version new release download', page: 'about' as const }] : []),
+  { label: 'Terms', words: 'tos licence license gpl legal warranty', page: 'about' },
+  { label: 'About Arkta', words: 'version backend', page: 'about' },
+];
+
+/** Every word typed has to match; names count before other words. */
+export function findSettings(query: string) {
+  const q = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!q.length) return [];
+  const inAll = (t: string) => q.every((w) => t.toLowerCase().includes(w));
+  const byName = INDEX.filter((x) => inAll(x.label));
+  return [...byName, ...INDEX.filter((x) => !byName.includes(x) && inAll(`${x.label} ${x.words}`))];
+}
 
 /** Height of one nav row including its gap; the highlight moves in these steps. */
 const NAV_STEP = 38;
@@ -191,6 +229,7 @@ function Fact({ label, value, warn }: { label: string; value: string; warn?: boo
 export function SettingsSheet({
   exiting,
   initialPage = 'appearance',
+  onList,
   settings,
   mode,
   onChange,
@@ -206,6 +245,8 @@ export function SettingsSheet({
   sb,
   xmppSignedIn,
   onClearHistory,
+  cacheBytes,
+  onCache,
 }: {
   exiting: boolean;
   initialPage?: SettingsPage;
@@ -226,16 +267,13 @@ export function SettingsSheet({
   passwordSaved: boolean;
   onForgetPassword: () => void;
   /** The Spacebar session, when signed in. */
-  sb: {
-    user: SbUser | null;
-    avatar?: string | null;
-    instance: string;
-    conn: ConnState;
-    tokenSaved: boolean;
-    onForget: () => void;
-    onSignOut: () => void;
-  } | null;
+  sb: SbAccountProps | null;
+  /** What is kept of Spacebar here, in bytes (null: not known yet), and deleting it. */
+  cacheBytes: number | null;
+  onCache: (clear: boolean) => void;
   xmppSignedIn: boolean;
+  /** Phones: whether the list of pages shows. */
+  onList: (list: boolean) => void;
 }) {
   const p = usePalette();
   const [page, setPage] = useState<SettingsPage>(initialPage);
@@ -245,9 +283,14 @@ export function SettingsSheet({
   const [navShown, setNavShown] = useState(initialPage === 'appearance');
   const index = PAGES.findIndex((x) => x.id === page);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...settings, [k]: v });
+  useEffect(() => onCache(false), []);
+  useEffect(() => onList(navShown), [navShown]);
+  // Find a setting by its name or what it is about.
+  const [query, setQuery] = useState('');
+  const hits = findSettings(query);
 
   return (
-    <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
+    <Scrim exiting={exiting} onClose={onClose}>
       <view className={`Settings ${compact ? 'Settings-full' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
         {compact && !navShown ? null : (
         <view className={`SetNav ${compact ? 'SetNav-full' : ''}`}>
@@ -259,6 +302,20 @@ export function SettingsSheet({
           ) : (
             <text className="SetNavTitle">Settings</text>
           )}
+          <view className="SetSearch">
+            <Field id="set-search" icon="search" quiet placeholder="Search settings" onInput={setQuery} onConfirm={() => hits[0] && (setPage(hits[0].page), setNavShown(false))} />
+          </view>
+          {query.trim() ? (
+            <scroll-view className="SetHits" scroll-orientation="vertical">
+              {hits.map((h) => (
+                <view key={h.label} className="SetHit" bindtap={() => (hideKeyboard('set-search'), setPage(h.page), setNavShown(false))}>
+                  <text className="SetHitText">{h.label}</text>
+                  <text className="SetHitPage">{PAGES.find((x) => x.id === h.page)!.label}</text>
+                </view>
+              ))}
+              {hits.length ? null : <text className="SetHitNone">No setting matches.</text>}
+            </scroll-view>
+          ) : (
           <view className="SetNavList">
             {compact ? null : <view className="SetNavThumb" style={{ transform: `translateY(${index * NAV_STEP}px)` }} />}
             {PAGES.map((x) => (
@@ -274,6 +331,7 @@ export function SettingsSheet({
               />
             ))}
           </view>
+          )}
         </view>
         )}
 
@@ -358,11 +416,30 @@ export function SettingsSheet({
                     ]}
                   />
                   <text className="SetHint">
-                    Keeps the last 500 messages of each XMPP conversation between sessions, encrypted, in files only {IS_MOBILE ? 'Arkta' : 'your user account'} can read. The key is kept in the {VAULT_SHORT}. Choosing Don't keep stops saving but leaves what's already saved: delete it below. Spacebar history always comes from the server.
+                    Keeps the last 500 messages of each XMPP conversation between sessions, encrypted, in files only {IS_MOBILE ? 'Arkta' : 'your user account'} can read. The key is kept in the {VAULT_SHORT}. Choosing Don't keep stops saving but leaves what's already saved: delete it below.
                   </text>
                   {onClearHistory ? (
                     <view className="SetRow">
                       <Btn label="Delete saved history" kind="danger" onTap={onClearHistory} />
+                    </view>
+                  ) : null}
+
+                  <text className="SetLabel">Spacebar on {DEVICE}</text>
+                  <Tabs
+                    value={settings.cache ?? 'keep'}
+                    onChange={(v) => set('cache', v)}
+                    options={[
+                      { value: 'keep', label: 'Keep' },
+                      { value: 'off', label: "Don't keep" },
+                    ]}
+                  />
+                  <text className="SetHint">
+                    Keeps your servers, the newest messages of channels you opened and pictures, so they show at once and load less. Encrypted; only for accounts that stay signed in. At most 200 MB per account, and what you haven't seen for 30 days goes. Signing out or choosing Don't keep deletes it.
+                  </text>
+                  {(settings.cache ?? 'keep') === 'keep' ? (
+                    <view className="SetRow SetCache">
+                      <text className="SetCacheText">{cacheBytes === null ? '' : cacheBytes ? `Using ${sizeLabel(cacheBytes)}` : 'Nothing kept yet'}</text>
+                      {cacheBytes ? <Btn label="Clear" kind="secondary" onTap={() => onCache(true)} /> : null}
                     </view>
                   ) : null}
                 </>
@@ -410,31 +487,7 @@ export function SettingsSheet({
 
                   <text className="SetLabel">Spacebar</text>
                   {sb ? (
-                    <>
-                      <view className="SetAccount">
-                        <Avatar id={sb.user?.id ?? '?'} label={sb.user?.display_name || sb.user?.username} src={sb.avatar} size={56} />
-                        <view className="SetAccountInfo">
-                          <text className="SetAccountName">{sb.user?.display_name || sb.user?.username || 'Spacebar'}</text>
-                          <text className="SetAccountJid">{sb.user ? `${sb.user.username} on ${sb.instance}` : sb.instance}</text>
-                          <text className="SetAccountState">{sb.conn === 'online' ? 'online' : sb.conn}</text>
-                        </view>
-                      </view>
-                      <view className="SetPwRow">
-                        <view className="SetPwIcon" style={sb.tokenSaved ? { backgroundColor: tint(p.ok) } : undefined}>
-                          <Icon name="key" color={sb.tokenSaved ? p.ok : p.text2} size={15} />
-                        </view>
-                        <text className="SetPwText">
-                          {sb.tokenSaved
-                            ? `Sign-in token saved in your ${VAULT} (not your password). Arkta signs in with it when it opens.`
-                            : 'Nothing saved. You type your password each time Arkta opens.'}
-                        </text>
-                        {sb.tokenSaved ? <Btn label="Forget" kind="secondary" onTap={sb.onForget} /> : null}
-                      </view>
-                      <view className="SetActions">
-                        <Btn label="Sign out of Spacebar" kind="danger" icon="logout" onTap={sb.onSignOut} />
-                      </view>
-                      <text className="SetHint">Signing out ends the session on the instance and removes the saved token.</text>
-                    </>
+                    <SbAccountPage {...sb} />
                   ) : (
                     <text className="SetHint">Not signed in. Switch to Spacebar from the profile menu to sign in.</text>
                   )}
@@ -464,8 +517,9 @@ export function SettingsSheet({
                     <Fact label="E2EE" value="none: Spacebar has no end-to-end encryption" warn />
                     <Fact
                       label="SAVED"
-                      value={sb?.tokenSaved ? `the instance's sign-in token, in your ${VAULT}; never the password` : 'nothing; the password is used once and dropped'}
+                      value={sb?.saved?.remember ? `the instance's sign-in token, in your ${VAULT}; never the password` : 'nothing; the password is used once and dropped'}
                     />
+                    <Fact label="KEPT" value={(settings.cache ?? 'keep') === 'keep' ? `servers, newest messages and pictures, encrypted on ${DEVICE} (AES-256-GCM); gone when you sign out` : 'nothing'} />
                   </view>
                   <text className="SetLabel">Spacebar link previews</text>
                   <Tabs
@@ -489,7 +543,7 @@ export function SettingsSheet({
                   <text className="SetHint">
                     Arkta's Application Support folder holds your appearance settings, the last XMPP address you
                     signed in with (and its server, if you set one), and the last Spacebar instance and email or phone. Never a
-                    password or token: those are only ever in the {VAULT_SHORT}, and only if you asked Arkta to remember them. Saved XMPP history is encrypted with a key that is also kept only in the {VAULT_SHORT}.
+                    password or token: those are only ever in the {VAULT_SHORT}, and only if you asked Arkta to remember them. Saved XMPP history is encrypted with a key that is also kept only in the {VAULT_SHORT}; what is kept of Spacebar is encrypted with one made from its sign-in token.
                   </text>
                 </>
               ) : null}
@@ -504,11 +558,17 @@ export function SettingsSheet({
                   <Fact label="SPACEBAR" value="REST API v9 + JSON gateway (Rust: reqwest, tokio-tungstenite)" />
                 </view>
               ) : null}
+              {page === 'about' ? (
+                <>
+                  <text className="SetLabel">Terms</text>
+                  <TermsText />
+                </>
+              ) : null}
             </view>
           </scroll-view>
         </view>
         )}
       </view>
-    </view>
+    </Scrim>
   );
 }

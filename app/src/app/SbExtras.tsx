@@ -79,7 +79,7 @@ export function useAnswer(s: SbState, op: string, onDone?: () => void): { busy: 
 }
 
 /** One choice of several, as a row of pills. */
-function Picks<T extends string | number>({ value, options, onPick }: { value: T | null; options: { value: T; label: string }[]; onPick: (v: T) => void }) {
+export function Picks<T extends string | number>({ value, options, onPick }: { value: T | null; options: { value: T; label: string }[]; onPick: (v: T) => void }) {
   return (
     <view className="SbPickRow">
       {options.map((o) => (
@@ -187,11 +187,23 @@ const ACCENTS = [0x327ba5, 0x3498db, 0x1abc9c, 0x2ecc71, 0xf1c40f, 0xe67e22, 0xe
 export function ProfileEditor({ s, exiting, onClose, command, act }: { s: SbState; exiting: boolean; onClose: () => void; command: Send; act: Act }) {
   const p = usePalette();
   const me = s.me!;
-  const d = s.profile?.userId === me.id ? s.profile.data : undefined;
-  // Filled in once the profile is here (its bio and pronouns aren't known before that).
-  if (!d)
-    return (
-      <SheetFrame title="Edit profile" exiting={exiting} onClose={onClose}>
+  const now = s.profile?.userId === me.id ? s.profile.data : undefined;
+  // Kept while the sheet leaves (the profile is let go as it closes).
+  const last = useRef(now);
+  if (now) last.current = now;
+  const d = now ?? last.current;
+  // It usually takes a moment: the sheet opens filled in, and says it's loading only when that's slow.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 500);
+    return () => clearTimeout(t);
+  }, []);
+  if (!d && !slow && !s.profile?.error) return null;
+  return (
+    <SheetFrame title="Edit profile" exiting={exiting} onClose={onClose} tall>
+      {d ? (
+        <ProfileForm s={s} d={d} me={me} p={p} onClose={onClose} command={command} act={act} />
+      ) : (
         <view className="SheetBody SbInviteBody">
           {s.profile?.error ? (
             <text className="LoginError">{s.profile.error}</text>
@@ -202,12 +214,12 @@ export function ProfileEditor({ s, exiting, onClose, command, act }: { s: SbStat
             </view>
           )}
         </view>
-      </SheetFrame>
-    );
-  return <ProfileForm s={s} d={d} me={me} p={p} exiting={exiting} onClose={onClose} command={command} act={act} />;
+      )}
+    </SheetFrame>
+  );
 }
 
-function ProfileForm({ s, d, me, p, exiting, onClose, command, act }: { s: SbState; d: NonNullable<NonNullable<SbState['profile']>['data']>; me: SbUser; p: ReturnType<typeof usePalette>; exiting: boolean; onClose: () => void; command: Send; act: Act }) {
+function ProfileForm({ s, d, me, p, onClose, command, act }: { s: SbState; d: NonNullable<NonNullable<SbState['profile']>['data']>; me: SbUser; p: ReturnType<typeof usePalette>; onClose: () => void; command: Send; act: Act }) {
   const start = useRef({ username: me.username, bio: d.bio ?? '', pronouns: d.pronouns ?? '', accent: d.accent_color ?? 0 }).current;
   const form = useRef({ ...start, password: '' });
   const [accent, setAccent] = useState(start.accent);
@@ -221,6 +233,16 @@ function ProfileForm({ s, d, me, p, exiting, onClose, command, act }: { s: SbSta
     const r = await pickSbPicture({ what });
     if (r.tooBig) act({ t: 'notice', code: 'sb_profile_edit', message: 'That picture is too big (25 MB at most).' });
     if (r.ok) pic.start();
+  };
+  // Something there already: change it or remove it? Otherwise, straight to choosing one.
+  const [choose, setChoose] = useState<'avatar' | 'banner' | null>(null);
+  const tapPic = (what: 'avatar' | 'banner') => {
+    if (pic.busy) return;
+    if (what === 'avatar' ? me.avatar : d.banner) setChoose((c) => (c === what ? null : what));
+    else {
+      setChoose(null);
+      void picture(what);
+    }
   };
   const remove = (what: 'avatar' | 'banner') => {
     which.current = 'picture';
@@ -250,22 +272,37 @@ function ProfileForm({ s, d, me, p, exiting, onClose, command, act }: { s: SbSta
   const avatar = s.images[`u:${me.id}`];
   const banner = s.images[`ub:${me.id}`];
   return (
-    <SheetFrame title="Edit profile" exiting={exiting} onClose={onClose} tall>
+    <>
       <scroll-view className="SbFormScroll" scroll-orientation="vertical">
-        <view className="SheetBody SbLeaveBody">
-          <view className="SbEditBanner" style={{ backgroundColor: accent ? hex(accent) : p.accent }}>
-            {banner && d.banner ? <image src={banner} mode="aspectFill" className="SbEditBannerImg" /> : null}
-          </view>
-          <view className="SbEditPics">
-            <Avatar id={me.id} label={userName(me)} src={avatar} size={56} />
-            <view className="SbEditPicBtns">
-              <Btn label="Change picture" kind="secondary" icon="camera" busy={pic.busy} onTap={() => picture('avatar')} />
-              {me.avatar ? <Btn label="Remove" kind="plain" onTap={() => remove('avatar')} /> : null}
-              <view className="SbGap" />
-              <Btn label="Change banner" kind="secondary" icon="image" busy={pic.busy} onTap={() => picture('banner')} />
-              {d.banner ? <Btn label="Remove banner" kind="plain" onTap={() => remove('banner')} /> : null}
+        <view className="SheetBody SbLeaveBody SbEdit">
+          {/* As on the profile card. Tapping the picture or banner changes it. */}
+          <view className="SbEditTop">
+            <view
+              className="SbEditBanner"
+              style={{ backgroundColor: accent ? hex(accent) : p.accent }}
+              bindtap={() => tapPic('banner')}
+              accessibility-element
+              accessibility-label={d.banner ? 'Change or remove your banner' : 'Add a banner'}
+            >
+              {banner && d.banner ? <image src={banner} mode="aspectFill" className="SbEditBannerImg" /> : null}
+              <view className="SbEditBadge SbEditBadge-banner">
+                <Icon name="image" color="#ffffff" size={14} />
+              </view>
+            </view>
+            <view className="SbEditAv" bindtap={() => tapPic('avatar')} accessibility-element accessibility-label={me.avatar ? 'Change or remove your picture' : 'Add a picture'}>
+              <Avatar id={me.id} label={userName(me)} src={avatar} size={68} />
+              <view className="SbEditBadge SbEditBadge-av">{pic.busy ? <Spinner size={12} color="#ffffff" /> : <Icon name="camera" color="#ffffff" size={13} />}</view>
             </view>
           </view>
+          {choose ? (
+            <view key={choose} className={`SbEditPick ${mo('enter-rise')}`}>
+              <Btn label={choose === 'avatar' ? 'Change picture' : 'Change banner'} kind="secondary" icon={choose === 'avatar' ? 'camera' : 'image'} onTap={() => (setChoose(null), void picture(choose))} />
+              <view className="SbGap" />
+              <Btn label="Remove" kind="danger" icon="trash" onTap={() => (setChoose(null), remove(choose))} />
+            </view>
+          ) : (
+            <text className="SetHint SbEditHint">Tap your picture or banner to change it.</text>
+          )}
           <text className="LoginLabel">Username</text>
           <Field
             id="sb-me-name"
@@ -289,23 +326,26 @@ function ProfileForm({ s, d, me, p, exiting, onClose, command, act }: { s: SbSta
           <text className="LoginLabel">About me</text>
           <TextBox id="sb-me-bio" placeholder="A few words about you" initial={start.bio} max={1000} rows={4} onInput={(v) => (form.current.bio = v)} />
           <text className="LoginLabel">Profile colour</text>
-          <view className="SbSwatches">
+          <view className="SbHues">
             {ACCENTS.map((c) => (
-              <view key={c} className={`SbSwatch ${accent === c ? 'SbSwatch-on' : ''}`} style={{ backgroundColor: hex(c) }} bindtap={() => setAccent(c)} accessibility-element accessibility-label={`Colour ${hex(c)}`}>
-                {accent === c ? <Icon name="check" color="#ffffff" size={13} stroke={2.6} /> : null}
+              <view key={c} className={`SbHue ${accent === c ? 'SbHue-on' : ''}`} bindtap={() => setAccent(c)} accessibility-element accessibility-label={`Colour ${hex(c)}`}>
+                <view className="SbHueDot" style={{ backgroundColor: hex(c) }}>{accent === c ? <Icon name="check" color="#ffffff" size={12} stroke={2.6} /> : null}</view>
               </view>
             ))}
           </view>
           <text className="SetHint">Your nickname in a server is changed from your profile there. Everyone on {s.instance} can see this profile.</text>
-          {shownErr ? <text className="LoginError">{shownErr}</text> : null}
-          <view className="SbLeaveActions SbFormActions">
-            <Btn label="Cancel" kind="secondary" onTap={onClose} />
-            <view className="FootGap" />
-            <Btn label={save.busy ? 'Saving…' : 'Save'} busy={save.busy} onTap={go} />
-          </view>
         </view>
       </scroll-view>
-    </SheetFrame>
+      {/* Always in view, however long the form is. */}
+      <view className="SbFormFoot">
+        {shownErr ? <text className="LoginError">{shownErr}</text> : null}
+        <view className="SbFormFootRow">
+          <Btn label="Cancel" kind="secondary" onTap={onClose} />
+          <view className="FootGap" />
+          <Btn label={save.busy ? 'Saving…' : 'Save'} busy={save.busy} onTap={go} />
+        </view>
+      </view>
+    </>
   );
 }
 
@@ -432,7 +472,7 @@ export function GifPicker({ s, command, act, onPick, onClose }: { s: SbState; co
     tall[i] += g.height / g.width;
   }
   return (
-    <view className={`SbEmojiPicker SbGifs ${mo('enter-fade')}`} catchtap={() => {}}>
+    <view className="SbEmojiPicker SbGifs" catchtap={() => {}}>
       <view className="SbGifHead">
         <view className="SbGifField">
           <Field
@@ -597,20 +637,29 @@ export function DevicesSheet({ s, exiting, onClose, command, act }: { s: SbState
     command({ type: 'sb_sessions' });
   }, []);
   const l = s.sessions;
-  const row = (d: SbSession) => (
-    <view key={d.id} className="SbDevice">
-      <Icon name={/android|ios|phone/i.test(`${d.os} ${d.client}`) ? 'chat' : 'monitor'} color={d.current ? p.accent : p.text2} size={18} />
+  const list = l?.list ?? [];
+  const mine = list.filter((d) => d.current);
+  const others = list.filter((d) => !d.current);
+  const row = (d: SbSession, i: number) => (
+    <view key={d.id} className={`SbDevice ${i ? 'SbDevice-sep' : ''}`}>
+      <view className={`SbDeviceIcon ${d.current ? 'SbDeviceIcon-me' : ''}`}>
+        <Icon name={/android|ios|phone/i.test(`${d.os} ${d.client}`) ? 'phone' : 'monitor'} color={d.current ? p.accent : p.text2} size={18} />
+      </view>
       <view className="SbDeviceInfo">
         <text className="SbDeviceName L1" text-maxline="1">
           {[d.client, osName(d.os)].filter(Boolean).join(' on ')}
         </text>
-        <text className="SbDeviceSub" text-maxline="2">
-          {d.current ? 'This device' : d.last_used ? `Last used ${when(d.last_used)}` : 'Not used recently'}
-          {d.location ? ` · ${d.location}` : ''}
+        <text className="SbDeviceSub L1" text-maxline="1">
+          {d.current ? 'Active now' : d.last_used ? `Active ${ago(d.last_used)}` : 'Not used recently'}
         </text>
+        {d.location ? (
+          <text className="SbDeviceSub L1" text-maxline="1">
+            {d.location}
+          </text>
+        ) : null}
       </view>
       {d.current ? null : ask === d.id ? (
-        <Btn label="Sign it out" kind="danger" onTap={() => (setAsk(null), command({ type: 'sb_end_session', id: d.id }))} />
+        <Btn label="Confirm" kind="danger" onTap={() => (setAsk(null), command({ type: 'sb_end_session', id: d.id }))} />
       ) : (
         <Btn label="Sign out" kind="secondary" onTap={() => setAsk(d.id)} />
       )}
@@ -620,13 +669,40 @@ export function DevicesSheet({ s, exiting, onClose, command, act }: { s: SbState
     <SheetFrame title="Signed-in devices" exiting={exiting} onClose={onClose} tall>
       <scroll-view className="SbFormScroll" scroll-orientation="vertical">
         <view className="SheetBody SbLeaveBody">
-          <text className="ExplainText">Where your account is signed in to {s.instance}. Sign out anything you don't recognise, then change your password in your instance's web app: Arkta can't change it yet.</text>
+          <text className="ExplainText">Where your account is signed in to {s.instance}. Don't recognise one? Sign it out, then change your password.</text>
           <ListNote list={l?.list} error={l?.error} empty="No devices listed." />
-          {(l?.list ?? []).map(row)}
+          {mine.length ? <text className="SbDeviceHead">THIS DEVICE</text> : null}
+          {mine.length ? <view className="SbDeviceCard">{mine.map(row)}</view> : null}
+          {others.length ? <text className="SbDeviceHead">OTHER DEVICES</text> : null}
+          {others.length ? <view className="SbDeviceCard">{others.map(row)}</view> : null}
+          {others.length > 1 && mine.length ? (
+            <view className="SbDeviceAll">
+              {ask === 'all' ? (
+                <>
+                  <Btn label="Cancel" kind="secondary" onTap={() => setAsk(null)} />
+                  <view className="SbGap" />
+                  <Btn label={`Sign out ${others.length} devices`} kind="danger" onTap={() => (setAsk(null), others.forEach((d) => command({ type: 'sb_end_session', id: d.id })))} />
+                </>
+              ) : (
+                <Btn label="Sign out all other devices" kind="danger" onTap={() => setAsk('all')} />
+              )}
+            </view>
+          ) : null}
         </view>
       </scroll-view>
     </SheetFrame>
   );
+}
+
+/** "5 minutes ago", "yesterday", or the date once it's more than a month. */
+export function ago(t: number, now = Date.now()): string {
+  const m = Math.floor((now - t) / 60000);
+  const n = (x: number, unit: string) => `${x} ${unit}${x === 1 ? '' : 's'} ago`;
+  if (m < 2) return 'just now';
+  if (m < 60) return n(m, 'minute');
+  if (m < 24 * 60) return n(Math.floor(m / 60), 'hour');
+  const d = Math.floor(m / 1440);
+  return d === 1 ? 'yesterday' : d <= 30 ? n(d, 'day') : `on ${when(t)}`;
 }
 
 // ---------------------------------------------------------------- server settings tabs
@@ -715,7 +791,7 @@ export function InvitesTab({ s, guild, command, act }: { s: SbState; guild: SbGu
     <scroll-view className={`SbRolesList ${mo('enter-fade')}`} scroll-orientation="vertical">
       <ListNote list={l?.list} error={l?.error} empty="No invites. Make one from the server menu." />
       {(l?.list ?? []).map((i) => (
-        <view key={i.code} className="SbDevice">
+        <view key={i.code} className="SbDevice SbDevice-line">
           <view className="SbDeviceInfo SbDeviceInfo-first">
             <text className="SbDeviceName L1" text-maxline="1">
               {i.code}
@@ -743,7 +819,7 @@ export function BansTab({ s, guild, command, act }: { s: SbState; guild: SbGuild
     <scroll-view className={`SbRolesList ${mo('enter-fade')}`} scroll-orientation="vertical">
       <ListNote list={l?.list} error={l?.error} empty="No one is banned here." />
       {(l?.list ?? []).map((b) => (
-        <view key={b.user.id} className="SbDevice">
+        <view key={b.user.id} className="SbDevice SbDevice-line">
           <Avatar id={b.user.id} label={userName(b.user)} src={s.images[`u:${b.user.id}`]} size={26} />
           <view className="SbDeviceInfo">
             <text className="SbDeviceName L1" text-maxline="1">

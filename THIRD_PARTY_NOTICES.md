@@ -198,6 +198,7 @@ at github.com/Belligerently/arkta.
 | [prost-derive](https://github.com/tokio-rs/prost) | 0.13.5 | Apache-2.0 | [39d290](#t-39d290d78bb1) |
 | [prost-types](https://github.com/tokio-rs/prost) | 0.13.5 | Apache-2.0 | [39d290](#t-39d290d78bb1) |
 | [pxfm](https://github.com/awxkee/pxfm) | 0.2.2 | BSD-3-Clause OR Apache-2.0 | [aaf8ee](#t-aaf8ee4ab794) [15fc46](#t-15fc465971f7) |
+| [qrcode](https://github.com/kennytm/qrcode-rust) | 0.14.1 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [445574](#t-4455745b3f09) |
 | [quick-error](http://github.com/tailhook/quick-error) | 2.0.1 | MIT/Apache-2.0 | [78e2f9](#t-78e2f9d25d03) [5c199e](#t-5c199e5430f1) |
 | [quinn](https://github.com/quinn-rs/quinn) | 0.11.12 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [7a20ab](#t-7a20ab19dd98) |
 | [quinn-proto](https://github.com/quinn-rs/quinn) | 0.11.19 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [7a20ab](#t-7a20ab19dd98) |
@@ -339,8 +340,8 @@ at github.com/Belligerently/arkta.
 | @lynx-js/internal-preact | 11.0.0-rc.1-20261204064228-0223bd3 | MIT | [e84df4](#t-e84df48db17a) |
 | @lynx-js/lynx-runtime | 0.0.3 | Apache-2.0 | [39d290](#t-39d290d78bb1) |
 | [@lynx-js/lynx-core](https://github.com/lynx-family/lynx.git) | 0.1.4 | Apache-2.0 | [39d290](#t-39d290d78bb1) |
-| [@lynx-js/lynxtron](https://github.com/lynx-family/lynxtron.git) | 0.0.34 | ISC | [08a300](#t-08a300a83063) |
-| [@lynx-js/lynxtron-runtime-darwin-arm64-devtool](https://github.com/lynx-family/lynxtron.git) | 0.0.34 | Apache-2.0 | [39d290](#t-39d290d78bb1) |
+| [@lynx-js/lynxtron](https://github.com/lynx-family/lynxtron.git) | 0.0.35 | ISC | [08a300](#t-08a300a83063) |
+| [@lynx-js/lynxtron-runtime-darwin-arm64-devtool](https://github.com/lynx-family/lynxtron.git) | 0.0.35 | Apache-2.0 | [39d290](#t-39d290d78bb1) |
 
 ## Android app (Maven)
 
@@ -714,7 +715,7 @@ DEALINGS IN THE SOFTWARE.
 <a id="t-39d290d78bb1"></a>
 ### 39d290
 
-Used by: @lynx-js/lynx-core 0.1.4, @lynx-js/lynx-runtime 0.0.3, @lynx-js/lynxtron-runtime-darwin-arm64-devtool 0.0.34, @lynx-js/react 0.130.0, aead 0.5.2, aes 0.8.4, aes-gcm-siv 0.11.1, assert_matches 1.5.0, atomic-waker 1.1.2, autocfg 1.5.2, base64 0.22.1, base64 0.23.1 and 122 more
+Used by: @lynx-js/lynx-core 0.1.4, @lynx-js/lynx-runtime 0.0.3, @lynx-js/lynxtron-runtime-darwin-arm64-devtool 0.0.35, @lynx-js/react 0.130.0, aead 0.5.2, aes 0.8.4, aes-gcm-siv 0.11.1, assert_matches 1.5.0, atomic-waker 1.1.2, autocfg 1.5.2, base64 0.22.1, base64 0.23.1 and 123 more
 
 ```text
 Apache License
@@ -9121,6 +9122,32 @@ The RIPE Routing Information Service (RIS) is a RIPE NCC service. With the help 
 - RISwhois, that searches the latest RIS data for details of an IP address using a plaintext “whois”-style interface. It is useful when querying RIS data using scripts.
 ```
 
+<a id="t-4455745b3f09"></a>
+### 445574
+
+Used by: qrcode 0.14.1
+
+```text
+Copyright (c) 2016 kennytm
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 <a id="t-5c199e5430f1"></a>
 ### 5c199e
 
@@ -13486,7 +13513,7 @@ SOFTWARE.
 <a id="t-08a300a83063"></a>
 ### 08a300
 
-Used by: @lynx-js/lynxtron 0.0.34
+Used by: @lynx-js/lynxtron 0.0.35
 
 ```text
 ISC License

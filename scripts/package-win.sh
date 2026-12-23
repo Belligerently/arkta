@@ -1,28 +1,32 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The Arkta contributors
-# Builds the Windows installer (64-bit), from macOS or Linux:
-#   app/dist/Arkta-<version>-win-x64-Setup.exe
+# Builds Arkta for Windows (64-bit), from macOS or Linux:
+#   app/dist/Arkta-<version>-win-x64-Setup.exe      installer
+#   app/dist/Arkta-<version>-win-x64-Portable.exe   one file, nothing to install
+# (An .msi can only be made on Windows: WiX doesn't run elsewhere.)
 #
 #   scripts/package-win.sh
 #   SKIP_UI=1 / SKIP_BACKEND=1              # reuse the last builds
 #
 # Needs: the Rust target x86_64-pc-windows-gnu, protoc, Zig (`zig` on PATH, or
 # CARGO_ZIGBUILD_ZIG_PATH) and cargo-zigbuild. Lynxtron's Windows runtime comes from npm.
-# The installer isn't signed: Windows SmartScreen asks people to confirm the first launch.
+# They aren't signed: Windows SmartScreen asks people to confirm the first launch.
 #
 # There is no Linux package: Lynxtron (0.0.35) can't open windows on Linux yet, see
 # https://github.com/lynx-family/lynxtron/issues/436 and docs/KNOWN_ISSUES.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/rust-paths.sh"
 APPDIR="$ROOT/app"
 DIR="$APPDIR/dist/win-unpacked"
 die() { echo "package-win: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 EXE_DIR="backend/target/x86_64-pc-windows-gnu/release"
 VERSION="$(node -p "require('$APPDIR/package.json').version")"
-FILE="$APPDIR/dist/Arkta-$VERSION-win-x64-Setup.exe"
+OUT="$APPDIR/dist"
+FILES=("Arkta-$VERSION-win-x64-Setup.exe" "Arkta-$VERSION-win-x64-Portable.exe")
 
 if [ "${SKIP_BACKEND:-0}" != "1" ]; then
   step "Building the backend (cargo, x86_64-pc-windows-gnu)"
@@ -52,11 +56,16 @@ cp "$ROOT/scripts/no-fuse-wire.cjs" "$WORK/no-fuse-wire.cjs"
 LOG="$(mktemp "${TMPDIR:-/tmp}/arkta-pack.XXXXXX")"
 (cd "$WORK/app" && NODE_OPTIONS="--require $WORK/no-fuse-wire.cjs" npx lynxtron-builder --win --x64 --publish never) >"$LOG" 2>&1 || { tail -30 "$LOG" >&2; die "lynxtron-builder failed (log: $LOG)"; }
 grep "^\[arkta\]" "$LOG" | sort -u || true
-[ -f "$WORK/app/dist/win-unpacked/bin/xmpp-core.exe" ] && [ -f "$WORK/app/dist/$(basename "$FILE")" ] || { tail -30 "$LOG" >&2; die "the installer wasn't made (log: $LOG)"; }
-rm -rf "$DIR" "$FILE"
+[ -f "$WORK/app/dist/win-unpacked/bin/xmpp-core.exe" ] || { tail -30 "$LOG" >&2; die "the backend isn't in the app (log: $LOG)"; }
+for f in "${FILES[@]}"; do
+  [ -f "$WORK/app/dist/$f" ] || { tail -30 "$LOG" >&2; die "$f wasn't made (log: $LOG)"; }
+done
+rm -rf "$DIR"
 mv "$WORK/app/dist/win-unpacked" "$DIR"
-mv "$WORK/app/dist/$(basename "$FILE")" "$FILE"
-rm -f "$LOG"
-
 echo
-echo "Installer: $FILE ($(du -h "$FILE" | cut -f1))"
+for f in "${FILES[@]}"; do
+  rm -f "$OUT/$f"
+  mv "$WORK/app/dist/$f" "$OUT/$f"
+  echo "$OUT/$f ($(du -h "$OUT/$f" | cut -f1))"
+done
+rm -f "$LOG"

@@ -14,6 +14,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ "${RELEASE:-0}" != "1" ] || . "$ROOT/scripts/rust-paths.sh"
 TOOLS="${ANDROID_TOOLS:-/Users/zac/Documents/Codex/2026-12-04/referenced-chatgpt-conversation-this-is-an-3/work/android}"
 export JAVA_HOME="${JAVA_HOME_ANDROID:-$TOOLS/jdk/Contents/Home}"
 export ANDROID_HOME="${ANDROID_HOME:-$TOOLS/sdk}"

@@ -291,4 +291,4 @@ function withFeatureFixtures(s: State, which: string, f: { now: number; me: stri
   return n;
 }
 
-export { previewSbAnswer, previewSbState } from './sbpreview';
+export { previewHistory, previewSbAnswer, previewSbState } from './sbpreview';

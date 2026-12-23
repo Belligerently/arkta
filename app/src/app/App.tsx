@@ -9,11 +9,13 @@ import { ImageViewer, setViewer, type Viewing } from './viewer';
 import './App.css';
 import './xmpp-extra.css';
 import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, updateCall, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
-import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, type SbMsg } from './sbmodel';
+import { dropAccount, patchAccount, sameAccount, withAccount } from './accounts';
+import { TERMS_VERSION, TermsScreen } from './Terms';
+import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, userName, type SbMsg } from './sbmodel';
 import { SbShell, type SbCreds } from './Spacebar';
 import { sbNotice, xmppNotice } from './notifications';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
-import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch } from './ui';
+import { Backdrop, Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -21,7 +23,7 @@ import { ContactPanel, Conversation, Members, type ModAction } from './Conversat
 import { ConfirmSheet } from './SbSheets';
 import { OmemoSheet } from './Omemo';
 import { AccountMenu, NewSheet, Toasts } from './Overlays';
-import { previewDirectory, previewResolve, previewSbAnswer, previewSbState, previewState } from './preview';
+import { previewDirectory, previewHistory, previewResolve, previewSbAnswer, previewSbState, previewState } from './preview';
 
 // Password lives only in this JS heap for in-session reconnects; never
 // persisted here. ("Remember password" is handled by the backend, which keeps
@@ -73,6 +75,17 @@ export function App() {
   // The last account that signed in here (address, server, password saved?).
   const [saved, setSavedState] = useState<SavedAccount | null>(null);
   const savedRef = useRef<SavedAccount | null>(null);
+  // Signing in to one more Spacebar account.
+  const [adding, setAdding] = useState(false);
+  // A saved Spacebar sign-in is on its way at launch: for a moment show nothing, not the sign-in page.
+  const [boot, setBoot] = useState(false);
+  useEffect(() => {
+    if (!boot) return;
+    const t = setTimeout(() => setBoot(false), 1500);
+    return () => clearTimeout(t);
+  }, [boot]);
+  // What waits until the terms are accepted (signing in with what is saved).
+  const begin = useRef<(() => void) | null>(null);
   // Login mounts again once the snapshot arrives, so it can prefill.
   const [loaded, setLoaded] = useState(false);
   const setSaved = (a: SavedAccount | null, persist = true) => {
@@ -118,6 +131,8 @@ export function App() {
   const sheetP = usePresence(!!sheet);
   const accountP = usePresence(account);
   const settingsP = usePresence(!!settingsOpen);
+  // Phones: Settings show their list of pages (not a page).
+  const [settingsList, setSettingsList] = useState(true);
   // Keep the last details panel around while it slides out.
   // `room` unset: a person's details.
   const lastMembers = useRef<{ id: string; room?: import('./model').Room } | null>(null);
@@ -195,6 +210,10 @@ export function App() {
     if (!previewMode && (next.history ?? 'keep') !== (settingsRef.current.history ?? 'keep')) {
       sendCommand({ type: 'history_settings', keep: (next.history ?? 'keep') === 'keep' });
     }
+    if (!previewMode && (next.cache ?? 'keep') !== (settingsRef.current.cache ?? 'keep')) {
+      sendCommand({ type: 'cache_settings', keep: (next.cache ?? 'keep') === 'keep' });
+      sendCommand({ type: 'sb_cache' });
+    }
     setSettings(next);
     // The design preview never writes the user's settings file.
     if (!previewMode) saveSettings(next);
@@ -211,6 +230,7 @@ export function App() {
     const set = settingsRef.current;
     sendCommand({ type: 'history_settings', keep: (set.history ?? 'keep') === 'keep' });
     sendCommand({ type: 'media_settings', any_site: (set.previews ?? 'any') === 'any' });
+    sendCommand({ type: 'cache_settings', keep: (set.cache ?? 'keep') === 'keep' });
     if (was.xmpp && sessionCreds) {
       const c = sessionCreds;
       if (c.useSaved || c.password) {
@@ -235,10 +255,11 @@ export function App() {
         resume(was);
       }
       if (ev.type === 'sb_token_saved') {
-        const cur = sbSavedRef.current;
         const c = sbCreds;
-        const base = cur ?? (c ? { instance: c.instance, login: c.login, remember: false } : null);
-        if (base && base.login.toLowerCase() === ev.login && base.remember !== ev.saved) setSbSaved({ ...base, remember: ev.saved });
+        let cur = sbSavedRef.current;
+        // (Its password was just accepted: it is the account in use now.)
+        if (c && !(cur && sameAccount(cur, c))) cur = withAccount(cur, { instance: c.instance, login: c.login, remember: false });
+        if (cur) setSbSaved(patchAccount(cur, ev, { remember: ev.saved }));
         return;
       }
       if (ev.type === 'notification_click') {
@@ -281,6 +302,7 @@ export function App() {
       // Before any sign-in below, so saved history is there when it finishes.
       if (!snap.preview && snap.backend) sendCommand({ type: 'history_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.history ?? DEFAULT_SETTINGS.history) === 'keep' });
       if (!snap.preview && snap.backend) sendCommand({ type: 'media_settings', any_site: ((snap.settings as Partial<Settings> | undefined)?.previews ?? 'any') === 'any' });
+      if (!snap.preview && snap.backend) sendCommand({ type: 'cache_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.cache ?? 'keep') === 'keep' });
       // Android: look for a new release (Settings › About; "Check when Arkta starts").
       const setNow = { ...DEFAULT_SETTINGS, ...(snap.settings as Partial<Settings> | undefined) };
       if (IS_MOBILE && !snap.preview && (setNow.updates ?? 'auto') === 'auto') {
@@ -297,10 +319,12 @@ export function App() {
       if (snap.sbAccount) setSbSaved(snap.sbAccount, false);
       if (Array.isArray(snap.collapsed)) setCollapsed(snap.collapsed);
       setLoaded(true);
+      const signInSaved = () => {
       // Spacebar sign-in token in the Keychain: sign in with it too.
       const sbAcct = snap.sbAccount;
       const sbUp = snap.sbState?.type === 'sb_state' && snap.sbState.state !== 'disconnected';
       if (sbAcct?.remember && snap.backend && !snap.preview && !sbUp) {
+        setBoot(true);
         sbSignIn({ instance: sbAcct.instance, login: sbAcct.login, password: '', remember: true, useSaved: true });
       }
       // Password saved in the Keychain: sign straight in with it.
@@ -309,6 +333,10 @@ export function App() {
       if (acct?.remember && snap.backend && !snap.preview && !alreadyUp) {
         signIn({ jid: acct.jid, password: '', server: acct.server || undefined, remember: true, useSaved: true });
       }
+      };
+      // Nothing connects before the terms are accepted.
+      if (setNow.terms === TERMS_VERSION) signInSaved();
+      else begin.current = signInSaved;
       if (snap.preview) {
         previewMode = snap.preview;
         setPreview(snap.preview);
@@ -321,7 +349,9 @@ export function App() {
           mode: pv.includes('dark') ? 'dark' : pv.includes('light') ? 'light' : 'system',
           motion: pv.includes('reduced') ? 'reduced' : 'full',
           platform: sbPv ? 'spacebar' : 'xmpp',
+          ...(pv.includes('terms') ? {} : { terms: TERMS_VERSION }),
         });
+        if (pv.includes('accounts')) setSbSaved({ instance: 'chat.example', login: 'mara@arkta.example', name: 'Mara', remember: true, others: [{ instance: 'harbour.example', login: 'mara@work.example', name: 'Mara (work)', remember: true }] }, false);
         if (sbPv) sbDispatch({ t: 'replace', state: previewSbState(pv) });
         if (pv.includes('sbmenu')) setSbMenu(true);
         if (pv.includes('updnotice')) setTimeout(() => (sbPv ? sbDispatch : dispatch)({ t: 'notice', code: 'update', message: 'Arkta 0.4.0-alpha is available. Tap to update.' }), 3000);
@@ -389,10 +419,11 @@ export function App() {
     if (sb.conn !== 'online' || !sbCreds || previewMode) return;
     const c = sbCreds;
     const cur = sbSavedRef.current;
-    const same = cur && cur.login.toLowerCase() === c.login.toLowerCase() && cur.instance.toLowerCase() === c.instance.toLowerCase();
-    const remember = c.remember && !!same && cur!.remember;
-    const next = { instance: c.instance, login: c.login, remember };
-    if (!cur || !same || cur.remember !== remember || cur.instance !== next.instance) setSbSaved(next);
+    const same = !!cur && sameAccount(cur, c);
+    const remember = c.remember && same && cur!.remember;
+    const name = sb.me ? userName(sb.me) : undefined;
+    if (!same || cur!.remember !== remember || cur!.instance !== c.instance || cur!.name !== name) setSbSaved(withAccount(cur, { instance: c.instance, login: c.login, remember, name }));
+    setAdding(false);
     // Nothing else needs the password now.
     sbCreds = { ...c, password: '' };
   }, [sb.conn]);
@@ -425,6 +456,25 @@ export function App() {
     });
   }, []);
 
+  /** Leave this account signed in (its token stays saved) and show the sign-in page for another. */
+  const sbAdd = useCallback(() => {
+    send({ type: 'sb_disconnect' });
+    sbCreds = null;
+    setSbMenu(false);
+    setSettingsOpen(null);
+    setAdding(true);
+    sbDispatch({ t: 'signout' });
+  }, []);
+
+  const sbUse = useCallback((a: Pick<SavedSbAccount, 'instance' | 'login'>) => {
+    setSbMenu(false);
+    setSettingsOpen(null);
+    sbDispatch({ t: 'signout' });
+    if (previewMode) return;
+    setBoot(true);
+    sbSignIn({ instance: a.instance, login: a.login, password: '', remember: true, useSaved: true });
+  }, []);
+
   const sbSignOut = useCallback(() => {
     // Ends the session on the instance and removes the saved token; the
     // instance and email or phone stay filled in.
@@ -437,6 +487,15 @@ export function App() {
     sbDispatch({ t: 'signout' });
   }, []);
 
+  // The account was disabled or deleted: nothing of it stays here.
+  const closed = sb.done.sb_account_closed ?? 0;
+  useEffect(() => {
+    if (!closed || previewMode) return;
+    const acct = sbSavedRef.current;
+    sbSignOut();
+    if (acct) setSbSaved(dropAccount(acct));
+  }, [closed]);
+
   const sbOpen = useCallback(
     (id: string) => {
       sbDispatch({ t: 'open', id });
@@ -444,8 +503,8 @@ export function App() {
         sbDispatch({ t: 'loading', id });
         send({ type: 'sb_history', channel_id: id });
         if (previewMode) {
-          const ev: BackendEvent = { type: 'sb_history', channel_id: id, messages: [], complete: true };
-          setTimeout(() => sbDispatch({ t: 'event', ev }), 500);
+          const ev = previewMode.includes('sblive') ? previewHistory(id, null, Object.values(sb.users).slice(0, 5)) : ({ type: 'sb_history', channel_id: id, messages: [], complete: true } as BackendEvent);
+          setTimeout(() => sbDispatch({ t: 'event', ev }), previewMode.includes('sbfast') ? 90 : 500);
         }
       }
     },
@@ -473,10 +532,10 @@ export function App() {
     sbDispatch({ t: 'loading', id });
     send({ type: 'sb_history', channel_id: id });
     if (previewMode) {
-      const ev: BackendEvent = { type: 'sb_history', channel_id: id, messages: [], complete: true };
-      setTimeout(() => sbDispatch({ t: 'event', ev }), 400);
+      const ev = previewMode.includes('sblive') ? previewHistory(id, null, Object.values(sb.users).slice(0, 5)) : ({ type: 'sb_history', channel_id: id, messages: [], complete: true } as BackendEvent);
+      setTimeout(() => sbDispatch({ t: 'event', ev }), previewMode.includes('sbfast') ? 90 : 400);
     }
-  }, [sb.active]);
+  }, [sb.active, !!sb.active && !!sb.chans[sb.active]?.loaded]);
 
   const sbCommand = useCallback(
     (c: Command) => {
@@ -498,7 +557,10 @@ export function App() {
     const first = sb.chans[id]?.messages.find((m) => m.id)?.id;
     sbDispatch({ t: 'loading', id });
     send({ type: 'sb_history', channel_id: id, before: first });
-    if (previewMode && first) {
+    if (previewMode.includes('sblive') && first) {
+      const ev = previewHistory(id, first, Object.values(sb.users).slice(0, 5));
+      setTimeout(() => sbDispatch({ t: 'event', ev }), previewMode.includes('sbfast') ? 60 : 250);
+    } else if (previewMode && first) {
       // Design preview: older pages of made-up messages, six pages deep.
       const old = sb.chans[id]?.messages[0];
       const author = old?.author ?? { id: '1', username: 'earlier' };
@@ -910,6 +972,7 @@ export function App() {
   // leaves the chat for the list; at the list it leaves the app (the host does that).
   const sbBack = useRef<{ can: boolean; go: () => void }>({ can: false, go: () => {} });
   const [sbCanBack, setSbCanBack] = useState(false);
+  const [sbInChat, setSbInChat] = useState(false);
   const xmppScreen = platform !== 'spacebar' && s.signedIn;
   const canGoBack =
     !!viewing ||
@@ -941,7 +1004,7 @@ export function App() {
 
   // Phones: status and navigation bars match the screen behind them (the
   // canvas in a chat, the chrome on the lists).
-  const inChat = compact && (platform === 'spacebar' ? sb.signedIn && sbCanBack : s.signedIn && !!s.active);
+  const inChat = compact && (platform === 'spacebar' ? sb.signedIn && sbInChat : s.signedIn && !!s.active);
   const onLogin = platform === 'spacebar' ? !sb.signedIn : !s.signedIn;
   const barColor = (inChat || onLogin ? CANVAS : CHROME)[theme];
   useEffect(() => {
@@ -980,6 +1043,9 @@ export function App() {
             style={{ backgroundColor: CANVAS[theme], transform: `translateX(${inChat ? 0 : width}px)`, transition: SLIDE }}
           />
         ) : null}
+        <Backdrop />
+        {/* Settings fill a phone's screen: the bars go with the page, not with the dimmed app behind it. */}
+        {compact && settingsP.mounted ? <view className={`SysBarFill ${mo(settingsP.state === 'exit' ? 'exit-fade' : 'enter-fade')}`} style={{ backgroundColor: (settingsList ? CHROME : CANVAS)[theme] }} /> : null}
       </view>
     ) : null;
   const phoneFrame = !IS_MOBILE && preview.split(',').includes('phone');
@@ -995,6 +1061,7 @@ export function App() {
     <SettingsSheet
       exiting={settingsP.state === 'exit'}
       initialPage={lastSettingsPage.current}
+      onList={setSettingsList}
       settings={settings}
       mode={mode}
       onChange={updateSettings}
@@ -1019,11 +1086,10 @@ export function App() {
       sb={
         sb.signedIn
           ? {
-              user: sb.me,
-              avatar: sb.me ? sb.images[`u:${sb.me.id}`] : null,
-              instance: sb.instance,
-              conn: sb.conn,
-              tokenSaved: !!sbSaved?.remember,
+              s: sb,
+              command: sbCommand,
+              act: sbDispatch,
+              saved: sbSaved,
               onForget: () => {
                 const acct = sbSavedRef.current;
                 if (!acct) return;
@@ -1032,9 +1098,18 @@ export function App() {
                 if (sbCreds) sbCreds = { ...sbCreds, remember: false };
               },
               onSignOut: sbSignOut,
+              onUse: sbUse,
+              onRemove: (a) => {
+                const acct = sbSavedRef.current;
+                send({ type: 'sb_forget_token', instance: a.instance, login: a.login });
+                if (acct) setSbSaved(patchAccount(acct, a, { remember: false }));
+              },
+              onAdd: sbAdd,
             }
           : null
       }
+      cacheBytes={sb.cacheBytes}
+      onCache={(clear) => sbCommand({ type: 'sb_cache', clear })}
       xmppSignedIn={s.signedIn}
       onClearHistory={() =>
         setConfirm({
@@ -1067,7 +1142,21 @@ export function App() {
     ) : null;
 
   let body;
-  if (platform === 'spacebar' && sb.signedIn) {
+  if (!loaded || (boot && platform === 'spacebar' && !sb.signedIn && !sb.loginError)) {
+    // Nothing to show for a moment: settings, or what is kept of the account, are being read.
+    body = <view className="Terms" />;
+  } else if (settings.terms !== TERMS_VERSION) {
+    body = (
+      <TermsScreen
+        compact={compact}
+        onAccept={() => {
+          updateSettings({ ...settingsRef.current, terms: TERMS_VERSION });
+          begin.current?.();
+          begin.current = null;
+        }}
+      />
+    );
+  } else if (platform === 'spacebar' && sb.signedIn) {
     body = (
       <view className="Shell">
         <SbShell
@@ -1075,6 +1164,7 @@ export function App() {
           width={width}
           backRef={sbBack}
           onBackState={setSbCanBack}
+          onChatState={setSbInChat}
           preview={preview}
           menu={sbMenuP.mounted}
           menuExiting={sbMenuP.state === 'exit'}
@@ -1105,6 +1195,7 @@ export function App() {
           collapsed={collapsed}
           onToggleCollapsed={toggleCollapsed}
         />
+        <Backdrop layer="app" />
         {settingsSheet}
         {confirmSheet}
       </view>
@@ -1115,7 +1206,9 @@ export function App() {
       error: sb.loginError,
       steps: sb.loginSteps,
       mfa: sb.mfa,
-      saved: sbSaved,
+      saved: adding ? null : sbSaved,
+      accounts: [...(sbSaved ? [sbSaved] : []), ...(sbSaved?.others ?? [])].filter((a) => a.remember),
+      onUse: sbUse,
       signedIn: sb.signedIn,
       onSubmit: sbSignIn,
       onMfa: (code: string) => {
@@ -1130,7 +1223,7 @@ export function App() {
     };
     body = (
       <Login
-        key={loaded ? 'ready' : 'boot'}
+        key={`${loaded ? 'ready' : 'boot'}${adding ? '-add' : ''}`}
         platform={platform}
         onPlatform={setPlatform}
         sb={sbLogin}
@@ -1415,6 +1508,7 @@ export function App() {
             onClose={() => setAccount(false)}
           />
         ) : null}
+        <Backdrop layer="app" />
         {settingsSheet}
         {confirmSheet}
         {omemoP.mounted && lastOmemo.current ? (

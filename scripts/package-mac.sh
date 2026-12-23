@@ -18,6 +18,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/rust-paths.sh"
 APPDIR="$ROOT/app"
 IDENTITY="${MAC_SIGN_IDENTITY:--}"
 die() { echo "package-mac: $*" >&2; exit 1; }

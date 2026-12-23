@@ -407,6 +407,42 @@ export interface SbMessage {
   pinned?: boolean;
 }
 
+/** A custom status: text, an emoji, or both. */
+export interface SbCustomStatus {
+  text: string;
+  emoji?: string | null;
+  /** ms; none: until you clear it. */
+  expires_at?: number | null;
+}
+
+/** An entry of the server list: a folder (it has an id), or one server alone. */
+export interface SbFolder {
+  id?: number | null;
+  name?: string | null;
+  color?: number | null;
+  guild_ids: string[];
+}
+
+export interface SbSettings {
+  status: SbStatus;
+  custom?: SbCustomStatus | null;
+  folders: SbFolder[];
+}
+export type SbStatus = 'online' | 'idle' | 'dnd' | 'invisible';
+
+/** How you sign in, as the instance has it. */
+export interface SbAccount {
+  username: string;
+  discriminator?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  verified: boolean;
+  /** Two-factor authentication is on. */
+  mfa: boolean;
+  /** Security keys. */
+  keys: { id: string; name: string }[];
+}
+
 /** Where you last read a channel (synced across devices). */
 export interface SbReadState {
   channel_id: string;
@@ -419,7 +455,15 @@ export type SbEvent =
   | { type: 'sb_state'; state: ConnState; user?: SbUser | null; instance?: string | null }
   | { type: 'sb_mfa_required' }
   | { type: 'sb_token_saved'; instance: string; login: string; saved: boolean }
-  | { type: 'sb_ready'; user: SbUser; guilds: SbGuild[]; dms: SbChannel[]; members?: SbMember[]; relationships?: SbRelationship[]; read_states?: SbReadState[]; notify?: SbNotify[] }
+  /** Synced settings: your status, custom status, server order and folders. */
+  | { type: 'sb_settings'; settings: SbSettings }
+  | { type: 'sb_account'; account: SbAccount | null; error?: string | null }
+  | { type: 'sb_mfa_setup'; secret: string; qr?: string | null }
+  | { type: 'sb_backup_codes'; codes: string[] }
+  /** Bytes of Spacebar kept on this device. */
+  | { type: 'sb_cache'; bytes: number }
+  /** `cached`: from the last session, shown until the instance answers. */
+  | { type: 'sb_ready'; cached?: boolean; user: SbUser; guilds: SbGuild[]; dms: SbChannel[]; members?: SbMember[]; relationships?: SbRelationship[]; read_states?: SbReadState[]; notify?: SbNotify[] }
   | { type: 'sb_notify'; settings: SbNotify }
   /** Something asked for is finished: `op` is the command's error code. */
   | { type: 'sb_done'; op: string }
@@ -479,7 +523,7 @@ export type SbEvent =
   | { type: 'sb_user_updated'; user: SbUser }
   | { type: 'sb_member_removed'; guild_id: string; user_id: string }
   | { type: 'sb_recipient'; channel_id: string; user: SbUser; add: boolean }
-  | { type: 'sb_history'; channel_id: string; before?: string | null; around?: string | null; messages: SbMessage[]; complete: boolean }
+  | { type: 'sb_history'; channel_id: string; before?: string | null; cached?: boolean; around?: string | null; messages: SbMessage[]; complete: boolean }
   | { type: 'sb_avatar'; key: string; data?: string | null };
 
 export type BackendEvent =
@@ -625,7 +669,20 @@ export type Command =
   | { type: 'sb_member_role'; guild_id: string; user_id: string; role_id: string; add: boolean }
   | { type: 'sb_create_thread'; channel_id: string; message_id: string; name: string }
   | { type: 'sb_vote'; channel_id: string; message_id: string; answer_ids: string[] }
-  | { type: 'sb_set_status'; status: 'online' | 'idle' | 'dnd' | 'invisible' }
+  | { type: 'sb_set_status'; status: SbStatus }
+  /** Empty text and no emoji: clear it. */
+  | { type: 'sb_set_custom_status'; text: string; emoji?: string; expires_at?: number }
+  | { type: 'sb_set_folders'; folders: SbFolder[] }
+  | { type: 'sb_account' }
+  | { type: 'sb_edit_account'; password: string; email?: string; discriminator?: string; new_password?: string }
+  | { type: 'sb_mfa_setup' }
+  | { type: 'sb_mfa_enable'; password: string; secret: string; code: string }
+  | { type: 'sb_mfa_disable'; code: string }
+  | { type: 'sb_backup_codes'; password: string; regenerate: boolean }
+  | { type: 'sb_remove_key'; id: string }
+  | { type: 'sb_close_account'; password: string; delete: boolean; confirm: string }
+  | { type: 'cache_settings'; keep: boolean }
+  | { type: 'sb_cache'; clear?: boolean }
   | { type: 'sb_group_dm'; user_ids: string[] }
   | { type: 'sb_history'; channel_id: string; before?: string; around?: string }
   | { type: 'sb_ack'; channel_id: string; message_id: string }
@@ -690,6 +747,10 @@ export interface Settings {
   previews?: 'any' | 'instance';
   /** Android: look for a new release on GitHub each time Arkta starts. */
   updates?: 'auto' | 'manual';
+  /** Keep Spacebar servers, recent messages and pictures on this device, so they show at once. */
+  cache?: 'keep' | 'off';
+  /** The terms accepted on this device (Terms.tsx). */
+  terms?: '1';
 }
 export const DEFAULT_SETTINGS: Settings = { look: 'arkta', mode: 'system', motion: 'full', platform: 'xmpp', notify: 'text', history: 'keep' };
 
@@ -734,6 +795,10 @@ export interface SavedSbAccount {
   login: string;
   /** Its session token is saved in the Keychain (by the backend). */
   remember: boolean;
+  /** What to call it in a list. */
+  name?: string;
+  /** Other accounts signed in to here, to switch to (at most 9). */
+  others?: Omit<SavedSbAccount, 'others'>[];
 }
 
 /** Copy text to the system clipboard (through the host). */

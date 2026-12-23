@@ -109,6 +109,24 @@ const ALLOWED = new Set([
   'sb_delete_emoji',
   'sb_sessions',
   'sb_end_session',
+  'media_settings',
+  'cache_settings',
+  'omemo_chat',
+  'omemo_set',
+  'omemo_trust',
+  'sb_ack_bulk',
+  'sb_mentions',
+  'sb_set_custom_status',
+  'sb_set_folders',
+  'sb_account',
+  'sb_edit_account',
+  'sb_mfa_setup',
+  'sb_mfa_enable',
+  'sb_mfa_disable',
+  'sb_backup_codes',
+  'sb_remove_key',
+  'sb_close_account',
+  'sb_cache',
   // sb_send_files, sb_set_picture and sb_file_preview are not here: only the host sends
   // them, with paths the user picked in the native dialog.
 ]);
@@ -189,6 +207,9 @@ const SETTINGS_SCHEMA: Record<string, readonly string[]> = {
   platform: ['xmpp', 'spacebar'],
   previews: ['any', 'instance'],
   updates: ['auto', 'manual'],
+  cache: ['keep', 'off'],
+  // The version of the terms accepted here.
+  terms: ['1'],
 };
 
 function cleanSettings(raw: unknown): Record<string, string> {
@@ -225,7 +246,7 @@ function saveSettings(raw: unknown): boolean {
 
 /**
  * Spacebar sidebar sections you collapsed: `c:<category id>` and `t:<channel id>`
- * (that channel's threads hidden), and conversations you muted, `m:<id>` (Spacebar has nowhere
+ * (that channel's threads hidden), open server folders, `f:<id>`, and conversations you muted, `m:<id>` (Spacebar has nowhere
  * to keep those). Ids only, nothing about messages.
  */
 const SIDEBAR_FILE = path.join(SETTINGS_DIR, 'sidebar.json');
@@ -233,7 +254,7 @@ const SIDEBAR_FILE = path.join(SETTINGS_DIR, 'sidebar.json');
 function cleanCollapsed(raw: unknown): string[] {
   const list = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).collapsed : null;
   if (!Array.isArray(list)) return [];
-  const ok = list.filter((k): k is string => typeof k === 'string' && (/^[ctm]:\d{1,25}$/.test(k) || /^x:(rooms|people)$/.test(k)));
+  const ok = list.filter((k): k is string => typeof k === 'string' && (/^[ctmf]:\d{1,25}$/.test(k) || /^x:(rooms|people)$/.test(k)));
   return [...new Set(ok)].slice(-2000);
 }
 
@@ -312,16 +333,25 @@ interface SbAccount {
   instance: string;
   login: string;
   remember: boolean;
+  /** Shown in the list of accounts. */
+  name?: string;
+  /** Other accounts signed in to here, to switch to. */
+  others?: SbAccount[];
 }
 
-function cleanSbAccount(raw: unknown): SbAccount | null {
+function cleanSbAccount(raw: unknown, one = false): SbAccount | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const instance = typeof r.instance === 'string' ? r.instance.trim() : '';
   const login = typeof r.login === 'string' ? r.login.trim() : '';
   if (!instance || instance.length > 300 || /\s/.test(instance)) return null;
   if (!login || login.length > 320 || /\s/.test(login)) return null;
-  return { instance, login, remember: r.remember === true };
+  const out: SbAccount = { instance, login, remember: r.remember === true };
+  if (typeof r.name === 'string' && r.name.trim()) out.name = r.name.trim().slice(0, 64);
+  if (!one && Array.isArray(r.others)) {
+    out.others = r.others.slice(0, 9).flatMap((o) => cleanSbAccount(o, true) ?? []);
+  }
+  return out;
 }
 
 function loadSbAccount(): SbAccount | null {

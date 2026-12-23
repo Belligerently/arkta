@@ -1,6 +1,6 @@
 {
   "name": "app",
-  "version": "0.4.0-alpha",
+  "version": "0.5.0-alpha",
   "description": "Arkta, a client for XMPP and Spacebar",
   "author": "The Arkta contributors",
   "type": "module",
@@ -17,9 +17,9 @@
   "devDependencies": {
     "@lynx-js/config-rsbuild-plugin": "latest",
     "@lynx-js/lynx-core": "latest",
-    "@lynx-js/lynxtron": "0.0.34",
-    "@lynx-js/lynxtron-builder": "0.0.34",
-    "@lynx-js/lynxtron-dev-plugins": "0.0.34",
+    "@lynx-js/lynxtron": "0.0.35",
+    "@lynx-js/lynxtron-builder": "0.0.35",
+    "@lynx-js/lynxtron-dev-plugins": "0.0.35",
     "@lynx-js/preact-devtools": "latest",
     "@lynx-js/react": "latest",
     "@lynx-js/react-rsbuild-plugin": "latest",

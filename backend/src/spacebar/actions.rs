@@ -538,18 +538,6 @@ impl Ctx {
                     Ok(())
                 });
             }
-            Command::SbSetStatus { status } => {
-                if !matches!(status.as_str(), "online" | "idle" | "dnd" | "invisible") {
-                    return Next::Continue;
-                }
-                if let Ok(mut s) = self.status.lock() {
-                    *s = status.clone();
-                }
-                return Next::Gateway(json!({
-                    "op": 3,
-                    "d": { "since": 0, "activities": [], "status": status, "afk": false }
-                }));
-            }
             Command::SbGroupDm { user_ids } => {
                 if user_ids.is_empty() || user_ids.len() > 9 || user_ids.iter().any(|u| !is_snowflake(u)) {
                     return Next::Continue;
@@ -610,12 +598,15 @@ impl Ctx {
         }
         let ctx = self.clone();
         tokio::spawn(async move {
-            let data = async {
-                let _permit = ctx.fetches.acquire().await.ok()?;
-                let bytes = ctx.rest.media(&url, crate::avatar::MAX_MEDIA_BYTES).await?;
-                tokio::task::spawn_blocking(move || crate::avatar::media_to_data_uri(&bytes)).await.ok()?.ok()
-            }
-            .await;
+            // The address without its query: some instances sign it anew each time.
+            let what = format!("{key} {}", url.split('?').next().unwrap_or_default());
+            let data = ctx
+                .picture(what, async {
+                    let _permit = ctx.fetches.acquire().await.ok()?;
+                    let bytes = ctx.rest.media(&url, crate::avatar::MAX_MEDIA_BYTES).await?;
+                    tokio::task::spawn_blocking(move || crate::avatar::media_to_data_uri(&bytes)).await.ok()?.ok()
+                })
+                .await;
             // Only one fetch per key at a time; once answered, the UI may drop the
             // image to save memory and ask for it again later.
             if let Ok(mut sent) = ctx.sent.lock() {

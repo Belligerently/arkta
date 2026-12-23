@@ -42,12 +42,16 @@ mac:
   hardenedRuntime: false
 dmg:
   title: Arkta ${version}
+# Windows: an installer, one file that runs without installing, and (only on Windows, where the
+# tool that makes it runs) an MSI for managed computers. See scripts/package-win.sh.
 win:
   extraResources:
     - from: ../backend/target/x86_64-pc-windows-gnu/release/xmpp-core.exe
       to: bin/xmpp-core.exe
   target:
     - target: nsis
+      arch: x64
+    - target: portable
       arch: x64
   artifactName: Arkta-${version}-win-x64.${ext}
 # The newer installer compiler: it runs natively on Apple silicon.
@@ -57,6 +61,16 @@ nsis:
   artifactName: Arkta-${version}-win-x64-Setup.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+portable:
+  artifactName: Arkta-${version}-win-x64-Portable.${ext}
+msi:
+  artifactName: Arkta-${version}-win-x64.${ext}
+  # The same product in every version, so a newer MSI replaces an older one.
+  upgradeCode: 7E0C5B8A-3D7F-4C0B-9C55-2A1B6E94D0F3
+  oneClick: false
   perMachine: false
   createDesktopShortcut: true
   createStartMenuShortcut: true

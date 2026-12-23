@@ -725,7 +725,8 @@
 /* ============================================================
    Overlays
    ============================================================ */
-.Scrim { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; display: flex; align-items: center; justify-content: center; background-color: var(--scrim); }
+.Scrim { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; display: flex; align-items: center; justify-content: center; }
+.Backdrop { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; background-color: var(--scrim); }
 .Sheet {
   display: flex;
   flex-direction: column;
@@ -1257,11 +1258,11 @@
 .SbJumbo { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; margin: 2px 0px; }
 .SbJumboCell { margin: 0px 4px 4px 0px; }
 .SbJumboText { color: var(--text); }
-.SbEmojiPicker { display: flex; flex-direction: column; align-self: flex-end; width: 420px; height: 300px; margin: 0px 0px 6px 0px; border-radius: 12px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 6px 20px var(--shadow-soft); overflow: hidden; }
+.SbEmojiPicker { display: flex; flex-direction: column; flex-shrink: 1; width: 420px; max-width: 100%; height: 300px; border-radius: 12px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 6px 20px var(--shadow-soft); overflow: hidden; }
 .SbEmojiTabs { display: flex; flex-direction: row; align-items: center; padding: 6px 6px 6px 8px; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: var(--line); }
 .SbEmojiTabScroll { flex: 1; height: 28px; }
 .SbEmojiTabRow { display: flex; flex-direction: row; align-items: center; height: 28px; }
-.SbEmojiTab { display: flex; align-items: center; height: 26px; padding: 0px 10px; margin-right: 4px; border-radius: 13px; cursor: pointer; }
+.SbEmojiTab { transition: background-color 160ms linear; display: flex; align-items: center; height: 26px; padding: 0px 10px; margin-right: 4px; border-radius: 13px; cursor: pointer; }
 .SbEmojiTab-on { background-color: var(--signal-tint); }
 .SbEmojiTabText { color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .SbEmojiTabText-on { color: var(--signal); font-weight: 600; }
@@ -1492,10 +1493,23 @@
 .SbRadio { display: flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 9px; border-width: 1.5px; border-style: solid; border-color: var(--line-strong); background-color: var(--raised); flex-shrink: 0; }
 .SbRadio-on { border-color: var(--signal); }
 .SbRadioDot { width: 9px; height: 9px; border-radius: 5px; background-color: var(--signal); }
-.SbEditBanner { height: 92px; border-radius: var(--r-card); overflow: hidden; flex-shrink: 0; }
+/* Edit profile: laid out like the profile card. */
+.SbEdit { padding-top: 6px; }
+.SbEditTop { position: relative; height: 134px; flex-shrink: 0; }
+.SbEditBanner { position: relative; height: 100px; border-radius: var(--r-card); overflow: hidden; cursor: pointer; }
 .SbEditBannerImg { width: 100%; height: 100%; }
-.SbEditPics { display: flex; flex-direction: row; align-items: center; margin-top: 12px; }
-.SbEditPicBtns { display: flex; flex-direction: row; flex-wrap: wrap; row-gap: 7px; flex: 1; margin-left: 12px; }
+.SbEditAv { position: absolute; left: 14px; top: 56px; display: flex; padding: 5px; border-radius: 39px; background-color: var(--raised); cursor: pointer; }
+.SbEditBadge { position: absolute; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 14px; background-color: rgba(0, 0, 0, 0.55); }
+.SbEditBadge-banner { top: 10px; right: 10px; }
+.SbEditBadge-av { right: 1px; bottom: 1px; width: 26px; height: 26px; border-width: 2px; border-style: solid; border-color: var(--raised); background-color: #327ba5; }
+.SbEditPick { display: flex; flex-direction: row; margin-top: 10px; }
+.SbEditHint { margin-top: 8px; }
+.SbHues { display: flex; flex-direction: row; justify-content: space-between; max-width: 340px; }
+.SbHue { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: transparent; cursor: pointer; }
+.SbHue-on { border-color: var(--text); }
+.SbHueDot { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 10px; }
+.SbFormFoot { display: flex; flex-direction: column; flex-shrink: 0; padding: 12px 22px 16px 22px; border-top-width: 1px; border-style: solid; border-color: var(--line); }
+.SbFormFootRow { display: flex; flex-direction: row; }
 .SbSwatches { display: flex; flex-direction: row; flex-wrap: wrap; }
 .SbSwatch { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 0px 8px 8px 0px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: transparent; cursor: pointer; }
 .SbSwatch-on { border-color: var(--text); }
@@ -1527,8 +1541,15 @@
 .SbReactorTabRow { display: flex; flex-direction: row; align-items: center; height: 28px; }
 .SbReactorList { height: 260px; }
 .SbReactor { height: 38px; border-radius: var(--r-row); }
-.SbDevice { display: flex; flex-direction: row; align-items: center; padding: 9px 4px; border-bottom-width: 1px; border-style: solid; border-color: var(--line); }
-.SbDeviceInfo { display: flex; flex-direction: column; flex: 1; margin: 0px 10px; }
+.SbDevice { display: flex; flex-direction: row; align-items: center; padding: 11px 12px; }
+.SbDevice-line { padding: 9px 4px; border-bottom-width: 1px; border-style: solid; border-color: var(--line); }
+.SbDevice-sep { border-top-width: 1px; border-style: solid; border-color: var(--line); }
+.SbDeviceHead { margin: 16px 0px 7px 2px; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: 0.6px; }
+.SbDeviceCard { display: flex; flex-direction: column; flex-shrink: 0; border-radius: var(--r-card); border-width: 1px; border-style: solid; border-color: var(--line); background-color: var(--sunken); }
+.SbDeviceIcon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 18px; background-color: var(--field-quiet); }
+.SbDeviceIcon-me { background-color: var(--signal-tint); }
+.SbDeviceAll { display: flex; flex-direction: row; margin-top: 14px; }
+.SbDeviceInfo { display: flex; flex-direction: column; flex: 1; margin: 0px 10px 0px 12px; }
 .SbDeviceInfo-first { margin-left: 2px; }
 .SbDeviceName { color: var(--text); font-size: 13px; font-weight: 600; }
 .SbDeviceSub { color: var(--text-2); font-size: 11.5px; line-height: 16px; margin-top: 1px; }
@@ -1544,3 +1565,118 @@
 .SbCodeCopy { color: var(--signal); font-size: 11px; font-weight: 600; cursor: pointer; }
 .SbFolded { display: flex; flex-direction: row; align-items: center; padding: 6px 18px; cursor: pointer; }
 .SbFoldedText { color: var(--text-3); font-size: 12px; margin-left: 7px; }
+
+/* Pickers above the message box: they float over the chat (0.5.0). */
+@keyframes kf-panel-in { 0% { opacity: 0; transform: translateY(18px) scale(0.98); } 100% { opacity: 1; transform: translateY(0px) scale(1); } }
+@keyframes kf-panel-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: translateY(12px) scale(0.98); } }
+.enter-panel { animation: kf-panel-in 240ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
+.exit-panel { animation: kf-panel-out 150ms cubic-bezier(0.3, 0, 0.8, 0.15) forwards; }
+@keyframes kf-tab-right { 0% { opacity: 0; transform: translateX(22px); } 100% { opacity: 1; transform: translateX(0px); } }
+@keyframes kf-tab-left { 0% { opacity: 0; transform: translateX(-22px); } 100% { opacity: 1; transform: translateX(0px); } }
+.enter-tab-right { animation: kf-tab-right 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+.enter-tab-left { animation: kf-tab-left 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+.SbPanel { position: absolute; left: 16px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; z-index: 6; }
+.SbPanel-left { align-items: flex-start; }
+.SbFoot { display: flex; flex-direction: column; flex-shrink: 0; }
+/* The + turns into a × while its menu is open. */
+.PlusTurn { display: flex; transition: transform 220ms cubic-bezier(0.2, 0, 0, 1); }
+.PlusTurn-on { transform: rotate(45deg); }
+
+/* ============================================================
+   Terms, and the blank moment while the app starts
+   ============================================================ */
+.Terms { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; background-color: var(--canvas); }
+.TermsDrag { position: relative; height: 40px; width: 100%; flex-shrink: 0; }
+.TermsScroll { flex: 1; min-height: 0px; width: 100%; }
+.TermsMid { display: flex; flex-direction: column; align-items: center; width: 100%; }
+.TermsBody { display: flex; flex-direction: column; width: 560px; max-width: 100%; padding: 24px 28px 24px 28px; }
+.TermsBody-phone { width: 100%; padding-left: 24px; padding-right: 24px; }
+.TermsHead { color: var(--text); font-size: 26px; font-weight: 700; letter-spacing: -0.6px; margin-bottom: 14px; }
+.TermsFoot { display: flex; flex-direction: column; flex-shrink: 0; width: 100%; border-top-width: 1px; border-style: solid; border-color: var(--line); }
+.TermsFootIn { display: flex; flex-direction: column; align-items: flex-start; width: 560px; max-width: 100%; margin-left: auto; margin-right: auto; padding: 14px 28px 22px 28px; }
+.TermsNote { color: var(--text-2); font-size: 12.5px; line-height: 18px; margin-bottom: 12px; }
+.TermRow { display: flex; flex-direction: row; align-items: flex-start; padding: 10px 0px; }
+.TermIcon { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 16px; background-color: var(--sunken); flex-shrink: 0; }
+.TermCopy { display: flex; flex-direction: column; flex: 1; margin-left: 14px; }
+.TermTitle { color: var(--text); font-size: 14px; line-height: 20px; font-weight: 700; }
+.TermText { color: var(--text-2); font-size: 13px; line-height: 19px; margin-top: 2px; }
+
+/* ============================================================
+   Server folders on the rail, and arranging servers
+   ============================================================ */
+.RailFolder { position: relative; display: flex; flex-direction: column; width: 72px; }
+.RailFolderBg { position: absolute; left: 10px; right: 10px; top: 0px; bottom: 0px; border-radius: 20px; }
+.RailFolderBtn { border-radius: 14px; box-shadow: none; }
+.FolderGrid { display: flex; flex-direction: row; flex-wrap: wrap; }
+.FolderMini { display: flex; margin: 1px; }
+.ArrangePage { flex-shrink: 1; min-height: 0px; }
+.ArrangeBody { display: flex; flex-direction: column; padding: 10px 14px 10px 8px; min-height: 160px; }
+.ArrangeBody-pad { padding-left: 22px; padding-right: 22px; }
+.ArrangeRow { display: flex; flex-direction: row; align-items: center; flex: 1; height: 100%; cursor: pointer; }
+.ArrangeFolder { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; border-width: 1px; border-style: solid; }
+.ArrangeCopy { display: flex; flex-direction: column; flex: 1; margin: 0px 10px 0px 12px; }
+.ArrangeName { color: var(--text); font-size: 14px; font-weight: 600; }
+.ArrangeSub { color: var(--text-2); font-size: 12px; margin-top: 1px; }
+.ArrangeWho { display: flex; flex-direction: row; align-items: center; margin-bottom: 8px; }
+.ArrangeWhoText { flex: 1; margin-left: 12px; font-size: 13px; }
+.ArrangeLine { display: flex; flex-direction: row; align-items: center; height: 44px; cursor: pointer; }
+.ArrangeLineText { flex: 1; color: var(--text); font-size: 14px; margin: 0px 10px 0px 12px; }
+.DragBox { position: relative; display: flex; flex-direction: column; }
+.DragRow { position: relative; display: flex; flex-direction: row; align-items: center; background-color: var(--canvas); border-radius: var(--r-row); }
+.DragGrip { display: flex; align-items: center; justify-content: center; width: 38px; height: 100%; flex-shrink: 0; cursor: grab; }
+.DragIn { display: flex; flex-direction: row; flex: 1; height: 100%; }
+.DragBtns { display: flex; flex-direction: row; justify-content: flex-end; width: 52px; flex-shrink: 0; }
+
+/* ============================================================
+   Custom status
+   ============================================================ */
+.SbCustom { display: flex; flex-direction: row; align-items: center; padding: 5px 6px 5px 10px; }
+.SbCustomMain { display: flex; flex-direction: column; flex: 1; cursor: pointer; }
+.SbCustomText { color: var(--text); font-size: 12.5px; line-height: 17px; }
+.SbCustomEnds { color: var(--text-2); font-size: 11px; margin-top: 1px; }
+.StatusRow { display: flex; flex-direction: row; align-items: center; }
+.StatusEmoji { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 20px; background-color: var(--sunken); margin-right: 10px; flex-shrink: 0; cursor: pointer; }
+.StatusEmoji-on { background-color: var(--signal-tint); }
+.StatusEmojiText { font-size: 20px; }
+.StatusField { display: flex; flex-direction: column; flex: 1; }
+.StatusPicker { display: flex; flex-direction: column; margin-top: 12px; }
+.StatusNoEmoji { margin: 8px 0px 0px 0px; align-self: flex-start; }
+
+/* ============================================================
+   Settings: Spacebar account, search, storage
+   ============================================================ */
+.AccCard { display: flex; flex-direction: column; margin-top: 2px; padding: 2px 14px; border-radius: var(--r-card); background-color: var(--sunken); }
+.AccRow { display: flex; flex-direction: column; }
+.AccRowTop { display: flex; flex-direction: row; align-items: center; min-height: 46px; padding: 6px 0px; cursor: pointer; }
+.AccCopy { display: flex; flex-direction: column; flex: 1; margin: 0px 12px 0px 12px; }
+.AccLabel { color: var(--text); font-size: 13.5px; font-weight: 600; }
+.AccLabel-danger { color: var(--danger); }
+.AccValue { color: var(--text-2); font-size: 12px; line-height: 16px; margin-top: 1px; }
+.AccValue-warn { color: var(--warn); }
+.AccAction { color: var(--signal); font-size: 12.5px; font-weight: 600; flex-shrink: 0; }
+.AccAction-now { color: var(--text-2); }
+.AccAction-danger { color: var(--danger); }
+.AccForm { display: flex; flex-direction: column; padding: 0px 0px 14px 0px; }
+.AccStep { color: var(--text); font-size: 12.5px; line-height: 18px; }
+.AccQr { display: flex; align-self: flex-start; margin-top: 12px; padding: 6px; border-radius: 12px; background-color: #ffffff; }
+.AccQrImg { width: 176px; height: 176px; }
+.AccSecret { color: var(--text); font-size: 12.5px; line-height: 19px; font-family: Menlo; margin-top: 10px; }
+.AccCodes { display: flex; flex-direction: row; flex-wrap: wrap; }
+.AccCode { width: 50%; color: var(--text); font-size: 13px; line-height: 24px; font-family: Menlo; }
+.AccWait { display: flex; flex-direction: row; align-items: center; margin-top: 14px; }
+.AccWaitText { color: var(--text-2); font-size: 12.5px; margin-left: 8px; }
+.AccInline { margin-top: 0px; }
+.AccActions { flex-wrap: wrap; }
+.SetCache { align-items: center; }
+.SetCacheText { flex: 1; color: var(--text-2); font-size: 12.5px; }
+.SetSearch { display: flex; flex-direction: column; margin-bottom: 10px; }
+.SetHits { flex: 1; min-height: 0px; }
+.SetHit { display: flex; flex-direction: column; padding: 8px 12px; border-radius: var(--r-row); cursor: pointer; }
+.SetHitText { color: var(--text); font-size: 13.5px; }
+.SetHitPage { color: var(--text-2); font-size: 11.5px; margin-top: 1px; }
+.SetHitNone { color: var(--text-2); font-size: 12.5px; padding: 8px 12px; }
+.LoginAccounts { display: flex; flex-direction: column; margin-top: 14px; }
+.LoginAccount { display: flex; flex-direction: row; align-items: center; height: 50px; margin-bottom: 6px; padding: 0px 14px 0px 10px; border-radius: var(--r-card); background-color: var(--sunken); cursor: pointer; }
+.LoginAccountCopy { display: flex; flex-direction: column; flex: 1; margin: 0px 10px; }
+.LoginAccountName { color: var(--text); font-size: 13.5px; font-weight: 600; }
+.LoginAccountAt { color: var(--text-2); font-size: 12px; margin-top: 1px; }

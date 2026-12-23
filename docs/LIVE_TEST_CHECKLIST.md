@@ -106,6 +106,20 @@ If something fails, the app's log is the quickest clue: run the app from a termi
 `npm start` in `app/` and copy the lines around the error. Logs never contain passwords or
 tokens.
 
+### 0.5.0
+
+- [ ] First start after updating: the terms show once, and not again.
+- [ ] Close and reopen Arkta: servers and the last channel's messages show at once, then update. Try it in flight mode, too.
+- [ ] Settings › Spacebar on this device: the size shows; *Clear* and *Don't keep* empty it.
+- [ ] Drag a server to another place, put two in a folder, name and colour it. Another client shows the same after reconnecting.
+- [ ] Set a custom status with an emoji that clears in 30 minutes; someone else sees it, and it goes.
+- [ ] Settings › Account shows your username, tag and email. Change something harmless (the tag) and back.
+- [ ] Turn on two-factor authentication, save the backup codes, sign out and in with a code, turn it off.
+- [ ] Add a second account, switch both ways, remove it.
+- [ ] Inbox › Mentions lists recent mentions; *Mark all read* stays read on another client.
+- [ ] Privacy & security › Spacebar link previews › *Server only*: pictures of other sites show as links.
+- [ ] XMPP: tap the lock in a chat, turn encryption off and on, distrust and trust a device (another client confirms).
+
 ## Android (a phone or the emulator; build with `scripts/build-android.sh`)
 
 Sign-in and storage

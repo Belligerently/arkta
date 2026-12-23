@@ -31,6 +31,10 @@ import type {
   SbBanEntry,
   SbInviteEntry,
   SbSession,
+  SbAccount,
+  SbFolder,
+  SbSettings,
+  SbCustomStatus,
 } from './xmpp';
 
 export interface SbMsg {
@@ -97,6 +101,8 @@ export interface SbChan {
   jumped?: boolean;
   /** Scroll to and highlight this message once it shows. */
   jumpTo?: string | null;
+  /** What shows came from the last session's copy; the instance's own is on its way. */
+  cached?: boolean;
 }
 
 /** Which list the channel pane shows: direct messages or one guild. */
@@ -105,6 +111,8 @@ export const HOME = '@me';
 export interface SbState {
   conn: ConnState;
   signedIn: boolean;
+  /** Servers and channels are the last session's copy; the instance hasn't answered yet. */
+  cached: boolean;
   busy: boolean;
   loginError: string;
   loginSteps: string[];
@@ -162,6 +170,16 @@ export interface SbState {
   bans: Record<string, { list: SbBanEntry[] | null; error?: string | null }>;
   invites: Record<string, { list: SbInviteEntry[] | null; error?: string | null }>;
   sessions: { list: SbSession[] | null; error?: string | null } | null;
+  /** Your status, custom status, server order and folders (null: not known yet). */
+  settings: SbSettings | null;
+  /** Your sign-in details (Settings › Account); null until asked for. */
+  account: { data: SbAccount | null; error?: string | null } | null;
+  /** Setting up two-factor authentication: the code to scan. */
+  mfaSetup: { secret: string; qr?: string | null } | null;
+  /** Shown once after they were made. */
+  backupCodes: string[] | null;
+  /** Bytes kept on this device (null: not asked). */
+  cacheBytes: number | null;
   /** Counts finished (or refused) changes, by what they were, so a form knows when to stop waiting. */
   done: Record<string, number>;
   failed: Record<string, { n: number; message: string }>;
@@ -183,6 +201,7 @@ export const MENTION_PAGE = 25;
 export const sbInitial: SbState = {
   conn: 'disconnected',
   signedIn: false,
+  cached: false,
   busy: false,
   loginError: '',
   loginSteps: [],
@@ -219,6 +238,11 @@ export const sbInitial: SbState = {
   bans: {},
   invites: {},
   sessions: null,
+  settings: null,
+  account: null,
+  mfaSetup: null,
+  backupCodes: null,
+  cacheBytes: null,
   done: {},
   failed: {},
 };
@@ -266,6 +290,9 @@ export type SbAction =
   | { t: 'gifs'; query: string | null }
   | { t: 'reactors'; at: { channelId: string; messageId: string; emoji: string } | null }
   | { t: 'loadList'; what: 'bans' | 'invites' | 'sessions'; guild?: string }
+  /** The account page closed: forget what it showed (addresses, setup codes). */
+  | { t: 'accountDone' }
+  | { t: 'mfaDone' }
   | { t: 'replace'; state: SbState };
 
 /** Error codes that belong on the sign-in page while not signed in. */
@@ -285,7 +312,7 @@ const LOGIN_CODES = [
 ];
 
 /** Errors the form that caused them shows (not a notice behind it). */
-const FORM_CODES = ['sb_profile_edit'];
+const FORM_CODES = ['sb_profile_edit', 'sb_account'];
 
 export function isSbEvent(ev: BackendEvent): boolean {
   return ev.type.startsWith('sb_') || (ev.type === 'error' && ev.code.startsWith('sb_'));
@@ -571,7 +598,11 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       // After a reconnect, messages sent while the gateway was down are missing:
       // channels fetch their newest page again the next time they show.
       const chans: Record<string, SbChan> = {};
-      for (const [id, c] of Object.entries(s.chans)) chans[id] = c.loaded ? { ...c, loaded: false, loading: false } : c;
+      for (const [id, old] of Object.entries(s.chans)) {
+        // Counts from an old copy say nothing: the read states below do.
+        const c = s.cached ? { ...old, unread: 0, mentions: 0 } : old;
+        chans[id] = c.loaded ? { ...c, loaded: false, loading: false } : c;
+      }
       // Read state from the instance: where you left off in each channel, here or on another device.
       const lastMsg: Record<string, string | null | undefined> = {};
       for (const g of ev.guilds) for (const c of g.channels ?? []) lastMsg[c.id] = c.last_message_id;
@@ -590,10 +621,29 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       }
       const notify: Record<string, SbNotify> = {};
       for (const x of ev.notify ?? []) notify[x.guild_id] = x;
-      let n: SbState = { ...s, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, relationships, chans, notify };
+      // Shown from the last session's copy: the app opens signed in while it still connects.
+      const early = ev.cached ? { signedIn: true, busy: false, loginError: '' } : {};
+      let n: SbState = { ...s, ...early, cached: !!ev.cached, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, relationships, chans, notify };
       for (const m of ev.members ?? []) n = putMember(n, m);
       return withUsers(n, [ev.user, ...ev.dms.flatMap((d) => d.recipients), ...(ev.relationships ?? []).map((r) => r.user)]);
     }
+    case 'sb_settings': {
+      const n: SbState = { ...s, settings: ev.settings };
+      if (!s.me) return n;
+      const activity = { ...s.activity };
+      const text = customLabel(ev.settings.custom);
+      if (text) activity[s.me.id] = text;
+      else delete activity[s.me.id];
+      return { ...n, presence: { ...s.presence, [s.me.id]: ev.settings.status === 'invisible' ? 'offline' : ev.settings.status }, activity };
+    }
+    case 'sb_account':
+      return { ...s, account: { data: ev.account ?? s.account?.data ?? null, error: ev.error } };
+    case 'sb_mfa_setup':
+      return { ...s, mfaSetup: { secret: ev.secret, qr: ev.qr } };
+    case 'sb_backup_codes':
+      return { ...s, backupCodes: ev.codes, mfaSetup: null };
+    case 'sb_cache':
+      return { ...s, cacheBytes: ev.bytes };
     case 'sb_relationship': {
       const r = ev.relationship;
       const old = s.relationships[r.id];
@@ -801,8 +851,14 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
     case 'sb_history': {
       const n = withUsers(s, ev.messages.flatMap(msgUsers));
       const page = ev.messages.map(fromWire);
-      return withChan(n, ev.channel_id, (c) => {
-        const done = { ...c, loaded: true, loading: false, error: null };
+      if (ev.cached) {
+        // Only where nothing shows yet; the instance's page is still being loaded.
+        return withChan(n, ev.channel_id, (c) => (c.messages.some((m) => m.id) ? c : { ...c, messages: merge(c.messages, page), cached: true }));
+      }
+      return withChan(n, ev.channel_id, (was) => {
+        // A newest page says what is there now: what it skips was deleted while we weren't looking.
+        const c = !ev.before && !ev.around && !was.jumped ? { ...was, messages: withoutDeleted(was.messages, page, ev.complete) } : was;
+        const done = { ...c, loaded: true, loading: false, error: null, cached: false };
         if (ev.around) {
           // A jump: show the page around the message on its own (the newest aren't loaded).
           const pending = c.messages.filter((m) => !m.id);
@@ -1059,13 +1115,104 @@ function reduceInner(s: SbState, a: SbAction): SbState {
       }
       return changed ? { ...s, typing } : s;
     }
+    case 'accountDone':
+      return { ...s, account: null, mfaSetup: null, backupCodes: null };
+    case 'mfaDone':
+      return { ...s, mfaSetup: null, backupCodes: null };
     case 'replace':
       return a.state;
   }
   return s;
 }
 
+/** Drop messages the newest page should have had but doesn't. */
+export function withoutDeleted(have: SbMsg[], page: SbMsg[], complete: boolean): SbMsg[] {
+  const got = new Set(page.map((m) => m.id));
+  const from = complete ? null : page[0]?.id;
+  const to = page[page.length - 1]?.id;
+  if (!complete && !from) return have;
+  // Newer than the page: arrived while it was loading.
+  return have.filter((m) => !m.id || got.has(m.id) || (!!to && idCmp(m.id, to) > 0) || (!!from && idCmp(m.id, from) < 0));
+}
+
 // ---- Selectors (pure, unit tested) ----
+
+/** "🍜 at lunch" */
+export const customLabel = (c?: SbCustomStatus | null) => (c ? [c.emoji, c.text].filter(Boolean).join(' ') : '');
+
+/** The server list as it shows: folders and loose servers, in your order. */
+export type RailEntry = { kind: 'guild'; guild: SbGuild } | { kind: 'folder'; id: number; name: string; color: number | null; guilds: SbGuild[] };
+
+export function railEntries(guilds: SbGuild[], folders: SbFolder[] | undefined): RailEntry[] {
+  const left = new Map(guilds.map((g) => [g.id, g]));
+  const out: RailEntry[] = [];
+  for (const f of folders ?? []) {
+    const own = f.guild_ids.flatMap((id) => {
+      const g = left.get(id);
+      left.delete(id);
+      return g ? [g] : [];
+    });
+    if (!own.length) continue;
+    if (f.id != null) out.push({ kind: 'folder', id: f.id, name: f.name ?? '', color: f.color ?? null, guilds: own });
+    else for (const guild of own) out.push({ kind: 'guild', guild });
+  }
+  // Servers the list doesn't know (just joined) go first, where they're noticed.
+  return [...[...left.values()].map((guild) => ({ kind: 'guild' as const, guild })), ...out];
+}
+
+/** The same, as the instance keeps it. */
+export function toFolders(entries: RailEntry[]): SbFolder[] {
+  return entries.flatMap((e): SbFolder[] =>
+    e.kind === 'guild'
+      ? [{ guild_ids: [e.guild.id] }]
+      : e.guilds.length
+        ? [{ id: e.id, ...(e.name ? { name: e.name } : {}), ...(e.color != null ? { color: e.color } : {}), guild_ids: e.guilds.map((g) => g.id) }]
+        : []
+  );
+}
+
+export function moved<T>(list: T[], from: number, to: number): T[] {
+  const out = list.slice();
+  const [x] = out.splice(from, 1);
+  if (x !== undefined) out.splice(to, 0, x);
+  return out;
+}
+
+/** Put a server in a folder (at its end), or take it out (`folder` null: it goes right after the folder). */
+export function intoFolder(entries: RailEntry[], guild: SbGuild, folder: number | null): RailEntry[] {
+  const out: RailEntry[] = [];
+  for (const e of entries) {
+    if (e.kind === 'guild') {
+      if (e.guild.id !== guild.id) out.push(e);
+      else if (folder === null) out.push(e);
+      continue;
+    }
+    const had = e.guilds.some((g) => g.id === guild.id);
+    const rest = had && e.id !== folder ? e.guilds.filter((g) => g.id !== guild.id) : e.guilds;
+    const guilds = e.id === folder && !had ? [...rest, guild] : rest;
+    if (guilds.length) out.push({ ...e, guilds });
+    if (had && folder === null) out.push({ kind: 'guild', guild });
+  }
+  return out;
+}
+
+/** A new folder with these servers, where the first of them was. */
+export function newFolder(entries: RailEntry[], id: number, name: string, color: number | null, ids: string[]): RailEntry[] {
+  const all = entries.flatMap((e) => (e.kind === 'guild' ? [e.guild] : e.guilds));
+  const guilds = ids.flatMap((x) => all.find((g) => g.id === x) ?? []);
+  if (!guilds.length) return entries;
+  const at = entries.findIndex((e) => (e.kind === 'guild' ? ids.includes(e.guild.id) : e.guilds.some((g) => ids.includes(g.id))));
+  const folder: RailEntry = { kind: 'folder', id, name, color, guilds };
+  return entries.flatMap((e, i): RailEntry[] => {
+    const rest: RailEntry[] =
+      e.kind === 'guild' ? (ids.includes(e.guild.id) ? [] : [e]) : [{ ...e, guilds: e.guilds.filter((g) => !ids.includes(g.id)) }].filter((f) => f.guilds.length);
+    return i === at ? [folder, ...rest] : rest;
+  });
+}
+
+/** Take a folder apart: its servers stay where it was. */
+export const ungroup = (entries: RailEntry[], id: number): RailEntry[] =>
+  entries.flatMap((e): RailEntry[] => (e.kind === 'folder' && e.id === id ? e.guilds.map((guild) => ({ kind: 'guild' as const, guild })) : [e]));
 
 export const userName = (u?: SbUser | null) => (u ? u.display_name || u.username : 'Unknown');
 

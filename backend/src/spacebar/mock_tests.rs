@@ -23,12 +23,14 @@ use crate::ipc::{ConnState, Event};
 
 const PASSWORD: &str = "s3cret-pass-word";
 const TOKEN: &str = "tok-0123456789";
+const NEW_TOKEN: &str = "tok-after-new-password";
 
 /// (method, path, raw body) of every request, plus ("WS", op, data) for gateway sends.
 type Log = Arc<Mutex<Vec<(String, String, String)>>>;
 
 struct Mock {
     http_port: u16,
+    ws_port: u16,
     logged_out: Arc<AtomicBool>,
     log: Log,
     /// Set: the gateway stops answering heartbeats (a socket that died quietly).
@@ -95,7 +97,10 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
     };
     let (head, body, raw) = (head.0, head.1, head.2);
     let first = head.lines().next().unwrap_or("").to_string();
-    let authed = head.lines().any(|l| l.eq_ignore_ascii_case(&format!("authorization: {TOKEN}")));
+    // A new password hands out a new token; the old one stops working.
+    let changed = log.lock().unwrap().iter().any(|(m, p, b)| m == "PATCH" && p == "/api/v9/users/@me" && b.contains("new_password"));
+    let has = |t: &str| head.lines().any(|l| l.eq_ignore_ascii_case(&format!("authorization: {t}")));
+    let authed = has(NEW_TOKEN) || !changed && has(TOKEN);
     let path = first.split(' ').nth(1).unwrap_or("");
     let method = first.split(' ').next().unwrap_or("");
     log.lock().unwrap().push((method.to_string(), path.to_string(), raw));
@@ -179,7 +184,30 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
         }
         ("PATCH", "/api/v9/users/@me") => {
             let name = body["username"].as_str().unwrap_or("me");
-            respond(&mut s, "200 OK", &json!({"id": "1", "username": name, "avatar": null})).await
+            let mut v = json!({"id": "1", "username": name, "avatar": null, "discriminator": body["discriminator"]});
+            if !body["new_password"].is_null() {
+                v["newToken"] = json!(NEW_TOKEN);
+            }
+            respond(&mut s, "200 OK", &v).await
+        }
+        // (A test puts this in the log.)
+        ("GET", "/api/v9/users/@me/settings") if log.lock().unwrap().iter().any(|(k, _, _)| k == "NO SETTINGS") => {
+            respond(&mut s, "500 Internal Server Error", &Value::Null).await
+        }
+        ("GET", "/api/v9/users/@me/settings") => {
+            respond(&mut s, "200 OK", &json!({"status": "online", "custom_status": {"text": "from before", "expires_at": null},
+                "guild_folders": [{"id": 4, "name": "Fun", "color": 255, "guild_ids": ["7"]}]})).await
+        }
+        ("PATCH", "/api/v9/users/@me/settings") => respond(&mut s, "200 OK", &body).await,
+        ("GET", "/api/v9/users/@me") => {
+            respond(&mut s, "200 OK", &json!({"id": "1", "username": "me", "discriminator": "0042", "email": "me@example.org", "verified": true, "mfa_enabled": false})).await
+        }
+        ("GET", "/api/v9/users/@me/mfa/webauthn/credentials") => respond(&mut s, "200 OK", &json!([{"id": "77", "name": "Blue key"}])).await,
+        ("POST", "/api/v9/users/@me/mfa/totp/enable") if body["password"] == PASSWORD => {
+            respond(&mut s, "200 OK", &json!({"token": NEW_TOKEN, "backup_codes": [{"code": "aa11bb22", "consumed": false}, {"code": "used", "consumed": true}]})).await
+        }
+        ("POST", "/api/v9/users/@me/delete" | "/api/v9/users/@me/mfa/totp/enable") => {
+            respond(&mut s, "400 Bad Request", &json!({"code": 400, "message": "auth:login.INVALID_PASSWORD"})).await
         }
         ("PATCH", "/api/v9/users/@me/profile") => respond(&mut s, "200 OK", &body).await,
         ("GET", "/api/v9/users/1/profile?with_mutual_guilds=true") => {
@@ -232,6 +260,7 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
     assert_eq!(ident["op"], 2);
     // Arkta says it is online, or the server keeps its session offline.
     assert_eq!(ident["d"]["presence"]["status"], "online");
+    log.lock().unwrap().push(("WS".into(), "2 activities".into(), ident["d"]["presence"]["activities"].to_string()));
     if ident["d"]["token"] != TOKEN {
         let _ = ws.close(Some(CloseFrame { code: CloseCode::from(4004), reason: "Authentication failed".into() })).await;
         return;
@@ -289,6 +318,7 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
                 let _ = ws.send(send(json!({"op": 11, "d": {}}))).await;
             }
             if v["op"] == 3 {
+                log.lock().unwrap().push(("WS".into(), "3 activities".into(), v["d"]["activities"].to_string()));
                 log.lock().unwrap().push(("WS".into(), "3".into(), v["d"]["status"].as_str().unwrap_or("").into()));
             }
             // Lazy request: answer like Spacebar's LazyRequest.ts.
@@ -347,7 +377,7 @@ async fn mock() -> Mock {
             tokio::spawn(ws_conn(s, l2.clone(), mu.clone()));
         }
     });
-    Mock { http_port, logged_out, log, mute }
+    Mock { http_port, ws_port, logged_out, log, mute }
 }
 
 fn params(port: u16, password: &str) -> Params {
@@ -384,7 +414,8 @@ impl Events {
     fn assert_no_secrets(&self) {
         for line in &self.seen {
             assert!(!line.contains(PASSWORD), "password leaked: {line}");
-            assert!(!line.contains(TOKEN), "token leaked: {line}");
+            assert!(!line.contains(TOKEN) && !line.contains(NEW_TOKEN), "token leaked: {line}");
+            assert!(!line.contains("a-better-password"), "new password leaked: {line}");
         }
     }
 }
@@ -792,6 +823,132 @@ async fn settings_profile_files_and_server_tools() {
     ev.assert_no_secrets();
 }
 
+/// Not a test: serves the mock instance for a while, to try the app itself against it.
+/// `ARKTA_MOCK_PORTS=<file> cargo test --release serve_mock -- --ignored`; the file gets both ports.
+#[tokio::test]
+#[ignore]
+async fn serve_mock() {
+    let m = mock().await;
+    let ws = m.ws_port;
+    if let Ok(f) = std::env::var("ARKTA_MOCK_PORTS") {
+        std::fs::write(f, format!("{} {ws}", m.http_port)).unwrap();
+    }
+    tokio::time::sleep(Duration::from_secs(1200)).await;
+}
+
+/// Settings that didn't load must not come back as "no folders" and wipe the real ones.
+#[tokio::test]
+async fn unknown_folders_are_not_replaced() {
+    use crate::ipc::{Command, SbFolder};
+    let m = mock().await;
+    m.log.lock().unwrap().push(("NO SETTINGS".into(), String::new(), String::new()));
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, PASSWORD), tx).expect("start");
+    ev.until("online", |e| {
+        assert!(!matches!(e, Event::SbSettings { .. }), "nothing is known yet");
+        matches!(e, Event::SbState { state: ConnState::Online, .. })
+    })
+    .await;
+    m.log.lock().unwrap().retain(|(k, _, _)| k != "NO SETTINGS");
+    let set = || SbCmd::Ui(Command::SbSetFolders { folders: vec![SbFolder { id: None, name: None, color: None, guild_ids: vec!["7".into()] }] });
+    h.tx.send(set()).await.unwrap();
+    ev.until("refused", |e| matches!(e, Event::Error { code: "sb_settings", .. })).await;
+    // The refusal asks again; the instance's own folders arrive.
+    ev.until("settings", |e| matches!(e, Event::SbSettings { settings } if settings.folders[0].id == Some(4))).await;
+    assert!(m.find("PATCH", "/api/v9/users/@me/settings").is_none());
+    h.tx.send(set()).await.unwrap();
+    ev.until("saved", |e| matches!(e, Event::SbSettings { settings } if settings.folders[0].id.is_none())).await;
+}
+
+/// 0.5.0: synced settings and the account page.
+#[tokio::test]
+async fn status_folders_and_account() {
+    use crate::ipc::{Command, SbFolder, Secret};
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, PASSWORD), tx).expect("start");
+    let send = async |c: Command| h.tx.send(SbCmd::Ui(c)).await.unwrap();
+    let sent = |method: &str, path: &str| -> Value { serde_json::from_str(&m.find(method, path).unwrap_or_else(|| panic!("no {method} {path}"))).unwrap() };
+    let pw = |p: &str| Secret(p.into());
+
+    // What the instance keeps arrives after READY, and identify already said it.
+    let Event::SbSettings { settings } = ev.until("settings", |e| matches!(e, Event::SbSettings { .. })).await else { unreachable!() };
+    assert_eq!((settings.custom.unwrap().text.as_str(), settings.folders[0].id, settings.folders[0].color), ("from before", Some(4), Some(255)));
+    let said: Value = serde_json::from_str(&m.find("WS", "2 activities").unwrap()).unwrap();
+    assert_eq!(said[0]["state"], "from before");
+    ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+
+    // A custom status that ends by itself.
+    let end = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 700;
+    send(Command::SbSetCustomStatus { text: " at   lunch ".into(), emoji: Some("🍜".into()), expires_at: Some(end) }).await;
+    ev.until("set", |e| matches!(e, Event::SbSettings { settings } if settings.custom.as_ref().is_some_and(|c| c.text == "at lunch"))).await;
+    ev.until("ended", |e| matches!(e, Event::SbSettings { settings } if settings.custom.is_none())).await;
+    for _ in 0..50 {
+        if m.log.lock().unwrap().iter().filter(|(_, p, _)| p == "/api/v9/users/@me/settings").count() >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(sent("PATCH", "/api/v9/users/@me/settings"), json!({"custom_status": {"text": "at lunch", "emoji_name": "🍜", "expires_at": end}}));
+    let said: Vec<String> = m.log.lock().unwrap().iter().filter(|(k, op, _)| k == "WS" && op == "3 activities").map(|(_, _, b)| b.clone()).collect();
+    assert_eq!(said.len(), 2);
+    assert_eq!(serde_json::from_str::<Value>(&said[0]).unwrap()[0], json!({"name": "Custom Status", "type": 4, "state": "at lunch", "emoji": {"name": "🍜"}}));
+    assert_eq!(said[1], "[]");
+
+    // Folders: a server is only ever in one place.
+    m.log.lock().unwrap().clear();
+    let f = |id: Option<u64>, g: &[&str]| SbFolder { id, name: None, color: None, guild_ids: g.iter().map(|x| x.to_string()).collect() };
+    send(Command::SbSetFolders { folders: vec![f(None, &["8"]), f(Some(9), &["7", "8"])] }).await;
+    ev.until("folders", |e| matches!(e, Event::SbSettings { settings } if settings.folders.len() == 2 && settings.folders[1].guild_ids == ["7"])).await;
+
+    // The account page.
+    send(Command::SbAccount).await;
+    let Event::SbAccount { account: Some(a), .. } = ev.until("account", |e| matches!(e, Event::SbAccount { .. })).await else { unreachable!() };
+    assert_eq!((a.email.as_deref(), a.discriminator.as_deref(), a.verified, a.mfa, a.keys[0].name.as_str()), (Some("me@example.org"), Some("0042"), true, false, "Blue key"));
+    let edit = |email: Option<&str>, tag: Option<&str>, new: Option<&str>, p: Option<&str>| Command::SbEditAccount {
+        password: p.map(pw),
+        email: email.map(Into::into),
+        discriminator: tag.map(Into::into),
+        new_password: new.map(pw),
+    };
+    for bad in [
+        edit(Some("nope"), None, None, Some(PASSWORD)),
+        edit(None, Some("12"), None, Some(PASSWORD)),
+        edit(None, None, Some("short"), Some(PASSWORD)),
+        edit(Some("a@b.org"), None, None, None),
+        // Deleting needs the username typed out.
+        Command::SbCloseAccount { password: pw(PASSWORD), delete: true, confirm: "Me".into() },
+    ] {
+        send(bad).await;
+        ev.until("refused", |e| matches!(e, Event::Error { code: "sb_account", .. })).await;
+    }
+    assert!(m.find("PATCH", "/api/v9/users/@me").is_none() && m.find("POST", "/api/v9/users/@me/delete").is_none());
+    send(Command::SbCloseAccount { password: pw("wrong"), delete: true, confirm: "me".into() }).await;
+    let e = ev.until("wrong password", |e| matches!(e, Event::Error { code: "sb_account", .. })).await;
+    assert!(matches!(e, Event::Error { ref message, .. } if message == "That password isn't right."), "{e:?}");
+
+    // Two-factor: a secret, then a code from it.
+    send(Command::SbMfaSetup).await;
+    let Event::SbMfaSetup { secret, qr } = ev.until("setup", |e| matches!(e, Event::SbMfaSetup { .. })).await else { unreachable!() };
+    assert!(qr.is_some());
+    send(Command::SbMfaEnable { password: pw(PASSWORD), secret, code: "123 456".into() }).await;
+    ev.until("codes", |e| matches!(e, Event::SbBackupCodes { codes } if codes == &["aa11bb22"])).await;
+    assert_eq!(sent("POST", "/api/v9/users/@me/mfa/totp/enable")["code"], "123456");
+    ev.until("two-factor on", |e| matches!(e, Event::SbDone { op: "sb_account" })).await;
+    ev.until("account after", |e| matches!(e, Event::SbAccount { account: Some(_), .. })).await;
+
+    // A new password brings a new token, which everything after it uses.
+    m.log.lock().unwrap().clear();
+    send(edit(None, Some("0777"), Some("a-better-password"), Some(PASSWORD))).await;
+    ev.until("changed", |e| matches!(e, Event::SbDone { op: "sb_account" })).await;
+    assert_eq!(sent("PATCH", "/api/v9/users/@me"), json!({"discriminator": "0777", "new_password": "a-better-password", "password": PASSWORD}));
+    ev.until("account again", |e| matches!(e, Event::SbAccount { account: Some(_), error: None })).await;
+
+    h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
+    ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    ev.assert_no_secrets();
+}
+
 #[tokio::test]
 async fn wake_checks_the_gateway_and_reconnects_a_dead_one() {
     let m = mock().await;
@@ -823,5 +980,50 @@ async fn wake_checks_the_gateway_and_reconnects_a_dead_one() {
 
     h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
     ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    ev.assert_no_secrets();
+}
+
+#[tokio::test]
+async fn a_saved_sign_in_starts_from_what_was_kept() {
+    let m = mock().await;
+    let account = crate::keychain::sb_account("Me@Example.org", &format!("localhost:{}", m.http_port));
+    super::cache::TEST_TOKENS.lock().unwrap().push((account.clone(), TOKEN.into()));
+    let saved = || Params { use_saved: true, password: String::new(), ..params(m.http_port, "") };
+    let history = || SbCmd::History { channel_id: "10".into(), before: None, around: None };
+    let kind = |e: &Event| serde_json::from_str::<Value>(&serde_json::to_string(e).unwrap()).unwrap();
+
+    // The first time there is nothing to show before the instance answers.
+    let (tx, mut ev) = setup();
+    let h = start(saved(), tx).expect("start");
+    ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+    assert!(!ev.seen.iter().any(|l| l.contains("cached")));
+    h.tx.send(history()).await.unwrap();
+    ev.until("history", |e| matches!(e, Event::SbHistory { .. })).await;
+    assert!(h.kept_history("10").await.is_none(), "never older messages over the instance's own");
+    h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
+    ev.until("closed", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    drop(h);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // The next time, servers and messages are there first; then the instance's.
+    let (tx, mut ev) = setup();
+    let h = start(saved(), tx).expect("start");
+    let first = ev.until("kept servers", |e| matches!(e, Event::Raw(_))).await;
+    let first = kind(&first);
+    assert_eq!((first["type"].as_str(), first["cached"].as_bool(), first["guilds"][0]["id"].as_str()), (Some("sb_ready"), Some(true), Some("7")));
+    let page = kind(&h.kept_history("10").await.expect("kept messages"));
+    assert!(page["messages"].as_array().unwrap().iter().any(|x| x["id"] == "300"));
+    assert!(!ev.seen.iter().any(|l| l.contains("\"online\",\"user\"")));
+    ev.until("ready", |e| matches!(e, Event::SbReady { .. })).await;
+    ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+
+    // Signing out leaves nothing behind.
+    h.tx.send(SbCmd::Close { logout: true }).await.unwrap();
+    ev.until("closed", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    assert!(h.kept_history("10").await.is_none());
+    let (tx, mut ev) = setup();
+    let _h = start(saved(), tx).expect("start");
+    ev.until("online again", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
+    assert!(!ev.seen.iter().any(|l| l.contains("cached")));
     ev.assert_no_secrets();
 }

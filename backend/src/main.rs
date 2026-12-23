@@ -340,7 +340,7 @@ async fn run() {
                 use_saved,
             } => {
                 if let Some(old) = sb.take() {
-                    let _ = old.tx.send(spacebar::SbCmd::Close { logout: false }).await;
+                    old.replace().await;
                 }
                 let p = spacebar::Params {
                     instance,
@@ -380,7 +380,14 @@ async fn run() {
             Command::SbForgetToken { instance, login } => {
                 let key = spacebar::api::parse_instance(&instance).map(|o| o.key).unwrap_or(instance);
                 let account = keychain::sb_account(&login, &key);
-                match tokio::task::spawn_blocking(move || keychain::sb_forget(&account)).await {
+                if let Some(h) = &sb {
+                    h.forget(&account);
+                }
+                let forget = move || {
+                    spacebar::cache::forget(&account);
+                    keychain::sb_forget(&account)
+                };
+                match tokio::task::spawn_blocking(forget).await {
                     Ok(Ok(())) => {
                         let _ = out_tx.send(Event::SbTokenSaved {
                             instance: key,
@@ -429,6 +436,14 @@ async fn run() {
                 }
             }
             Command::SbHistory { channel_id, before, around } => {
+                // The newest messages from last time show while the instance's are on their way.
+                if before.is_none()
+                    && around.is_none()
+                    && let Some(h) = &sb
+                    && let Some(ev) = h.kept_history(&channel_id).await
+                {
+                    let _ = out_tx.send(ev);
+                }
                 sb_forward(&sb, &out_tx, spacebar::SbCmd::History { channel_id, before, around }).await;
             }
             Command::SbMembers { guild_id, channel_id, start } => {
@@ -497,6 +512,16 @@ async fn run() {
             | Command::SbCreateThread { .. }
             | Command::SbVote { .. }
             | Command::SbSetStatus { .. }
+            | Command::SbSetCustomStatus { .. }
+            | Command::SbSetFolders { .. }
+            | Command::SbAccount
+            | Command::SbEditAccount { .. }
+            | Command::SbMfaSetup
+            | Command::SbMfaEnable { .. }
+            | Command::SbMfaDisable { .. }
+            | Command::SbBackupCodes { .. }
+            | Command::SbRemoveKey { .. }
+            | Command::SbCloseAccount { .. }
             | Command::SbGroupDm { .. }
             | Command::SbAck { .. }
             | Command::SbAckBulk { .. }
@@ -561,6 +586,16 @@ async fn run() {
             // ---- XMPP second round: owned by the XMPP work (session/extras.rs, store.rs) ----
             cmd @ (Command::HistorySettings { .. } | Command::ClearHistory) => store::on_command(cmd, &out_tx),
             Command::MediaSettings { any_site } => spacebar::api::set_media_any_site(any_site),
+            Command::CacheSettings { keep } => spacebar::cache::set_on(keep),
+            Command::SbCache { clear } => {
+                let out = out_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    if clear {
+                        spacebar::cache::clear_all();
+                    }
+                    let _ = out.send(Event::SbCache { bytes: spacebar::cache::size() });
+                });
+            }
             #[cfg(target_os = "android")]
             Command::HostSecrets { items } => keychain::android_seed(items),
             #[cfg(not(target_os = "android"))]

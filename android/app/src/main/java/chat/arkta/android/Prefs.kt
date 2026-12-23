@@ -34,9 +34,12 @@ class Prefs(private val dir: File, private val preview: () -> Boolean) {
             "platform" to listOf("xmpp", "spacebar"),
             "previews" to listOf("any", "instance"),
             "updates" to listOf("auto", "manual"),
+            "cache" to listOf("keep", "off"),
+            // The version of the terms accepted here.
+            "terms" to listOf("1"),
         )
 
-        private val COLLAPSED_ID = Regex("^[ctm]:[0-9]{1,25}$")
+        private val COLLAPSED_ID = Regex("^[ctmf]:[0-9]{1,25}$")
         private val COLLAPSED_XMPP = Regex("^x:(rooms|people)$")
         /** JavaScript's `\s`, spelled out (Android's regex engine has no (?U) flag). */
         const val JS_SPACE = "\\t\\n\\u000B\\f\\r \\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
@@ -74,13 +77,22 @@ class Prefs(private val dir: File, private val preview: () -> Boolean) {
             return JSONObject().put("jid", jid).put("server", server).put("remember", raw.opt("remember") == true)
         }
 
-        fun cleanSbAccount(raw: JSONObject?): JSONObject? {
+        fun cleanSbAccount(raw: JSONObject?, one: Boolean = false): JSONObject? {
             if (raw == null) return null
             val instance = (raw.opt("instance") as? String)?.trim() ?: ""
             val login = (raw.opt("login") as? String)?.trim() ?: ""
             if (instance.isEmpty() || instance.length > 300 || WHITESPACE.containsMatchIn(instance)) return null
             if (login.isEmpty() || login.length > 320 || WHITESPACE.containsMatchIn(login)) return null
-            return JSONObject().put("instance", instance).put("login", login).put("remember", raw.opt("remember") == true)
+            val out = JSONObject().put("instance", instance).put("login", login).put("remember", raw.opt("remember") == true)
+            // What to call it in the list of accounts.
+            (raw.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { out.put("name", it.take(64)) }
+            val others = raw.opt("others") as? JSONArray
+            if (!one && others != null) {
+                val clean = JSONArray()
+                for (i in 0 until minOf(others.length(), 9)) cleanSbAccount(others.opt(i) as? JSONObject, true)?.let { clean.put(it) }
+                out.put("others", clean)
+            }
+            return out
         }
     }
 

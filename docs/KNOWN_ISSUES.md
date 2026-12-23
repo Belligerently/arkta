@@ -25,8 +25,8 @@
 | Spacebar backend error paths offline (no session, plain HTTP refused, missing input, unknown instance, no saved token) and no secret in the output | **Verified** (`scripts/smoke-backend.sh`) |
 | Live Spacebar use with a real account (sign-in, guilds, messages, reconnects, saved token on relaunch) | **Not verified.** No account was available and none was created |
 | Offline answers for `resolve_address` / `discover_rooms` | **Verified** (`scripts/smoke-backend.sh`) |
-| Live sign-in, roster, DMs, rooms, address detection, room directory, invites, bookmarks, avatars against a real server and another client | **Not verified.** No test account or server was available. See the README's manual procedure |
-| OMEMO 0.3 in 1:1 chats: sessions from published bundles, encrypting for every trusted device, decrypting (live, carbons, server history), refusing tampered or foreign messages, blind trust then verification, copies for your other devices, keys sealed at rest | **Verified by unit tests only** (two in-memory parties exchanging real stanzas; `omemo` and `session::e2ee` tests). **Not verified against another client** (Conversations, Gajim, Dino, Monal) or a real server's PEP: no test accounts were available. See the README's manual procedure, step 9 |
+| Live sign-in, roster, DMs, rooms, address detection, room directory, invites, bookmarks, avatars against a real server and another client | **Not verified.** No test account or server was available. See [INTEROP_TEST.md](INTEROP_TEST.md) |
+| OMEMO 0.3 in 1:1 chats: sessions from published bundles, encrypting for every trusted device, decrypting (live, carbons, server history), refusing tampered or foreign messages, blind trust then verification, copies for your other devices, keys sealed at rest | **Verified by unit tests only** (two in-memory parties exchanging real stanzas; `omemo` and `session::e2ee` tests). **Not verified against another client** (Conversations, Gajim, Dino, Monal) or a real server's PEP: no test accounts were available. See [INTEROP_TEST.md](INTEROP_TEST.md), step 9 |
 | OMEMO screens (header lock, encryption sheet with fingerprints, composer hint) | Checked in the design preview (`chat,omemo`) |
 | Typed interaction in the window (forms, hover, sheet submit, file picker) | **Not verified** by me. Input automation was unavailable; the preview screens were opened via the `ARKTA_UI_PREVIEW` flag |
 
@@ -41,16 +41,17 @@ only, certificates a user installed are not trusted, no iOS.
 
 - **macOS:** signed ad hoc, not with an Apple Developer ID, so not notarized; macOS
   asks people to confirm the first launch. Apple silicon only.
-- **macOS, Lynxtron 0.0.34:** its packager stops because the runtime has no "fuse" wire
+- **macOS, Lynxtron 0.0.34 and 0.0.35:** its packager stops because the runtime has no "fuse" wire
   for it to write (the switches that turn off Node's run-as-node, `NODE_OPTIONS` and
   inspector entry points in shipped apps). `scripts/package-mac.sh` builds the app
   without that step, so those entry points stay on, as in a development run. The host
   process holds no passwords or tokens (only the Rust backend and the Keychain do).
   Rebuild once a Lynxtron runtime with fuses is published.
 - **Android:** arm64 only, sideloaded (not on Google Play or F-Droid yet).
-- **Windows and Linux: not released.** `scripts/package-win.sh` builds a Windows installer,
-  but neither the installer nor Arkta has been run on a real Windows PC (only the design
-  preview, once, under Wine with a patched copy of Lynxtron). Linux has to wait: Lynxtron
+- **Windows and Linux: not released.** `scripts/package-win.sh` builds a Windows installer
+  and a portable .exe, but neither they nor Arkta have been run on a real Windows PC (only the
+  design preview, once, under Wine with a patched copy of Lynxtron). An .msi can only be made
+  on Windows, and hasn't been. Linux has to wait: Lynxtron
   can't open windows there yet (https://github.com/lynx-family/lynxtron/issues/436).
 - Third-party notice to review: Fresco 2.3.0 pulls in Bolts 1.4.0, published under
   Facebook's BSD + PATENTS licence (Bolts was later relicensed to MIT); moving to a
@@ -60,7 +61,9 @@ only, certificates a user installed are not trusted, no iOS.
 
 - **New features (2026-12-17), unverified live:** XMPP presence/status, contact add/rename/remove, typing (XEP-0085), receipts (XEP-0184), carbons (XEP-0280) and MAM history (XEP-0313); Spacebar read-state sync, pins, kick/ban, jump to a message, @mention suggestions; desktop notifications and the dock badge. Covered by unit tests and the design preview only. XMPP corrections (XEP-0308) and replies (XEP-0461) are likewise unit-tested and previewed only; a correction that fails to send keeps the new text on screen with a notice. Not done: XMPP Invisible (no XEP-0186 parser), keyboard selection in mention suggestions.
 - **Second round (2026-12-17), unverified live:** multi-line composer; XMPP file sharing (XEP-0363/0066), inline pictures, reactions (XEP-0444), delete for everyone (XEP-0424), saved history, occupant private messages, invites (XEP-0249), moderation, topic changes and in-conversation search; Spacebar custom-emoji reactions, server search, channel permission overwrites, thread archiving, ban with message deletion and server deletion. Unit-tested and checked in the design preview only. Work through `docs/LIVE_TEST_CHECKLIST.md` to verify them. Known gaps: the upload service is looked for only among the server's disco items; carbons of occupant private messages are ignored; in rooms a reaction or deletion shows at once but relies on the room echoing it. (Uploads are sent from disk as they go since 0.2.0, not read into memory.) Since 0.3.0 a chat opens with about three pages (150 messages) and loads more as you scroll up to the top or tap "Load earlier messages", keeping your place; checked with the Spacebar design preview on the emulator, not yet against a live XMPP archive.
-- **0.4.0 (2026-12-23), unverified live:** Spacebar muting and notification levels, mark as read, profile editing, nicknames, notes, several files per message with previews and spoilers, the emoji and GIF pickers, polls, who reacted, search filters, time-outs, bans, invites, custom emoji management, server pictures, slow mode and signed-in devices. Built from Spacebar's server source and checked against a mock server and in the design preview only. Limits: a direct message's mute stays on the device; "until I unmute" is stored as an end date in 2100; GIF search works only if the instance has it set up; "Recent" emoji last until Arkta closes; a code block over 2,000 characters has no copy button; the reactions list shows at most 100 people. Not there: stickers, setting up two-step sign-in, changing your password or email, writing forum posts, server folders, message links, bots' slash commands.
+- **0.4.0 (2026-12-23), unverified live:** Spacebar muting and notification levels, mark as read, profile editing, nicknames, notes, several files per message with previews and spoilers, the emoji and GIF pickers, polls, who reacted, search filters, time-outs, bans, invites, custom emoji management, server pictures, slow mode and signed-in devices. Built from Spacebar's server source and checked against a mock server and in the design preview only. Limits: a direct message's mute stays on the device; "until I unmute" is stored as an end date in 2100; GIF search works only if the instance has it set up; "Recent" emoji last until Arkta closes; a code block over 2,000 characters has no copy button; the reactions list shows at most 100 people. Not there: stickers, writing forum posts, message links, bots' slash commands.
+- **0.5.0, checked against a mock instance:** server order and folders, custom statuses, account settings, several accounts, and starting from what was kept. The real Android app signed in to a mock Spacebar instance on the emulator: it added a second account, switched, started with no connection, reconnected and signed out (which deleted that account's kept files and no other's). **Not tried on spacebar.chat**, and changing a password, two-factor authentication, disabling and deleting were only run against the mock. Limits: Arkta can't add security keys (that needs a browser) or turn a disabled account back on; another device's change to folders or status shows at the next connection, because Spacebar doesn't announce it; one Spacebar account is connected at a time, so the others get no notifications.
+- **Commands that never arrived (fixed in 0.5.0):** both hosts only let known commands through to the backend, and some were missing from their lists, so these did nothing in releases. From 0.1.5 to 0.4.0: *Settings › Privacy & security › Spacebar link previews › Server only* (pictures kept loading from any site), the inbox's Mentions tab, and marking several channels read at once. In 0.3.0 to 0.4.0: turning OMEMO on or off for a chat, trusting or distrusting a device, *Send unencrypted*, and reading a chat's encryption state when it opens. Messages were still encrypted when the contact had OMEMO, since the backend looks that up itself, but a device marked as not trusted still received them. A test now compares the lists with the UI's commands.
 - **Settings that didn't stick (fixed in 0.4.0):** "Spacebar link previews" and "Check for updates when Arkta starts" went back to their defaults at every restart, because neither host saved them.
 - **Spacebar inbox and pings (2026-12-18), unverified live:** the inbox (bell) with unread channels, "Mark read" (one channel's `ack`) and "Mark all read" (`POST read-states/ack-bulk`), and its Mentions tab (`GET users/@me/mentions`, 25 at a time); highlighted messages that mention you, @everyone/@here or one of your roles (your own included, so you can ping yourself); coloured @mentions that open a profile; white unread dots on channels and categories; channel icons (the channel's `icon` image from the CDN's `channel-icons`, fetched when its server is opened); and permissions (from roles only, before channel overwrites) and mutual servers on profiles. Built from Spacebar's server source and checked against a mock server, the design preview and the Android emulator. Not yet tried against spacebar.chat. Unicode emoji in channel names already showed as text.
 - **Phones draw behind the system bars (2026-12-18):** Arkta now runs edge to edge on Android and pads itself by the status bar, navigation bar and keyboard sizes the host sends (`app:insets`). The strips under the bars take the colour of the screen below them, and the chat's part slides with the chat. Checked on the emulator (API 36, gesture navigation, on-screen keyboard); not yet on a phone with three-button navigation, a display cutout or in landscape. The inbox and the bell now count only channels you can see.
@@ -145,7 +148,7 @@ only, certificates a user installed are not trusted, no iOS.
   new session as after any reconnect. Not yet tried by stopping a live backend.
 - **Android updates (0.2.0):** Settings › About checks this project's GitHub releases
   (and, unless switched off, so does each start). A release offers an update only if
-  it carries `update.json` (see README, Making a release). The APK's checksum, package,
+  it carries `update.json` (see [DEVELOPMENT.md](DEVELOPMENT.md), Making a release). The APK's checksum, package,
   version and signing certificate are checked before Android's installer asks you.
   Tested on the emulator: a release-signed older build found 0.2.0-alpha, downloaded and
   checked it, and installed it after Android's confirmation. Google Play Protect may ask
@@ -157,12 +160,10 @@ only, certificates a user installed are not trusted, no iOS.
    other side. Turn the manual procedure into a scripted test with a local Prosody and a
    test CA supplied via `SSL_CERT_FILE`.
 2. **Message reliability:** chat markers (XEP-0333) and message retry.
-3. **Local storage:** encrypt the saved history (a key in the Keychain).
-4. **OMEMO:** live interop testing; rooms (members-only, non-anonymous); encrypted files
+3. **OMEMO:** live interop testing; rooms (members-only, non-anonymous); encrypted files
    (XEP-0454); signed-prekey rotation; OMEMO 2 once libsignal-free implementations mature.
-5. **Room features:** room configuration, affiliation lists, room avatars.
-6. **Packaging:** `lynxtron-builder` app bundle with the backend in `extraResources`,
-   signing and notarization.
+4. **Room features:** room configuration, affiliation lists, room avatars.
+5. **Packaging:** signing and notarization.
 
 ## Sign-in: channel binding
 

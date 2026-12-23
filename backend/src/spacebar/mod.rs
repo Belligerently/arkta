@@ -8,8 +8,10 @@
 //! Spacebar instances only. Like XMPP here, messages are protected by TLS on
 //! the way to the instance, not end to end.
 
+mod account;
 mod actions;
 pub mod api;
+pub mod cache;
 mod gateway;
 mod manage;
 
@@ -80,8 +82,44 @@ pub(crate) enum Next {
     Wake,
 }
 
+/// What is kept of this account on disk (none unless the sign-in is remembered).
+type Kept = Arc<Mutex<Option<Arc<cache::Cache>>>>;
+
 pub struct SbHandle {
     pub tx: mpsc::Sender<SbCmd>,
+    /// Off once another session took this one's place.
+    live: Arc<std::sync::atomic::AtomicBool>,
+    kept: Kept,
+    account: String,
+}
+
+impl SbHandle {
+    fn cache(&self) -> Option<Arc<cache::Cache>> {
+        self.kept.lock().ok().and_then(|k| k.clone())
+    }
+
+    /// Another account takes over: end this session without another word to the UI, which
+    /// would read its goodbye as the new one's.
+    pub async fn replace(self) {
+        self.live.store(false, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.tx.send(SbCmd::Close { logout: false }).await;
+    }
+
+    /// The messages kept for a channel, to show until the instance answers. Works before the
+    /// connection is up.
+    pub async fn kept_history(&self, channel_id: &str) -> Option<Event> {
+        let (c, id) = (self.cache()?, channel_id.to_string());
+        tokio::task::spawn_blocking(move || c.history(&id)).await.ok()?
+    }
+
+    /// The saved sign-in for `account` was removed: keep nothing of it either.
+    pub fn forget(&self, account: &str) {
+        if self.account == account
+            && let Some(c) = self.kept.lock().ok().and_then(|mut k| k.take())
+        {
+            c.wipe();
+        }
+    }
 }
 
 pub struct Params {
@@ -113,9 +151,22 @@ pub fn start(p: Params, out: mpsc::UnboundedSender<Event>) -> Result<SbHandle, E
     if !p.use_saved && p.password.is_empty() {
         return Err(Event::error("sb_invalid_input", "Enter your password."));
     }
-    let (tx, rx) = mpsc::channel(64);
-    tokio::spawn(run(origin, login, p, rx, out));
-    Ok(SbHandle { tx })
+    // Roomy: with a kept account on screen, the UI asks for things before the connection is up.
+    let (tx, rx) = mpsc::channel(2048);
+    let kept: Kept = Default::default();
+    let account = crate::keychain::sb_account(&login, &origin.key);
+    let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (own, mut events) = mpsc::unbounded_channel();
+    tokio::spawn(run(origin, login, p, rx, own, kept.clone()));
+    let on = live.clone();
+    tokio::spawn(async move {
+        while let Some(ev) = events.recv().await {
+            if on.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = out.send(ev);
+            }
+        }
+    });
+    Ok(SbHandle { tx, live, kept, account })
 }
 
 /// Shared by the gateway loop and the REST tasks it spawns.
@@ -127,10 +178,17 @@ pub(crate) struct Ctx {
     /// key (`u:<id>` / `g:<id>`) → hash last sent to the UI.
     sent: Arc<Mutex<HashMap<String, String>>>,
     fetches: Arc<Semaphore>,
-    /// The status chosen with `sb_set_status`; identify sends it after a reconnect.
-    pub status: Arc<Mutex<String>>,
+    /// Synced settings: status and custom status (identify sends them), server folders.
+    pub settings: Arc<Mutex<crate::ipc::SbSettings>>,
+    /// The instance has told us its settings: only then may the server folders be replaced.
+    pub settings_known: Arc<std::sync::atomic::AtomicBool>,
+    /// Your username, as the instance has it.
+    pub name: Arc<Mutex<Option<String>>>,
+    /// The Keychain entry a remembered sign-in is under (None in tests).
+    pub vault: Option<String>,
     /// SHA-256 of this connection's gateway session id, to tell it apart in the device list.
     pub session: Arc<Mutex<Option<String>>>,
+    kept: Kept,
 }
 
 impl Ctx {
@@ -141,8 +199,12 @@ impl Ctx {
             me: Arc::new(Mutex::new(None)),
             sent: Arc::new(Mutex::new(HashMap::new())),
             fetches: Arc::new(Semaphore::new(4)),
-            status: Arc::new(Mutex::new("online".into())),
+            settings: Default::default(),
+            settings_known: Default::default(),
+            name: Default::default(),
+            vault: None,
             session: Arc::new(Mutex::new(None)),
+            kept: Default::default(),
         }
     }
 
@@ -151,7 +213,29 @@ impl Ctx {
     }
 
     pub fn emit(&self, ev: Event) {
+        if let Some(c) = self.cache() {
+            c.observe(&ev);
+        }
         let _ = self.out.send(ev);
+    }
+
+    fn cache(&self) -> Option<Arc<cache::Cache>> {
+        self.kept.lock().ok().and_then(|k| k.clone())
+    }
+
+    /// A kept picture, else `fetch` it and keep it.
+    async fn picture(&self, what: String, fetch: impl Future<Output = Option<String>>) -> Option<String> {
+        if let Some(c) = self.cache() {
+            let w = what.clone();
+            if let Ok(Some(d)) = tokio::task::spawn_blocking(move || c.image(&w)).await {
+                return Some(d);
+            }
+        }
+        let data = fetch.await?;
+        if let Some(c) = self.cache() {
+            c.put_image(&what, &data);
+        }
+        Some(data)
     }
 
     /// Fetch an image once per hash: user avatar (`u`), guild icon (`g`),
@@ -167,8 +251,9 @@ impl Ctx {
             sent.insert(key.clone(), hash.to_string());
         }
         let (ctx, id, hash) = (self.clone(), id.to_string(), hash.to_string());
-        tokio::spawn(async move {
-            let Ok(_permit) = ctx.fetches.acquire().await else { return };
+        let what = format!("{key}:{hash}");
+        let get = async move |ctx: Ctx| {
+            let _permit = ctx.fetches.acquire().await.ok()?;
             let path = match kind {
                 "g" => "icons",
                 "gb" | "ub" => "banners",
@@ -176,7 +261,7 @@ impl Ctx {
                 _ => "avatars",
             };
             let banner = path == "banners";
-            let Some(bytes) = ctx.rest.image(path, &id, &hash).await else { return };
+            let bytes = ctx.rest.image(path, &id, &hash).await?;
             let convert = move || {
                 if banner {
                     crate::avatar::banner_to_data_uri(&bytes)
@@ -184,7 +269,10 @@ impl Ctx {
                     crate::avatar::incoming_to_data_uri_up_to(&bytes, crate::avatar::MAX_SB_IMAGE_BYTES)
                 }
             };
-            if let Ok(Ok(uri)) = tokio::task::spawn_blocking(convert).await {
+            tokio::task::spawn_blocking(convert).await.ok()?.ok()
+        };
+        tokio::spawn(async move {
+            if let Some(uri) = ctx.picture(what, get(ctx.clone())).await {
                 ctx.emit(Event::SbAvatar { key, data: Some(uri) });
             }
         });
@@ -426,20 +514,21 @@ async fn keychain<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 const SAVED_RETRIES: u32 = 4;
 
 /// Wait before trying again, before the session exists. `false`: the UI closed it.
-/// Other commands can't be served yet and are dropped; a wake cuts the wait short.
-async fn pause(rx: &mut mpsc::Receiver<SbCmd>, d: Duration) -> bool {
+/// Other commands can't be served yet and go to `later`; a wake cuts the wait short.
+async fn pause(rx: &mut mpsc::Receiver<SbCmd>, d: Duration, later: &mut Vec<SbCmd>) -> bool {
     let until = tokio::time::Instant::now() + d;
     loop {
         match tokio::time::timeout_at(until, rx.recv()).await {
             Err(_) => return true,
             Ok(None) | Ok(Some(SbCmd::Close { .. })) => return false,
             Ok(Some(SbCmd::Wake)) => return true,
+            Ok(Some(c)) if later.len() < 2048 => later.push(c),
             Ok(Some(_)) => {}
         }
     }
 }
 
-async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<SbCmd>, out: mpsc::UnboundedSender<Event>) {
+async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<SbCmd>, out: mpsc::UnboundedSender<Event>, kept: Kept) {
     let instance = origin.key.clone();
     let account = crate::keychain::sb_account(&login, &instance);
     let emit = |ev: Event| {
@@ -462,6 +551,9 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
     // A saved sign-in is checked first: no need to go online without one.
     let saved_token = if p.use_saved {
         let a = account.clone();
+        #[cfg(test)]
+        let found: Result<Option<String>, String> = Ok(cache::TEST_TOKENS.lock().unwrap().iter().find(|t| t.0 == a).map(|t| t.1.clone()));
+        #[cfg(not(test))]
         let found = if p.keychain { keychain(move || crate::keychain::sb_load(&a)).await } else { Ok(None) };
         match found {
             Ok(Some(t)) => Some(t),
@@ -477,6 +569,28 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
     } else {
         None
     };
+    // What this account looked like last time shows at once, while the connection comes up.
+    let mut shown = false;
+    let mut images = HashMap::new();
+    if let Some(t) = saved_token.clone() {
+        let a = account.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            let c = cache::Cache::new(&a, &t)?;
+            let events = c.replay();
+            Some((c, events))
+        });
+        if let Ok(Some((c, events))) = found.await {
+            shown = !events.is_empty();
+            if let Ok(s) = c.shown.lock() {
+                images.clone_from(&s);
+            }
+            if let Ok(mut k) = kept.lock() {
+                *k = Some(c);
+            }
+            events.into_iter().for_each(&emit);
+        }
+    }
+    let mut later = vec![];
     let http = match api::http_client() {
         Ok(h) => h,
         Err(e) => return fail(e),
@@ -489,10 +603,10 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
     let ep = loop {
         match api::discover(&http, &origin).await {
             Ok(ep) => break ep,
-            Err(e) if p.use_saved && e.code == "sb_network" && tries < SAVED_RETRIES => {
+            Err(e) if p.use_saved && e.code == "sb_network" && (shown || tries < SAVED_RETRIES) => {
                 tries += 1;
                 emit(state(ConnState::Reconnecting, None, Some(instance.clone())));
-                if !pause(&mut rx, delay).await {
+                if !pause(&mut rx, delay, &mut later).await {
                     return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
                 }
                 delay = (delay * 2).min(Duration::from_secs(30));
@@ -549,6 +663,17 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
     // The instance accepted the password: save the token it gave us, or drop
     // an old one if "Remember" was unticked.
     if p.keychain && !p.use_saved {
+        let (a, t) = (account.clone(), p.remember.then(|| token.clone()));
+        let c = tokio::task::spawn_blocking(move || {
+            cache::forget(&a);
+            cache::Cache::new(&a, &t?)
+        });
+        if let Ok(mut k) = kept.lock() {
+            *k = None;
+        }
+        if let (Ok(Some(c)), Ok(mut k)) = (c.await, kept.lock()) {
+            *k = Some(c);
+        }
         let (a, t) = (account.clone(), token.clone());
         if p.remember {
             match keychain(move || crate::keychain::sb_store(&a, &t)).await {
@@ -560,9 +685,26 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
         }
     }
 
-    let ctx = Ctx::new(rest.with_token(token), out.clone());
+    let mut ctx = Ctx::new(rest.with_token(token), out.clone());
+    if p.keychain {
+        ctx.vault = Some(account.clone());
+    }
+    ctx.kept = kept.clone();
+    ctx.sent = Arc::new(Mutex::new(images));
+    for cmd in later {
+        // What needs the gateway (a status) is sent again when it opens.
+        if let Next::Close { .. } = ctx.handle(cmd) {
+            return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
+        }
+    }
+    let wipe = async || {
+        if let Some(c) = kept.lock().ok().and_then(|mut k| k.take()) {
+            let _ = tokio::task::spawn_blocking(move || c.wipe()).await;
+        }
+    };
     // Sign out: end the session on the instance and drop the saved token.
     let sign_out = async |ctx: &Ctx| {
+        wipe().await;
         ctx.rest.logout().await;
         if p.keychain {
             let a = account.clone();
@@ -590,6 +732,7 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
                 return emit(state(ConnState::Disconnected, None, Some(instance.clone())));
             }
             gateway::End::AuthFailed => {
+                wipe().await;
                 if p.keychain {
                     let a = account.clone();
                     if keychain(move || crate::keychain::sb_forget(&a)).await.is_ok() {
@@ -608,7 +751,7 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
             gateway::End::Fatal(e) => return fail(e),
             // Never connected: a typed sign-in reports the problem; a saved one tries a few
             // more times first (the network may still be coming up).
-            gateway::End::Retry(e) if !ever_ready && (!p.use_saved || first_tries >= SAVED_RETRIES) => return fail(e),
+            gateway::End::Retry(e) if !ever_ready && !shown && (!p.use_saved || first_tries >= SAVED_RETRIES) => return fail(e),
             gateway::End::Retry(_) => {
                 if !ever_ready {
                     first_tries += 1;

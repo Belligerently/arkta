@@ -226,6 +226,67 @@ export function usePresence(open: boolean, exitMs = MOTION.fast) {
   return { mounted, state };
 }
 
+// ---- The dimmed background under sheets ----
+//
+// One backdrop per layer, shared by every sheet in it, so going from one sheet to another keeps it
+// steady (two of them fading across each other flickered). A sheet over another one dims that itself.
+
+type ScrimEntry = { id: number; layer: string };
+let scrims: ScrimEntry[] = [];
+let scrimSeq = 0;
+const scrimSubs = new Set<() => void>();
+const setScrims = (next: ScrimEntry[]) => {
+  scrims = next;
+  scrimSubs.forEach((f) => f());
+};
+function useScrims(): ScrimEntry[] {
+  const [list, setList] = useState(scrims);
+  useEffect(() => {
+    const f = () => setList(scrims);
+    f();
+    scrimSubs.add(f);
+    return () => {
+      scrimSubs.delete(f);
+    };
+  }, []);
+  return list;
+}
+/** Counts as an open sheet while `on` (dims its layer's backdrop, and the system bars' strips). */
+function useScrimOn(layer: string, on: boolean): number {
+  const id = useRef(0);
+  if (!id.current) id.current = ++scrimSeq;
+  useEffect(() => {
+    if (!on) return;
+    setScrims([...scrims, { id: id.current, layer }]);
+    return () => setScrims(scrims.filter((x) => x.id !== id.current));
+  }, [on, layer]);
+  return id.current;
+}
+/** Which backdrop a sheet uses: the app's, or the Spacebar screen's (under its own sheets). */
+export const ScrimLayer = createContext('app');
+
+/** Goes just before a layer's sheets. Without `layer`: dims with any of them (the bars' strips). */
+export function Backdrop({ layer }: { layer?: string }) {
+  const list = useScrims();
+  const { mounted, state } = usePresence(layer ? list.some((x) => x.layer === layer) : list.length > 0);
+  return mounted ? <view className={`Backdrop ${mo(state === 'exit' ? 'exit-fade' : 'enter-fade')}`} /> : null;
+}
+
+/** Holds a centred sheet over the backdrop. A tap outside the sheet closes it. */
+export function Scrim({ exiting, onClose, children }: { exiting: boolean; onClose: () => void; children: any }) {
+  const layer = useContext(ScrimLayer);
+  const id = useScrimOn(layer, !exiting);
+  const mine = useScrims().filter((x) => x.layer === layer);
+  const over = mine.findIndex((x) => x.id === id) > 0;
+  const own = usePresence(over);
+  return (
+    <view className="Scrim" bindtap={onClose}>
+      {own.mounted ? <view className={`Backdrop ${mo(own.state === 'exit' ? 'exit-fade' : 'enter-fade')}`} /> : null}
+      {children}
+    </view>
+  );
+}
+
 const nextFrame: (cb: () => void) => void =
   typeof requestAnimationFrame === 'function' ? (cb) => requestAnimationFrame(() => cb()) : (cb) => setTimeout(cb, 16);
 
@@ -280,6 +341,61 @@ export function Dock({ open, width = 260, children }: { open: boolean; width?: n
 
 /** Messages a chat loads when it opens (about three 50-message pages); scrolling up loads more. */
 export const OPEN_MESSAGES = 150;
+
+/** Messages drawn when a chat opens, and how many more each time you scroll up to the oldest one shown. */
+export const WINDOW = 50;
+
+/**
+ * Which messages of a chat are drawn. A chat opens with its newest WINDOW messages; the older ones
+ * load meanwhile but stay out of the list until you scroll up. Adding them above while the chat was
+ * still opening pushed the newest messages out of view for a moment. It also makes opening lighter.
+ * `all`: draw everything (a page around an older message).
+ */
+export function useWindow(keys: string[], all = false) {
+  const anchor = useRef<string | null>(null);
+  const [, redraw] = useState(0);
+  let start = 0;
+  if (!all && keys.length) {
+    const at = anchor.current === null ? -1 : keys.indexOf(anchor.current);
+    start = Math.max(0, Math.min(at < 0 ? keys.length : at, keys.length - WINDOW));
+    anchor.current = keys[start];
+  }
+  const show = (from: number) => {
+    anchor.current = keys[Math.max(0, from)] ?? null;
+    redraw((n) => n + 1);
+  };
+  const lastMore = useRef(0);
+  return {
+    /** Index of the oldest message drawn. */
+    start,
+    /** Draw another page of the ones already here. False: there are none (or one was only just added). */
+    more: (): boolean => {
+      if (!start || Date.now() - lastMore.current < 250) return false;
+      lastMore.current = Date.now();
+      show(start - WINDOW);
+      return true;
+    },
+    /** Make sure this message is drawn (before scrolling to it). */
+    include: (key: string) => {
+      const i = keys.indexOf(key);
+      if (i >= 0 && i < start) show(i - 10);
+    },
+  };
+}
+
+/**
+ * A chat's messages stay invisible until the list has scrolled to the newest one, then fade in:
+ * the first frames could show older messages. Returns the style for the list's content.
+ */
+export function useSettled(any: boolean) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!any || ready) return;
+    const t = setTimeout(() => setReady(true), 110);
+    return () => clearTimeout(t);
+  }, [any]);
+  return any && !ready ? { opacity: 0 } : { opacity: 1, transition: reducedMotion ? 'none' : 'opacity 120ms linear' };
+}
 
 const layoutHeight = (e: any): number => Number(e?.detail?.height ?? e?.params?.height ?? 0) || 0;
 
@@ -1003,6 +1119,7 @@ export function ActionSheet({
       onClose();
     },
   });
+  useScrimOn('bars', open);
   if (!mounted) return null;
   const leaving = state === 'exit';
   const out = leaving && dragged;

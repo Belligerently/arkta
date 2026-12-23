@@ -13,8 +13,8 @@ import { createContext, runOnBackground, useContext, useMainThreadRef, type Main
 import type { MainThread } from '@lynx-js/types';
 
 /** Put the keyboard away (the composer is the only text field a swipe leaves behind). */
-export function hideKeyboard() {
-  lynx.createSelectorQuery().select('#composer').invoke({ method: 'blur' }).exec();
+export function hideKeyboard(field = 'composer') {
+  lynx.createSelectorQuery().select(`#${field}`).invoke({ method: 'blur' }).exec();
 }
 
 /**

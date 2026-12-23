@@ -13,8 +13,8 @@
 //! random bytes kept in the Keychain (macOS) or the Android Keystore (through
 //! the host), never on disk. Without it nothing is written. Plain `.jsonl`
 //! files from before 0.2.0 are sealed and removed at the next sign-in.
-//! Directories are 0700 and files 0600. Passwords are never here, and Spacebar
-//! is never stored.
+//! Directories are 0700 and files 0600. Passwords are never here. What is kept
+//! of Spacebar is separate: `spacebar/cache.rs`.
 //!
 //! The store sees every event on its way to the UI (`observe`) and keeps what
 //! belongs to the signed-in XMPP account. All file work runs on one thread.
@@ -199,7 +199,7 @@ fn aad(name: &str) -> Vec<u8> {
     format!("arkta-history-v1:{name}").into_bytes()
 }
 
-fn seal(key: &LessSafeKey, name: &str, plain: Vec<u8>) -> Option<Vec<u8>> {
+pub fn seal(key: &LessSafeKey, name: &str, plain: Vec<u8>) -> Option<Vec<u8>> {
     let mut nonce = [0u8; NONCE_LEN];
     aws_lc_rs::rand::fill(&mut nonce).ok()?;
     let mut data = plain;
@@ -211,7 +211,7 @@ fn seal(key: &LessSafeKey, name: &str, plain: Vec<u8>) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn open(key: &LessSafeKey, name: &str, sealed: &[u8]) -> Option<String> {
+pub fn open(key: &LessSafeKey, name: &str, sealed: &[u8]) -> Option<String> {
     let rest = sealed.strip_prefix(MAGIC)?;
     if rest.len() < NONCE_LEN {
         return None;
@@ -565,6 +565,11 @@ fn write_file(path: &Path, key: &LessSafeKey, name: &str, header: &Header, msgs:
         plain.push(b'\n');
     }
     let sealed = seal(key, name, plain).ok_or_else(|| std::io::Error::other("seal"))?;
+    replace_file(path, &sealed)
+}
+
+/// Write a file only this user can read, whole or not at all.
+fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     {
         let mut o = std::fs::OpenOptions::new();
@@ -575,10 +580,18 @@ fn write_file(path: &Path, key: &LessSafeKey, name: &str, header: &Header, msgs:
             o.mode(0o600);
         }
         let mut f = o.open(&tmp)?;
-        f.write_all(&sealed)?;
+        f.write_all(bytes)?;
         f.flush()?;
     }
     std::fs::rename(&tmp, path)
+}
+
+/// The same, in a private folder that is made if needed.
+pub fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    if !dir.is_dir() {
+        make_private_dir(dir)?;
+    }
+    replace_file(&dir.join(name), bytes)
 }
 
 /// A sealed conversation file: its header and messages (bad lines are skipped). `None` if it

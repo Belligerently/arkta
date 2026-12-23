@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { claimProps, type Claim, type GestureProps } from './gestures';
 import { viewImage, viewerReady } from './viewer';
-import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useAppended, useSlow, useStickToBottom, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
 import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
 import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
 import { sizeLabel } from './sbmodel';
@@ -563,7 +563,9 @@ export function Composer({
         ) : null}
         {plus ? (
           <view className={`AttachBtn ${plus.open ? 'AttachBtn-on' : ''}`} bindtap={enabled ? plus.onTap : undefined} accessibility-element accessibility-label="Add files, a GIF or a poll" ignore-focus>
-            <Icon name="plus" color={enabled ? p.text2 : p.text3} size={17} />
+            <view className={`PlusTurn ${plus.open ? 'PlusTurn-on' : ''}`}>
+              <Icon name="plus" color={enabled ? p.text2 : p.text3} size={17} />
+            </view>
           </view>
         ) : null}
         <textarea
@@ -1009,7 +1011,10 @@ export function ContactPanel({
 export function Conversation(props: ConvoProps) {
   const p = usePalette();
   const { id, kind, title, subtitle, show, avatar, avatars, messages, room, conn } = props;
-  const items = useMemo(() => timeline(messages), [messages]);
+  const keys = useMemo(() => messages.map((m) => m.key), [messages]);
+  const win = useWindow(keys);
+  const settling = useSettled(messages.length > 0);
+  const items = useMemo(() => timeline(win.start ? messages.slice(win.start) : messages), [messages, win.start]);
   const calm = useRef(!!props.standby).current;
   const isRoom = kind === 'room';
   const joined = !isRoom || room?.status === 'joined';
@@ -1018,20 +1023,35 @@ export function Conversation(props: ConvoProps) {
   // Stay at the bottom while reading there, through new messages and resizes.
   // Scrolling (or pulling) up to the top pages back in the archive, as the button does.
   const olderRef = useRef<() => void>(() => {});
-  const stick = useStickToBottom('timeline', () => olderRef.current(), messages[0]?.key ?? '', messages[messages.length - 1]?.key ?? '');
+  const stick = useStickToBottom('timeline', () => olderRef.current(), messages[win.start]?.key ?? '', messages[messages.length - 1]?.key ?? '');
   const hist = props.history;
+  // Asked for by the reader (not the pages that load by themselves): drawn as soon as they're here.
+  const wantOlder = useRef(false);
+  const mayLoad = !props.standby && !!props.canOlder && !!props.onOlder && conn === 'online' && !!hist && !hist.loading && !hist.error;
   const older = () => {
-    if (props.standby || !props.canOlder || !props.onOlder || conn !== 'online' || !hist || hist.loading || hist.error) return;
-    stick.holdPlace();
-    props.onOlder();
+    if (props.standby) return;
+    if (win.start) {
+      stick.holdPlace();
+      win.more();
+      return;
+    }
+    if (!mayLoad) return;
+    wantOlder.current = true;
+    props.onOlder?.();
   };
+  useEffect(() => {
+    if (!wantOlder.current || !win.start) return;
+    wantOlder.current = false;
+    stick.holdPlace();
+    win.more();
+  }, [messages.length]);
   olderRef.current = older;
   // Opening a chat shows about three pages (OPEN_MESSAGES, saved history included), then more on demand.
   const autoAt = useRef<Record<string, number>>({});
   useEffect(() => {
-    if (!hist || hist.loading || hist.complete || hist.error || messages.length >= OPEN_MESSAGES || autoAt.current[id] === messages.length) return;
+    if (!mayLoad || hist?.complete || messages.length >= OPEN_MESSAGES || autoAt.current[id] === messages.length) return;
     autoAt.current[id] = messages.length;
-    older();
+    props.onOlder?.();
   }, [id, messages.length, hist?.loading, hist?.complete, !!props.canOlder, conn, !!props.standby]);
   const last = messages[messages.length - 1];
   const appended = useAppended();
@@ -1109,11 +1129,16 @@ export function Conversation(props: ConvoProps) {
       setFill({ key: `e-${m.key}-${Date.now()}`, text: m.body });
     },
     onJump: (key) => {
-      lynx
-        .createSelectorQuery()
-        .select(`#xm-${key}`)
-        .invoke({ method: 'scrollIntoView', params: { scrollIntoViewOptions: { block: 'center', behavior: 'smooth' } } })
-        .exec();
+      win.include(key);
+      const go = () =>
+        lynx
+          .createSelectorQuery()
+          .select(`#xm-${key}`)
+          .invoke({ method: 'scrollIntoView', params: { scrollIntoViewOptions: { block: 'center', behavior: 'smooth' } } })
+          .exec();
+      // Not drawn yet: once it is.
+      if (keys.indexOf(key) < win.start) setTimeout(go, 120);
+      else go();
       setFlash(key);
       setTimeout(() => setFlash((f) => (f === key ? null : f)), 2200);
     },
@@ -1174,16 +1199,16 @@ export function Conversation(props: ConvoProps) {
   const h = props.history;
   // Paging back keeps your place: only jump to the bottom for new messages.
   const top =
-    h?.loading ? (
+    h?.loading && (!messages.length || wantOlder.current) ? (
       <view className="SbTopRow">
         <Spinner size={12} />
         <text className="SbTopText">Loading history…</text>
       </view>
-    ) : h?.error ? (
+    ) : h?.error && !win.start ? (
       <view className="SbTopRow">
         <text className="SbTopText">{h.error}</text>
       </view>
-    ) : props.canOlder && props.onOlder && conn === 'online' ? (
+    ) : win.start || (props.canOlder && props.onOlder && conn === 'online') ? (
       <view className="SbTopRow">
         <Btn label="Load earlier messages" kind="secondary" onTap={older} />
       </view>
@@ -1244,7 +1269,7 @@ export function Conversation(props: ConvoProps) {
       ) : null}
 
       <scroll-view id="timeline" className="Timeline SwipeScroll" scroll-orientation="vertical" upper-threshold={8} {...stick.view} bindtap={held ? () => hold(null) : undefined}>
-        <view className="TimelineContent" {...stick.content}>
+        <view className="TimelineContent" style={settling} {...stick.content}>
         {top ? <view className="XHistTop">{top}</view> : null}
         {items.length === 0 && !h?.loading ? (
           <view className={`TimelineEmpty ${mo('enter-fade')}`}>

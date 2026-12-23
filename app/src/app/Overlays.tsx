@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Arkta contributors
 
 import { useEffect, useRef, useState } from '@lynx-js/react';
-import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, Tabs, mo, useHover, usePalette, VAULT_SHORT } from './ui';
+import { Scrim, Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, Tabs, mo, useHover, usePalette, VAULT_SHORT } from './ui';
 import type { IconName } from './icons';
 import type { AddressInfo, ConnState, DirectoryItem, MyShow } from './xmpp';
 import { normalizeAddress, type Notice } from './model';
@@ -121,7 +121,7 @@ export function NewSheet(props: SheetProps) {
   const dirItems = (dir ?? []).filter((d) => !q || d.room.includes(q) || (d.name ?? '').toLowerCase().includes(q));
 
   return (
-    <view className={`Scrim ${props.exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={props.onClose}>
+    <Scrim exiting={!!props.exiting} onClose={props.onClose}>
       <view
         className={`Sheet ${props.exiting ? mo('exit-pop') : mo('enter-pop')}`}
         catchtap={() => {}}
@@ -326,7 +326,7 @@ export function NewSheet(props: SheetProps) {
           ) : null}
         </view>
       </view>
-    </view>
+    </Scrim>
   );
 }
 

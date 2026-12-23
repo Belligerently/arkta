@@ -302,9 +302,62 @@ pub enum Command {
         message_id: String,
         answer_ids: Vec<String>,
     },
-    /// online | idle | dnd | invisible
+    /// online | idle | dnd | invisible (synced, and kept for next time)
     SbSetStatus {
         status: String,
+    },
+    /// Your custom status; nothing in it clears it. `expires_at`: when it goes away (ms).
+    SbSetCustomStatus {
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        emoji: Option<String>,
+        #[serde(default)]
+        expires_at: Option<u64>,
+    },
+    /// The order of your servers, and their folders (synced). Every server has an entry: a
+    /// folder has an `id`, a loose server is alone in one without.
+    SbSetFolders {
+        folders: Vec<SbFolder>,
+    },
+    /// Your sign-in details (answered by `sb_account`).
+    SbAccount,
+    /// Change your email, tag or password. Needs the current password.
+    SbEditAccount {
+        #[serde(default)]
+        password: Option<Secret>,
+        #[serde(default)]
+        email: Option<String>,
+        #[serde(default)]
+        discriminator: Option<String>,
+        #[serde(default)]
+        new_password: Option<Secret>,
+    },
+    /// Start turning on two-factor authentication (answered by `sb_mfa_setup`).
+    SbMfaSetup,
+    SbMfaEnable {
+        password: Secret,
+        secret: Secret,
+        code: String,
+    },
+    /// A code from the authenticator, or a backup code.
+    SbMfaDisable {
+        code: String,
+    },
+    /// Your backup codes, or new ones (answered by `sb_backup_codes`).
+    SbBackupCodes {
+        password: Secret,
+        #[serde(default)]
+        regenerate: bool,
+    },
+    SbRemoveKey {
+        id: String,
+    },
+    /// Disable or (`delete`) delete your account. `confirm` has to be your username.
+    SbCloseAccount {
+        password: Secret,
+        delete: bool,
+        confirm: String,
     },
     /// Open a group DM with these people.
     SbGroupDm {
@@ -482,6 +535,16 @@ pub enum Command {
     /// or only from the instance and GIF services (false).
     MediaSettings {
         any_site: bool,
+    },
+    /// Keep Spacebar servers, recent messages and pictures on this device (`spacebar/cache.rs`).
+    /// Turning it off deletes them.
+    CacheSettings {
+        keep: bool,
+    },
+    /// How much is kept (answered with `sb_cache`); `clear` deletes it first.
+    SbCache {
+        #[serde(default)]
+        clear: bool,
     },
     /// Android host only (never from the UI): the saved passwords and sign-in
     /// tokens it keeps encrypted with the Android Keystore, handed over once
@@ -995,6 +1058,59 @@ pub struct SbSession {
     pub last_used: Option<u64>,
     /// The device you're looking from.
     pub current: bool,
+}
+
+/// Settings Spacebar keeps for you across devices.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbSettings {
+    /// online | idle | dnd | invisible
+    pub status: String,
+    pub custom: Option<SbCustomStatus>,
+    pub folders: Vec<SbFolder>,
+}
+
+impl Default for SbSettings {
+    fn default() -> Self {
+        SbSettings { status: "online".into(), custom: None, folders: vec![] }
+    }
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbCustomStatus {
+    pub text: String,
+    pub emoji: Option<String>,
+    pub expires_at: Option<u64>,
+}
+
+/// An entry of the server list: a folder (with an `id`), or one server on its own.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct SbFolder {
+    #[serde(default)]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub color: Option<u32>,
+    pub guild_ids: Vec<String>,
+}
+
+/// Your sign-in details, for the account settings.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbAccount {
+    pub username: String,
+    pub discriminator: Option<String>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub verified: bool,
+    /// Two-factor authentication is on.
+    pub mfa: bool,
+    pub keys: Vec<SbSecurityKey>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbSecurityKey {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize, Clone, PartialEq)]
@@ -1534,6 +1650,29 @@ pub enum Event {
     SbNotify {
         settings: SbNotify,
     },
+    /// Your synced settings, after signing in and when they change.
+    SbSettings {
+        settings: SbSettings,
+    },
+    SbAccount {
+        account: Option<SbAccount>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Scan or type this into an authenticator, then send a code from it.
+    SbMfaSetup {
+        secret: Secret,
+        /// The same as a picture (data URI).
+        qr: Option<Secret>,
+    },
+    /// Shown once, for you to keep.
+    SbBackupCodes {
+        codes: Vec<String>,
+    },
+    /// How much of Spacebar is kept on this device, in bytes.
+    SbCache {
+        bytes: u64,
+    },
     /// Something the UI asked for is finished (`op` is the command's error code), so it can
     /// stop showing "Saving…" or close its sheet.
     SbDone {
@@ -1814,6 +1953,9 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         condition: Option<String>,
     },
+    /// An event kept from an earlier session, sent as it was (`spacebar/cache.rs`).
+    #[serde(untagged)]
+    Raw(Box<serde_json::value::RawValue>),
 }
 
 impl Event {

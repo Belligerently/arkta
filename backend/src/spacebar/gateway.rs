@@ -89,7 +89,7 @@ async fn open(ctx: &Ctx) -> Result<Ws, SbError> {
     Ok(ws)
 }
 
-fn identify(token: &str, status: &str) -> Message {
+fn identify(token: &str, status: &str, activities: &[Value]) -> Message {
     let d = json!({
         "op": 2,
         "d": {
@@ -98,6 +98,8 @@ fn identify(token: &str, status: &str) -> Message {
                 "os": std::env::consts::OS,
                 "browser": "Arkta",
                 "device": "",
+                // What Spacebar shows as this session's name in the list of devices.
+                "$device": "Arkta",
                 "client_version": env!("CARGO_PKG_VERSION"),
             },
             "compress": false,
@@ -105,7 +107,7 @@ fn identify(token: &str, status: &str) -> Message {
             // Without a status the server keeps this session "offline" (a new one)
             // or whatever it was, so other people would see Arkta users offline.
             // Also what the user picked with sb_set_status, kept across reconnects.
-            "presence": { "status": status, "since": 0, "activities": [], "afk": false },
+            "presence": { "status": status, "since": 0, "activities": activities, "afk": false },
         }
     });
     Message::Text(d.to_string().into())
@@ -114,7 +116,9 @@ fn identify(token: &str, status: &str) -> Message {
 /// One gateway connection: hello, identify, then events until it ends.
 /// `ready` is set once READY arrives on this connection.
 pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut bool) -> End {
-    let mut ws = match open(ctx).await {
+    // The synced settings load alongside: identify sends the status from them.
+    let (ws, ()) = tokio::join!(open(ctx), ctx.load_settings());
+    let mut ws = match ws {
         Ok(ws) => ws,
         Err(e) if e.code == "sb_tls" => return End::Fatal(e),
         Err(e) => return End::Retry(e),
@@ -135,8 +139,7 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
     let Some(token) = ctx.rest.token() else {
         return End::Fatal(SbError::new("sb_auth", "Not signed in."));
     };
-    let status = ctx.status.lock().map(|s| s.clone()).unwrap_or_else(|_| "online".into());
-    if ws.send(identify(token, &status)).await.is_err() {
+    if ws.send(identify(&token, &ctx.status(), &ctx.activities())).await.is_err() {
         return End::Retry(gw_error(&host, "talk to"));
     }
 
@@ -148,7 +151,14 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
     let mut held: Vec<Value> = Vec::new();
 
     loop {
+        // (Worked out again after every heartbeat, so a sleeping computer doesn't stretch it.)
+        let custom_ends = ctx.custom_ends_in().filter(|_| *ready);
         tokio::select! {
+            _ = tokio::time::sleep(custom_ends.unwrap_or_default()), if custom_ends.is_some() => {
+                if ws.send(Message::Text(ctx.custom_ended().to_string().into())).await.is_err() {
+                    return End::Retry(gw_error(&host, "talk to"));
+                }
+            }
             _ = beat.tick() => {
                 if !acked {
                     let _ = ws.close(None).await;
@@ -390,6 +400,9 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
             if let Ok(mut me) = ctx.me.lock() {
                 *me = Some(user.id.clone());
             }
+            if let Ok(mut n) = ctx.name.lock() {
+                *n = Some(user.username.clone());
+            }
             if let Ok(mut s) = ctx.session.lock() {
                 use sha2::Digest;
                 *s = d.get("session_id").and_then(Value::as_str).map(|i| crate::avatar::hex(&sha2::Sha256::digest(i.as_bytes())));
@@ -442,6 +455,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
             }
             let read_states = api::read_states_from(d.get("read_state"));
             ctx.emit(Event::SbReady { user: user.clone(), guilds, dms, members, relationships, read_states, notify: api::notify_list(d.get("user_guild_settings")) });
+            ctx.emit_settings();
             // Friends' (and guild members') presence as of now.
             let guild_presences = raw.iter().filter_map(|g| g.get("presences").and_then(Value::as_array)).flatten();
             let top = d.get("presences").and_then(Value::as_array).into_iter().flatten();

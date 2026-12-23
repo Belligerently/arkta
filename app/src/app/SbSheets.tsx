@@ -6,7 +6,7 @@
 // command; the instance's answer (a gateway event) updates the screens.
 
 import { useEffect, useRef, useState } from '@lynx-js/react';
-import { Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } from './ui';
+import { Scrim, Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } from './ui';
 import type { Command, SbChannel, SbGuild, SbOverwrite, SbRole } from './xmpp';
 import { OVERWRITE_PERMS, ROLE_PERMS, inviteCode, myTopRole, overwriteBit, roleHas, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
 
@@ -28,7 +28,7 @@ function useBusy(done: unknown): [boolean, (v: boolean) => void] {
 
 export function SheetFrame({ title, exiting, onClose, children, wide, tall }: { title: string; exiting: boolean; onClose: () => void; children: any; wide?: boolean; /** Never taller than the screen: put the content in a `SbFormScroll`. */ tall?: boolean }) {
   return (
-    <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
+    <Scrim exiting={exiting} onClose={onClose}>
       <view className={`Sheet ${wide ? 'SbSheetWide' : ''} ${tall ? 'SbSheetTall' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
         <view className="SheetHead">
           <text className="SheetTitle L1" text-maxline="1">
@@ -38,7 +38,7 @@ export function SheetFrame({ title, exiting, onClose, children, wide, tall }: { 
         </view>
         {children}
       </view>
-    </view>
+    </Scrim>
   );
 }
 

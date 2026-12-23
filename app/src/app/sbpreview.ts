@@ -189,7 +189,8 @@ export function previewSbState(which: string): SbState {
   }
   const friends = which.includes('sbfriends');
   const home = which.includes('sbhome') || friends;
-  const active = friends ? null : home ? '70' : which.includes('sbrules') ? '22' : which.includes('sbthread') ? '35' : '31';
+  const live = which.includes('sblive');
+  const active = friends || live ? null : home ? '70' : which.includes('sbrules') ? '22' : which.includes('sbthread') ? '35' : '31';
   const dmMsgs: SbMsg[] = [
     m(priya, 'Are you around for a quick review later?', 90),
     m(me, 'Sure, after four works.', 85),
@@ -205,7 +206,7 @@ export function previewSbState(which: string): SbState {
     dms,
     view: home ? HOME : '7',
     active,
-    lastIn: { [HOME]: '70', '7': '31' },
+    lastIn: live ? {} : { [HOME]: '70', '7': '31' },
     // sbsearch: the search panel showing results for "layout".
     search: which.includes('sbsearch')
       ? {
@@ -217,7 +218,7 @@ export function previewSbState(which: string): SbState {
           error: null,
         }
       : null,
-    chans: {
+    chans: live ? { '40': { messages: [], loaded: false, loading: false, complete: false, unread: 4, mentions: 1 } } : {
       // sbnew: the "New" divider before the last two messages.
       '31': { messages: general, loaded: true, loading: false, complete: !which.includes('sbpages'), unread: 0, newAfter: which.includes('sbnew') ? general[general.length - 3]?.id ?? null : null },
       '22': { messages: [m(theo, 'Be kind. Keep threads on topic. Ask in <#33> before DMing people.', 3000)], loaded: true, loading: false, complete: true, unread: 0 },
@@ -252,6 +253,11 @@ export function previewSbState(which: string): SbState {
     members: { '7': Object.fromEntries(previewMembers().map((e) => [e.member.user.id, e.member])) },
     lists: which.includes('sbnolist') ? {} : { '7': previewList() },
     presence: Object.fromEntries(previewMembers().map((e) => [e.member.user.id, e.status])),
+    settings: {
+      status: 'online',
+      custom: which.includes('sbcustom') ? { text: 'Mapping the harbour, back around lunch', emoji: '🧭', expires_at: now + 95 * 60000 } : null,
+      folders: /sbfold|sbarrange|sbguildpage/.test(which) ? [{ guild_ids: ['7'] }, { id: 11, name: which.includes('sbfoldnoname') ? null : 'Side projects', color: 0xe67e22, guild_ids: ['8', '9'] }] : [],
+    },
     activity: { '101': 'Shipping 0.4 today', '102': '☕ back in 10', '105': 'Watching main' },
     users: Object.fromEntries([me, theo, priya, jun, ana, bot, rory, sam, spam].map((u) => [u.id, u])),
     relationships: {
@@ -332,8 +338,35 @@ function previewProfile(id: string) {
 }
 
 /** Canned answers to Spacebar commands in the design preview. */
+/** The account shown in Settings › Account; `wrong` as a password is refused. */
+let account = { username: 'mara', discriminator: '0420', email: 'mara@arkta.example', phone: null as string | null, verified: true, mfa: false, keys: [{ id: '1', name: 'Blue key' }] };
+const NO: BackendEvent = { type: 'error', code: 'sb_account', message: "That password isn't right." };
+const CODES = ['8f3k-2m9q', 'x7d1-pp04', '5t6y-kk2w', 'b0n8-41zs', 'q2w3-e4r5', 'm9n8-b7v6', 'z1x2-c3v4', 'l0k9-j8h7'];
+
 export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendEvent[] | null {
+  const changed = (p: Partial<typeof account>): BackendEvent[] => {
+    account = { ...account, ...p };
+    return [{ type: 'sb_done', op: 'sb_account' }, { type: 'sb_account', account }];
+  };
   switch (c.type) {
+    case 'sb_account':
+      return { type: 'sb_account', account };
+    case 'sb_edit_account':
+      return c.password === 'wrong' || !c.password ? NO : changed({ ...(c.email ? { email: c.email, verified: false } : {}), ...(c.discriminator ? { discriminator: c.discriminator } : {}) });
+    case 'sb_mfa_setup':
+      return { type: 'sb_mfa_setup', secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', qr: placeholder };
+    case 'sb_mfa_enable':
+      return c.password === 'wrong' ? NO : [{ type: 'sb_backup_codes', codes: CODES }, ...changed({ mfa: true })];
+    case 'sb_mfa_disable':
+      return changed({ mfa: false });
+    case 'sb_backup_codes':
+      return c.password === 'wrong' ? NO : [{ type: 'sb_backup_codes', codes: CODES }, { type: 'sb_done', op: 'sb_account' }];
+    case 'sb_remove_key':
+      return changed({ keys: account.keys.filter((k) => k.id !== c.id) });
+    case 'sb_close_account':
+      return NO;
+    case 'sb_cache':
+      return { type: 'sb_cache', bytes: c.clear ? 0 : 48_400_000 };
     case 'sb_notify_guild':
     case 'sb_notify_channel': {
       const old = notifyOf(s, c.guild_id);
@@ -391,7 +424,9 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
         sessions: [
           { id: 'a', client: 'Arkta', os: 'macos', current: true },
           { id: 'b', client: 'Arkta', os: 'android', last_used: Date.now() - 3600000, location: 'Lisbon, PT', current: false },
-          { id: 'c', client: 'Firefox', os: 'linux', last_used: Date.now() - 9 * 86400000, current: false },
+          { id: 'c', client: 'Firefox', os: 'linux', last_used: Date.now() - 9 * 86400000, location: 'San Fernando del Valle de Catamarca, Argentina', current: false },
+          { id: 'd', client: 'localhost', os: 'windows', last_used: Date.now() - 86400000 * 1.2, location: 'Canada', current: false },
+          { id: 'e', client: 'Unknown client', os: null, current: false },
         ],
       };
     case 'sb_end_session':
@@ -481,4 +516,32 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
     }
   }
   return null;
+}
+
+/**
+ * `sblive`: history as a real instance sends it, 50 messages at a time, for any channel. Mixed
+ * lengths and people, pictures without a known size, four pages deep.
+ */
+export function previewHistory(channel: string, before: string | null, authors: SbUser[]): BackendEvent {
+  const TOP = '1000000000000000500';
+  const end = before ? BigInt(before) : BigInt(TOP);
+  const left = Number(end - BigInt(TOP)) + 200;
+  const n = Math.max(0, Math.min(50, left));
+  const words = ['Sounds good to me.', 'I can take a look after lunch, the layout pass is nearly done and I want to see how it behaves on small windows first.', 'ok', 'Has anyone tried this on a phone yet? The list feels fine, but I have not checked long messages with several lines of text in them.', 'Yes', 'Merged.'];
+  const messages = Array.from({ length: n }, (_, i) => {
+    const id = String(end - BigInt(n - i));
+    const k = Number(BigInt(TOP) - BigInt(id));
+    const author = authors[Math.floor(k / 3) % authors.length];
+    return {
+      id,
+      channel_id: channel,
+      author,
+      content: `${words[k % words.length]} (${channel}/${k})`,
+      timestamp: Date.now() - k * 7 * MIN,
+      edited: false,
+      own: false,
+      attachments: k % 17 === 4 ? [{ id: `p${id}`, filename: 'photo.png', size: 90_000, url: `https://cdn.chat.example/attachments/${channel}/${id}/photo.png`, content_type: 'image/png', width: 800, height: 500 }] : [],
+    };
+  });
+  return { type: 'sb_history', channel_id: channel, ...(before ? { before } : {}), messages, complete: left <= 50 } as BackendEvent;
 }

@@ -16,6 +16,9 @@ export interface SbLoginProps {
   steps: string[];
   mfa: boolean;
   saved: SavedSbAccount | null;
+  /** Accounts that can sign in without a password. */
+  accounts: Omit<SavedSbAccount, 'others'>[];
+  onUse: (a: Omit<SavedSbAccount, 'others'>) => void;
   signedIn: boolean;
   onSubmit: (c: SbCreds) => void;
   onMfa: (code: string) => void;
@@ -168,6 +171,8 @@ export function Login({
             steps={sb.steps}
             mfa={sb.mfa}
             saved={sb.saved}
+            accounts={sb.accounts}
+            onUse={sb.onUse}
             onSubmit={sb.onSubmit}
             onMfa={sb.onMfa}
             onCancelMfa={sb.onCancelMfa}

@@ -422,7 +422,8 @@ pub struct Rest {
     pub ep: Endpoints,
     /// Host name for messages.
     pub host: String,
-    token: Option<std::sync::Arc<String>>,
+    /// Shared by every copy: a new password or two-factor change replaces it (`set_token`).
+    token: std::sync::Arc<std::sync::RwLock<Option<String>>>,
 }
 
 pub fn http_client() -> Result<Client, SbError> {
@@ -501,16 +502,22 @@ impl Rest {
             .dns_resolver(std::sync::Arc::new(PublicOnly))
             .build()
             .ok();
-        Rest { http, media, media_open, ep, host, token: None }
+        Rest { http, media, media_open, ep, host, token: Default::default() }
     }
 
-    pub fn with_token(mut self, token: String) -> Self {
-        self.token = Some(std::sync::Arc::new(token));
+    pub fn with_token(self, token: String) -> Self {
+        self.set_token(token);
         self
     }
 
-    pub fn token(&self) -> Option<&str> {
-        self.token.as_deref().map(String::as_str)
+    pub fn set_token(&self, token: String) {
+        if let Ok(mut t) = self.token.write() {
+            *t = Some(token);
+        }
+    }
+
+    pub fn token(&self) -> Option<String> {
+        self.token.read().ok().and_then(|t| t.clone())
     }
 
     async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<&Value>) -> Result<(StatusCode, Value), SbError> {
@@ -526,8 +533,8 @@ impl Rest {
             }
         }
         let mut req = self.http.request(method, url);
-        if let Some(t) = &self.token {
-            req = req.header(reqwest::header::AUTHORIZATION, t.as_str());
+        if let Some(t) = self.token() {
+            req = req.header(reqwest::header::AUTHORIZATION, t);
         }
         if let Some(b) = body {
             req = req.json(b);
@@ -586,7 +593,7 @@ impl Rest {
             .join(path)
             .map_err(|_| SbError::new("sb_invalid_input", "Bad request path."))?;
         let mut req = self.http.post(url).multipart(form).timeout(Duration::from_secs(300));
-        if let Some(t) = &self.token {
+        if let Some(t) = self.token() {
             req = req.header(reqwest::header::AUTHORIZATION, t.as_str());
         }
         let resp = req.send().await.map_err(|e| net_error(&e, &self.host))?;
@@ -881,7 +888,7 @@ pub fn role_from(v: &Value) -> Option<SbRole> {
     })
 }
 
-fn rfc3339_ms(v: Option<&Value>) -> Option<u64> {
+pub fn rfc3339_ms(v: Option<&Value>) -> Option<u64> {
     let t = v?.as_str()?;
     chrono::DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp_millis().max(0) as u64)
 }
@@ -1168,6 +1175,20 @@ pub fn invites_from(v: &Value) -> Vec<SbInviteEntry> {
     v.as_array().map(|a| a.iter().take(1000).filter_map(one).collect()).unwrap_or_default()
 }
 
+/// "🇨🇦 H3B 2Y5 Montréal, Quebec, Canada" → "Montréal, Canada". The server writes flag, postcode and
+/// city together, and the word "null" or "undefined" for what it doesn't know.
+fn place(raw: &str) -> Option<String> {
+    let known = |w: &str| w != "null" && w != "undefined" && w.chars().any(char::is_alphabetic);
+    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+    // The city: what follows the flag and the postcode (its parts have digits).
+    let words: Vec<&str> = parts.first()?.split_whitespace().collect();
+    let from = words.iter().rposition(|w| w.chars().any(|c| c.is_ascii_digit())).map_or(0, |i| i + 1);
+    let city = words[from..].iter().filter(|w| known(w)).copied().collect::<Vec<_>>().join(" ");
+    let country = if parts.len() > 1 { parts.last().copied().filter(|c| known(c)) } else { None };
+    let out: Vec<&str> = [Some(city.as_str()).filter(|c| !c.is_empty()), country].into_iter().flatten().collect();
+    (!out.is_empty()).then(|| clip(&out.join(", "), 80))
+}
+
 /// `GET auth/sessions`: only the readable parts, never the session ids themselves.
 /// `current`: the hash of this connection's session id.
 pub fn sessions_from(v: &Value, current: Option<&str>) -> Vec<SbSession> {
@@ -1176,12 +1197,14 @@ pub fn sessions_from(v: &Value, current: Option<&str>) -> Vec<SbSession> {
         let info = x.get("client_info").unwrap_or(&Value::Null);
         // The server joins missing parts into the word "undefined".
         let text = |k: &str| s(info, k).map(|t| clip(&t, 120)).filter(|t| !t.starts_with("undefined") && !t.starts_with("null"));
+        let own = current == Some(id.as_str());
         Some(SbSession {
-            client: text("platform").unwrap_or_else(|| "Unknown client".into()),
+            // (Sessions from before 0.5.0 have no name on the server.)
+            client: text("platform").unwrap_or_else(|| if own { "Arkta" } else { "Unknown client" }.into()),
             os: text("os"),
-            location: text("location"),
+            location: s(info, "location").and_then(|l| place(&l)),
             last_used: rfc3339_ms(x.get("approx_last_used_time")).filter(|t| *t > SNOWFLAKE_EPOCH_MS),
-            current: current == Some(id.as_str()),
+            current: own,
             id,
         })
     };
@@ -1376,7 +1399,7 @@ fn poll_from(p: &Value, _me: Option<&str>) -> SbPoll {
     }
 }
 
-fn clip(t: &str, max: usize) -> String {
+pub fn clip(t: &str, max: usize) -> String {
     match t.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &t[..i]),
         None => t.to_string(),
@@ -1570,7 +1593,16 @@ mod tests {
         ]});
         let l = sessions_from(&v, Some(&h));
         assert_eq!(l.len(), 2);
-        assert!(l[0].current && l[0].last_used.is_none() && l[0].client == "Unknown client", "this device first");
+        assert!(l[0].current && l[0].last_used.is_none() && l[0].client == "Arkta", "this device first");
+        for (raw, want) in [
+            ("🇨🇦 H3B 2Y5 Montréal, Quebec, Canada", Some("Montréal, Canada")),
+            ("🇨🇦 null null, null, Canada", Some("Canada")),
+            ("🇺🇸 10001 New York, New York, United States", Some("New York, United States")),
+            ("undefined undefined undefined, undefined, undefined", None),
+            ("", None),
+        ] {
+            assert_eq!(place(raw).as_deref(), want, "{raw}");
+        }
         assert_eq!((l[1].client.as_str(), l[1].location.as_deref(), l[1].os.as_deref()), ("Firefox 1", None, Some("linux")));
         assert!(!serde_json::to_string(&l).unwrap().contains("SECRET"));
     }

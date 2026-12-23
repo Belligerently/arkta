@@ -500,7 +500,7 @@ impl Ctx {
                     Ok(())
                 });
             }
-            _ => {}
+            other => return self.account(other),
         }
         Next::Continue
     }
