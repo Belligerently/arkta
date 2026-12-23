@@ -209,6 +209,64 @@ export interface SbChannel {
   owner_id?: string | null;
   /** The channel's own icon (an image hash; shown via `ci:<id>`). */
   icon?: string | null;
+  /** Slow mode: seconds each person waits between messages. */
+  slowmode?: number;
+  /** Marked for adults. */
+  nsfw?: boolean;
+}
+
+/** Your notification settings in a server. `level`: 0 every message, 1 only mentions, 2 nothing. */
+export interface SbNotify {
+  guild_id: string;
+  muted: boolean;
+  /** When the mute ends (ms); null: it doesn't. */
+  until?: number | null;
+  level: number;
+  suppress_everyone: boolean;
+  suppress_roles: boolean;
+  hide_muted: boolean;
+  channels: SbNotifyChan[];
+}
+
+/** One channel's (or category's) own settings; level 3: whatever the server uses. */
+export interface SbNotifyChan {
+  id: string;
+  muted: boolean;
+  until?: number | null;
+  level: number;
+}
+
+export interface SbGif {
+  id: string;
+  title: string;
+  /** What is posted (it embeds as the GIF). */
+  url: string;
+  src: string;
+  width: number;
+  height: number;
+}
+
+export interface SbBanEntry {
+  user: SbUser;
+  reason?: string | null;
+}
+
+export interface SbInviteEntry {
+  code: string;
+  channel_id?: string | null;
+  inviter?: SbUser | null;
+  /** ms; null: never. */
+  expires?: number | null;
+}
+
+/** A device your account is signed in on. */
+export interface SbSession {
+  id: string;
+  client: string;
+  os?: string | null;
+  location?: string | null;
+  last_used?: number | null;
+  current: boolean;
 }
 
 export interface SbOverwrite {
@@ -361,7 +419,17 @@ export type SbEvent =
   | { type: 'sb_state'; state: ConnState; user?: SbUser | null; instance?: string | null }
   | { type: 'sb_mfa_required' }
   | { type: 'sb_token_saved'; instance: string; login: string; saved: boolean }
-  | { type: 'sb_ready'; user: SbUser; guilds: SbGuild[]; dms: SbChannel[]; members?: SbMember[]; relationships?: SbRelationship[]; read_states?: SbReadState[] }
+  | { type: 'sb_ready'; user: SbUser; guilds: SbGuild[]; dms: SbChannel[]; members?: SbMember[]; relationships?: SbRelationship[]; read_states?: SbReadState[]; notify?: SbNotify[] }
+  | { type: 'sb_notify'; settings: SbNotify }
+  /** Something asked for is finished: `op` is the command's error code. */
+  | { type: 'sb_done'; op: string }
+  | { type: 'sb_note'; user_id: string; note: string }
+  | { type: 'sb_emojis'; guild_id: string; emojis: SbEmoji[] }
+  | { type: 'sb_gifs'; query: string; gifs: SbGif[]; error?: string | null }
+  | { type: 'sb_reactors'; message_id: string; emoji: string; users: SbUser[]; error?: string | null }
+  | { type: 'sb_bans'; guild_id: string; bans: SbBanEntry[]; error?: string | null }
+  | { type: 'sb_invites'; guild_id: string; invites: SbInviteEntry[]; error?: string | null }
+  | { type: 'sb_sessions'; sessions: SbSession[]; error?: string | null }
   /** A channel was marked read (here or on another device). */
   | { type: 'sb_ack'; channel_id: string; message_id: string }
   | { type: 'sb_mentions'; before?: string | null; messages: SbMessage[]; error?: string | null }
@@ -549,7 +617,7 @@ export type Command =
   | { type: 'sb_join_invite'; code: string }
   | { type: 'sb_create_guild'; name: string }
   | { type: 'sb_create_channel'; guild_id: string; name: string; kind: number; parent_id?: string }
-  | { type: 'sb_update_channel'; channel_id: string; name?: string; topic?: string }
+  | { type: 'sb_update_channel'; channel_id: string; name?: string; topic?: string; slowmode?: number; nsfw?: boolean }
   | { type: 'sb_delete_channel'; channel_id: string }
   | { type: 'sb_create_role'; guild_id: string; name: string }
   | { type: 'sb_update_role'; guild_id: string; role_id: string; name?: string; color?: number; hoist?: boolean; permissions?: string }
@@ -567,17 +635,35 @@ export type Command =
   | { type: 'sb_pin'; channel_id: string; message_id: string; pin: boolean }
   | { type: 'sb_kick'; guild_id: string; user_id: string }
   | { type: 'sb_ban'; guild_id: string; user_id: string; delete_days?: number }
-  | { type: 'sb_search'; guild_id: string; query: string; channel_id?: string; offset?: number }
+  | { type: 'sb_search'; guild_id: string; query: string; channel_id?: string; offset?: number; author_id?: string; mentions?: string; after?: number; before?: number; oldest?: boolean }
   | { type: 'sb_delete_guild'; guild_id: string }
   | { type: 'sb_archive_thread'; channel_id: string; archived: boolean }
   | { type: 'sb_set_overwrite'; channel_id: string; id: string; kind: 0 | 1; allow: string; deny: string }
   | { type: 'sb_delete_overwrite'; channel_id: string; id: string }
   | { type: 'sb_members'; guild_id: string; channel_id: string; start?: number }
   | { type: 'sb_profile'; user_id: string; guild_id?: string }
-  | { type: 'sb_create_invite'; channel_id: string }
+  | { type: 'sb_create_invite'; channel_id: string; max_age?: number; max_uses?: number }
   | { type: 'sb_leave_guild'; guild_id: string }
   | { type: 'sb_update_guild'; guild_id: string; name?: string; description?: string }
-  | { type: 'sb_open_dm'; user_id: string };
+  | { type: 'sb_open_dm'; user_id: string }
+  | { type: 'sb_notify_guild'; guild_id: string; muted?: boolean; minutes?: number; level?: number; suppress_everyone?: boolean; suppress_roles?: boolean; hide_muted?: boolean }
+  | { type: 'sb_notify_channel'; guild_id: string; channel_id: string; muted: boolean; minutes?: number; until?: number; level: number }
+  | { type: 'sb_edit_profile'; username?: string; password?: string; bio?: string; pronouns?: string; accent_color?: number; remove_avatar?: boolean; remove_banner?: boolean }
+  | { type: 'sb_set_nick'; guild_id: string; user_id: string; nick: string }
+  | { type: 'sb_get_note'; user_id: string }
+  | { type: 'sb_set_note'; user_id: string; note: string }
+  | { type: 'sb_gifs'; query: string }
+  | { type: 'sb_send_poll'; channel_id: string; question: string; answers: string[]; hours: number; multi: boolean; client_id?: string }
+  | { type: 'sb_reactors'; channel_id: string; message_id: string; emoji: string }
+  | { type: 'sb_timeout'; guild_id: string; user_id: string; minutes: number }
+  | { type: 'sb_bans'; guild_id: string }
+  | { type: 'sb_unban'; guild_id: string; user_id: string }
+  | { type: 'sb_invites'; guild_id: string }
+  | { type: 'sb_delete_invite'; guild_id: string; code: string }
+  | { type: 'sb_rename_emoji'; guild_id: string; emoji_id: string; name: string }
+  | { type: 'sb_delete_emoji'; guild_id: string; emoji_id: string }
+  | { type: 'sb_sessions' }
+  | { type: 'sb_end_session'; id: string };
 
 const EVENT = 'xmpp:event';
 
@@ -664,6 +750,8 @@ export function saveSbAccount(a: SavedSbAccount): Promise<boolean> {
 }
 
 export function snapshot(): Promise<{
+  /** The desktop system (`process.platform`). */
+  os?: string;
   backend: boolean;
   state?: BackendEvent;
   appearance?: 'light' | 'dark';
@@ -710,13 +798,45 @@ export function onGlobal(name: string, fn: (data: any) => void): () => void {
   return () => emitter.removeListener(name, listener);
 }
 
-/** Native file dialog, then the host sends `sb_send_file` with the chosen path.
- *  Resolves with the file's name and size, null when cancelled, size -1 when over 25 MB. */
-export function pickSbFile(args: { channel_id: string; body: string; client_id: string; reply_to?: string }): Promise<{ filename: string; size: number } | null> {
+/** A file picked for a Spacebar message. The host keeps its path; the UI only has this id. */
+export interface PickedFile {
+  id: string;
+  filename: string;
+  size: number;
+  /** A small picture of it arrives as the image `f:<id>`. */
+  image: boolean;
+}
+
+/** Native file dialog for up to `max` files. `tooBig`: how many were left out for being over 25 MB; `extra`: over `max`. */
+export function pickSbFiles(max: number): Promise<{ files: PickedFile[]; tooBig: number; extra: number }> {
   return new Promise((resolve) => {
-    NativeModules.bridge.call('app:pickSbFile', args as unknown as Record<string, unknown>, (res: any) =>
-      resolve(res && res.ok ? { filename: String(res.filename ?? 'file'), size: Number(res.size) || 0 } : res && res.tooBig ? { filename: '', size: -1 } : null)
-    );
+    NativeModules.bridge.call('app:pickSbFiles', { max } as unknown as Record<string, unknown>, (res: any) => {
+      const files = Array.isArray(res?.files) ? res.files : [];
+      resolve({
+        files: files.filter((f: any) => f && typeof f.id === 'string').map((f: any) => ({ id: f.id, filename: String(f.filename ?? 'file'), size: Number(f.size) || 0, image: !!f.image })),
+        tooBig: Number(res?.tooBig) || 0,
+        extra: Number(res?.extra) || 0,
+      });
+    });
+  });
+}
+
+/** Send picked files as one message. The host forgets them once they're handed over. */
+export function sendSbFiles(args: { channel_id: string; files: { id: string; spoiler: boolean }[]; body: string; client_id: string; reply_to?: string }): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:sendSbFiles', args as unknown as Record<string, unknown>, (res: any) => resolve(!!(res && res.ok)));
+  });
+}
+
+/** Picked files that won't be sent after all: the host forgets them. */
+export function dropSbFiles(ids: string[]): void {
+  if (ids.length) NativeModules.bridge.call('app:dropSbFiles', { ids } as unknown as Record<string, unknown>, () => {});
+}
+
+/** Pick a picture and set it: yours (avatar, banner), a server's, or a new emoji (named after the file). */
+export function pickSbPicture(args: { what: 'avatar' | 'banner' | 'guild_icon' | 'guild_banner' | 'emoji'; guild_id?: string }): Promise<{ ok: boolean; tooBig: boolean }> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:pickSbPicture', args as unknown as Record<string, unknown>, (res: any) => resolve({ ok: !!(res && res.ok), tooBig: !!(res && res.tooBig) }));
   });
 }
 

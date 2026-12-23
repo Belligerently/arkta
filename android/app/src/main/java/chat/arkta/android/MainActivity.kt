@@ -29,6 +29,9 @@ class MainActivity : ComponentActivity() {
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         host.onPicked(uri)
     }
+    private val multiPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        host.onPickedMany(uris)
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,8 +118,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    fun launchPicker(mimeTypes: Array<String>): Boolean = try {
-        picker.launch(mimeTypes)
+    fun launchPicker(mimeTypes: Array<String>, many: Boolean): Boolean = try {
+        if (many) multiPicker.launch(mimeTypes) else picker.launch(mimeTypes)
         true
     } catch (_: Exception) {
         false

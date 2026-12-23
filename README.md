@@ -84,9 +84,11 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
   (quick emoji), reply, start a thread, and edit or delete your own (delete others'
   with Manage Messages, after a confirmation). Reactions show as counted chips you can
   tap to add or remove yours. Typing indicators both ways (yours at most every 8 s).
-- **Files and images:** the paperclip in the composer sends one file (up to 25 MB,
-  picked in the system dialog; the path goes from the host straight to the backend,
-  which uploads it). Images in attachments and embeds are fetched by the backend
+- **Files and images:** the **+** beside the message box sends up to 10 files in one
+  message (25 MB each). They wait above the box first, with a preview, where you can
+  remove one or mark it as a spoiler. You pick them in the system dialog and the path
+  goes from the host straight to the backend, which uploads them; Arkta's screens never
+  see a path. Images in attachments and embeds are fetched by the backend
   **only from the instance's hosts** (API, CDN, the address you signed in with, and
   their subdomains, such as the instance's image proxy) **and the GIF services Tenor,
   Giphy and Klipy**, without your token and without following redirects. Link-preview
@@ -115,15 +117,29 @@ time and you switch from the profile menu, the rail, or the tabs on the sign-in 
   like a channel with a way back to the parent. A channel's threads can be hidden with the toggle
   on its row; hidden threads and collapsed categories are remembered across launches
   (`sidebar.json` next to `settings.json`, ids only).
+- **Notifications:** mute a server, category or channel for a while or until you unmute
+  it, choose what notifies you (every message, only mentions, nothing), ignore
+  @everyone or your roles, hide muted channels, and mark any of them read. Long-press on
+  a phone, or use the dots that appear on hover. These settings are kept by the instance;
+  muting a direct message is kept on this device only.
+- **Your profile:** picture, banner, username (needs your password), pronouns, bio and
+  colour; a nickname per server; private notes about people.
+- **Writing:** emoji (yours and your servers'), GIFs from the instance's own GIF search,
+  polls, slow-mode countdown. **Reading:** who reacted, copy buttons on code, spoiler
+  pictures covered until tapped, blocked people's messages folded, and search by person,
+  date, mentions and channel.
+- **Moderation:** time-outs, nicknames, bans list, invites (expiry, number of uses,
+  revoking), custom emoji, server icon and banner, slow mode and adults-only channels,
+  each shown only with the permission it needs.
+- **Signed-in devices:** see where your account is signed in and sign a device out.
 - **Status:** Online, Idle, Do not disturb or Invisible from your profile menu (kept
   across reconnects). Voice is not supported (it needs an audio/WebRTC stack).
-- **Server menu:** *Invite people* (a 24-hour invite code to copy, if you may create
+- **Server menu:** *Invite people* (an invite code to copy, if you may create
   invites), *Server settings* (name and description, editable with Manage Server; owner,
   your roles, the role list) and *Leave server* (with a confirmation; not offered to the
   owner).
-- Not yet: sending attachments, reactions, writing replies, threads, voice, joining
-  guilds or accepting invites, editing or deleting your own messages, editing roles,
-  channels or permissions, images inside embeds, the member list past 300 people.
+- Not yet: voice and video, stickers, setting up two-step sign-in, changing your password
+  or email, writing forum posts, server folders, and bots' slash commands.
 
 ### XMPP
 

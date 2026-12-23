@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::ipc::{
     SbAttachment, SbChannel, SbEmbed, SbEmoji, SbEmbedField, SbGuild, SbListEntry, SbListGroup, SbMember, SbMessage, SbOverwrite, SbPoll,
-    SbPollAnswer, SbReaction, SbRelationship, SbReply, SbRole, SbThreadRef, SbUser,
+    SbBanEntry, SbGif, SbInviteEntry, SbNotify, SbNotifyChan, SbPollAnswer, SbReaction, SbRelationship, SbReply, SbRole, SbSession, SbThreadRef, SbUser,
 };
 
 /// Spacebar snowflakes use Discord's epoch.
@@ -813,6 +813,8 @@ pub fn channel_from(v: &Value, guild_id: Option<&str>) -> Option<SbChannel> {
         archived: v.get("thread_metadata").and_then(|t| t.get("archived")).and_then(Value::as_bool).unwrap_or(false),
         owner_id: s(v, "owner_id").filter(|o| is_snowflake(o)),
         icon: s(v, "icon").filter(|h| is_hash(h)),
+        slowmode: v.get("rate_limit_per_user").and_then(Value::as_u64).unwrap_or(0).min(21_600) as u32,
+        nsfw: v.get("nsfw").and_then(Value::as_bool).unwrap_or(false),
         id,
     })
 }
@@ -1031,13 +1033,17 @@ pub fn guild_from(v: &Value) -> Option<SbGuild> {
         member_count: v.get("member_count").and_then(Value::as_u64),
         roles,
         channels,
-        emojis: v.get("emojis").and_then(Value::as_array).map(|a| a.iter().take(MAX_EMOJIS).filter_map(emoji_from).collect()),
+        emojis: emojis_from(v.get("emojis")),
         id,
     })
 }
 
 /// Custom emoji kept per guild.
 pub const MAX_EMOJIS: usize = 500;
+
+pub fn emojis_from(v: Option<&Value>) -> Option<Vec<SbEmoji>> {
+    v.and_then(Value::as_array).map(|a| a.iter().take(MAX_EMOJIS).filter_map(emoji_from).collect())
+}
 
 fn emoji_from(e: &Value) -> Option<SbEmoji> {
     let id = s(e, "id").filter(|i| !i.is_empty() && i.len() <= 32 && i.bytes().all(|b| b.is_ascii_digit()))?;
@@ -1048,6 +1054,140 @@ fn emoji_from(e: &Value) -> Option<SbEmoji> {
 
 pub fn snowflake_ms(id: &str) -> u64 {
     id.parse::<u64>().map(|n| (n >> 22) + SNOWFLAKE_EPOCH_MS).unwrap_or(0)
+}
+
+/// The smallest message id sent at this time (for searching by date).
+pub fn snowflake_at(ms: u64) -> String {
+    (ms.saturating_sub(SNOWFLAKE_EPOCH_MS).min(1 << 41) << 22).to_string()
+}
+
+/// A mute without an end is stored with this one (2100-01-01): the instance insists on an
+/// end time for channels, and other clients read a past one as "no longer muted".
+pub const NO_END_MS: u64 = 4_102_444_800_000;
+
+/// `muted` and when it ends. An end in the past means the mute is over.
+fn mute_from(v: &Value, now: u64) -> (bool, Option<u64>) {
+    if !v.get("muted").and_then(Value::as_bool).unwrap_or(false) {
+        return (false, None);
+    }
+    let cfg = v.get("mute_config");
+    let window = cfg.and_then(|c| c.get("selected_time_window")).and_then(Value::as_i64);
+    let end = cfg.and_then(|c| c.get("end_time")).and_then(|e| e.as_u64().or_else(|| rfc3339_ms(Some(e))));
+    match end {
+        // -1 is "until I turn it back on", whatever the end says.
+        _ if window == Some(-1) => (true, None),
+        None | Some(0) => (true, None),
+        Some(e) if e >= NO_END_MS => (true, None),
+        Some(e) if e <= now => (false, None),
+        Some(e) => (true, Some(e)),
+    }
+}
+
+/// One guild's notification settings. `channel_overrides` is a list in READY and a map
+/// (channel id → settings) in REST answers.
+pub fn notify_from(v: &Value, guild_id: Option<&str>, now: u64) -> Option<SbNotify> {
+    let guild_id = s(v, "guild_id").or_else(|| guild_id.map(str::to_string)).filter(|g| is_snowflake(g))?;
+    let level = |v: &Value, max: u64, or: u8| v.get("message_notifications").and_then(Value::as_u64).filter(|l| *l <= max).map_or(or, |l| l as u8);
+    let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let one = |id: String, c: &Value| {
+        let (muted, until) = mute_from(c, now);
+        is_snowflake(&id).then(|| SbNotifyChan { id, muted, until, level: level(c, 3, 3) })
+    };
+    let channels = match v.get("channel_overrides") {
+        Some(Value::Array(a)) => a.iter().take(2000).filter_map(|c| one(s(c, "channel_id")?, c)).collect(),
+        Some(Value::Object(m)) => m.iter().take(2000).filter_map(|(id, c)| one(id.clone(), c)).collect(),
+        _ => vec![],
+    };
+    let (muted, until) = mute_from(v, now);
+    Some(SbNotify {
+        guild_id,
+        muted,
+        until,
+        level: level(v, 2, 1),
+        suppress_everyone: flag("suppress_everyone"),
+        suppress_roles: flag("suppress_roles"),
+        hide_muted: flag("hide_muted_channels"),
+        channels,
+    })
+}
+
+/// READY's `user_guild_settings` (`{entries: [...]}`, or a bare list).
+pub fn notify_list(v: Option<&Value>) -> Vec<SbNotify> {
+    let now = crate::ipc::now_ms();
+    let list = v.and_then(|v| v.as_array().or_else(|| v.get("entries").and_then(Value::as_array)));
+    list.map(|a| a.iter().take(500).filter_map(|e| notify_from(e, None, now)).collect()).unwrap_or_default()
+}
+
+/// The instance's GIF search answer (a list, or `{gifs: [...]}`).
+pub fn gifs_from(v: &Value) -> Vec<SbGif> {
+    let list = v.as_array().or_else(|| v.get("gifs").and_then(Value::as_array));
+    let dim = |g: &Value, k: &str| g.get(k).and_then(Value::as_u64).unwrap_or(0).clamp(1, 4096) as u32;
+    list.map(|a| {
+        a.iter()
+            .take(40)
+            .filter_map(|g| {
+                let src = ["gif_src", "preview", "src"].iter().find_map(|k| s(g, k).and_then(|u| safe_url(&u)))?;
+                Some(SbGif {
+                    id: s(g, "id").filter(|i| i.len() <= 64 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))?,
+                    title: clip(&s(g, "title").unwrap_or_default(), 100),
+                    url: s(g, "url").and_then(|u| safe_url(&u))?,
+                    src,
+                    width: dim(g, "width"),
+                    height: dim(g, "height"),
+                })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub fn bans_from(v: &Value) -> Vec<SbBanEntry> {
+    let one = |b: &Value| Some(SbBanEntry { user: b.get("user").and_then(user_from)?, reason: s(b, "reason").map(|r| clip(&r, 500)) });
+    v.as_array().map(|a| a.iter().take(1000).filter_map(one).collect()).unwrap_or_default()
+}
+
+/// A guild's invites. `expires_at` is RFC 3339 or JavaScript's `Date.toString()`
+/// (what Spacebar sends today), read by its date and time parts.
+pub fn invites_from(v: &Value) -> Vec<SbInviteEntry> {
+    let when = |v: Option<&Value>| {
+        rfc3339_ms(v).or_else(|| {
+            let t = v?.as_str()?;
+            // "Wed Dec 23 2026 10:00:00 GMT+0000 (Coordinated Universal Time)"
+            let t = t.split(" (").next()?;
+            chrono::DateTime::parse_from_str(t, "%a %b %d %Y %H:%M:%S GMT%z").ok().map(|d| d.timestamp_millis().max(0) as u64)
+        })
+    };
+    let one = |i: &Value| {
+        Some(SbInviteEntry {
+            code: s(i, "code").and_then(|c| invite_code(&c))?,
+            channel_id: i.get("channel").and_then(|c| s(c, "id")).or_else(|| s(i, "channel_id")).filter(|c| is_snowflake(c)),
+            inviter: i.get("inviter").and_then(user_from),
+            expires: when(i.get("expires_at")),
+        })
+    };
+    v.as_array().map(|a| a.iter().take(1000).filter_map(one).collect()).unwrap_or_default()
+}
+
+/// `GET auth/sessions`: only the readable parts, never the session ids themselves.
+/// `current`: the hash of this connection's session id.
+pub fn sessions_from(v: &Value, current: Option<&str>) -> Vec<SbSession> {
+    let one = |x: &Value| {
+        let id = s(x, "id_hash").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let info = x.get("client_info").unwrap_or(&Value::Null);
+        // The server joins missing parts into the word "undefined".
+        let text = |k: &str| s(info, k).map(|t| clip(&t, 120)).filter(|t| !t.starts_with("undefined") && !t.starts_with("null"));
+        Some(SbSession {
+            client: text("platform").unwrap_or_else(|| "Unknown client".into()),
+            os: text("os"),
+            location: text("location"),
+            last_used: rfc3339_ms(x.get("approx_last_used_time")).filter(|t| *t > SNOWFLAKE_EPOCH_MS),
+            current: current == Some(id.as_str()),
+            id,
+        })
+    };
+    let mut out: Vec<SbSession> = v.get("user_sessions").and_then(Value::as_array).map(|a| a.iter().take(200).filter_map(one).collect()).unwrap_or_default();
+    out.sort_by_key(|x| (!x.current, std::cmp::Reverse(x.last_used)));
+    out
 }
 
 pub fn message_from(v: &Value, me: Option<&str>) -> Option<SbMessage> {
@@ -1387,6 +1527,75 @@ mod tests {
 
 
     use super::*;
+
+    #[test]
+    fn notification_settings_from_ready_and_rest() {
+        let now = 1_800_000_000_000;
+        // READY: a list of overrides; REST: a map by channel id.
+        let ready = json!({"entries": [
+            {"guild_id": "7", "muted": true, "mute_config": null, "message_notifications": 0, "suppress_everyone": true, "hide_muted_channels": true,
+             "channel_overrides": [
+                {"channel_id": "10", "muted": true, "mute_config": {"end_time": 1, "selected_time_window": 900}, "message_notifications": 3},
+                {"channel_id": "bad", "muted": true}
+             ]},
+            {"muted": true}
+        ]});
+        let l = notify_list(Some(&ready));
+        assert_eq!(l.len(), 1, "an entry without its guild is skipped");
+        assert!(l[0].muted && l[0].until.is_none() && l[0].level == 0 && l[0].suppress_everyone && l[0].hide_muted && !l[0].suppress_roles);
+        assert_eq!(l[0].channels.len(), 1);
+        assert!(!l[0].channels[0].muted, "a mute that ran out is over");
+        let rest = json!({"message_notifications": 9, "muted": false, "channel_overrides": {
+            "10": {"channel_id": "10", "muted": true, "mute_config": {"end_time": now + 5000, "selected_time_window": 5}, "message_notifications": 2},
+            "11": {"channel_id": "11", "muted": true, "mute_config": {"end_time": NO_END_MS, "selected_time_window": -1}, "message_notifications": 1}
+        }});
+        let n = notify_from(&rest, Some("7"), now).unwrap();
+        assert_eq!(n.level, 1, "an unknown level is the default");
+        let by = |id: &str| n.channels.iter().find(|c| c.id == id).unwrap();
+        assert_eq!((by("10").muted, by("10").until, by("10").level), (true, Some(now + 5000), 2));
+        assert_eq!((by("11").muted, by("11").until), (true, None));
+        // Other clients store the end as text.
+        let t = json!({"muted": true, "mute_config": {"end_time": "2027-01-16T00:00:00.000Z"}});
+        assert_eq!(notify_from(&t, Some("7"), now).unwrap().until, Some(1_800_057_600_000));
+        assert!(notify_from(&json!({}), None, now).is_none());
+    }
+
+    #[test]
+    fn device_list_hides_session_ids() {
+        let h = "a".repeat(64);
+        let v = json!({"user_sessions": [
+            {"id_hash": "b".repeat(64), "approx_last_used_time": "2026-12-20T10:00:00.000Z", "client_info": {"os": "linux", "platform": "Firefox 1", "location": "undefined, undefined"}},
+            {"id_hash": h, "id": "SECRET", "approx_last_used_time": "1970-01-01T00:00:00.000Z", "client_info": {"platform": "undefined"}},
+            {"id_hash": "short"}
+        ]});
+        let l = sessions_from(&v, Some(&h));
+        assert_eq!(l.len(), 2);
+        assert!(l[0].current && l[0].last_used.is_none() && l[0].client == "Unknown client", "this device first");
+        assert_eq!((l[1].client.as_str(), l[1].location.as_deref(), l[1].os.as_deref()), ("Firefox 1", None, Some("linux")));
+        assert!(!serde_json::to_string(&l).unwrap().contains("SECRET"));
+    }
+
+    #[test]
+    fn invites_gifs_and_dates() {
+        let v = json!([
+            {"code": "AbC", "channel": {"id": "10"}, "inviter": {"id": "2", "username": "ana"}, "expires_at": "Wed Dec 23 2026 10:00:00 GMT+0000 (Coordinated Universal Time)"},
+            {"code": "xyz", "expires_at": null},
+            {"code": "../no"}
+        ]);
+        let l = invites_from(&v);
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0].expires, l[0].channel_id.as_deref()), (Some(1_798_020_000_000), Some("10")));
+        assert_eq!(l[1].expires, None);
+        let g = gifs_from(&json!([
+            {"id": "5", "title": "hi", "url": "https://klipy.com/gifs/hi", "src": "https://static.klipy.com/a.mp4", "gif_src": "https://static.klipy.com/a.gif", "width": 0, "height": 100},
+            {"id": "6", "url": "javascript:x", "gif_src": "https://static.klipy.com/a.gif"}
+        ]));
+        assert_eq!(g.len(), 1);
+        assert_eq!((g[0].src.as_str(), g[0].width), ("https://static.klipy.com/a.gif", 1));
+        // Ids made for searching by date land on that date.
+        assert_eq!(snowflake_ms(&snowflake_at(1_798_020_000_000)), 1_798_020_000_000);
+        assert_eq!(snowflake_at(5), "0");
+    }
 
     #[test]
     fn other_sites_only_on_public_addresses() {

@@ -290,6 +290,7 @@ at github.com/Belligerently/arkta.
 | [tower-layer](https://github.com/tower-rs/tower) | 0.3.3 | MIT | [528588](#t-5285889bac06) |
 | [tower-service](https://github.com/tower-rs/tower) | 0.3.3 | MIT | [528588](#t-5285889bac06) |
 | [tracing](https://github.com/tokio-rs/tracing) | 0.1.45 | MIT | [ab688d](#t-ab688d34b988) |
+| [tracing-attributes](https://github.com/tokio-rs/tracing) | 0.1.32 | MIT | [ab688d](#t-ab688d34b988) |
 | [tracing-core](https://github.com/tokio-rs/tracing) | 0.1.37 | MIT | [ab688d](#t-ab688d34b988) |
 | [try-lock](https://github.com/seanmonstar/try-lock) | 0.2.5 | MIT | [59ff23](#t-59ff232157b1) |
 | [tungstenite](https://github.com/snapview/tungstenite-rs) | 0.30.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [b83888](#t-b8388861ea61) |
@@ -12203,7 +12204,7 @@ DEALINGS IN THE SOFTWARE.
 <a id="t-ab688d34b988"></a>
 ### ab688d
 
-Used by: tracing 0.1.45, tracing-core 0.1.37
+Used by: tracing 0.1.45, tracing-attributes 0.1.32, tracing-core 0.1.37
 
 ```text
 Copyright (c) 2019 Tokio Contributors

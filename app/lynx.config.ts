@@ -38,6 +38,8 @@ export default defineConfig({
         },
       },
       output: {
+        // No source maps in a release: the link to them holds the building machine's folder path.
+        ...(process.env.NODE_ENV === 'development' ? {} : { sourceMap: false }),
         assetPrefix: new URL(
           './dist/desktop/',
           pathToFileURL(__dirname + path.sep)

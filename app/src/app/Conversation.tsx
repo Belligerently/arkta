@@ -415,7 +415,19 @@ export function Composer({
   onAttach,
   above,
   prefill,
+  plus,
+  right,
+  ready,
+  held,
 }: {
+  /** A + button in place of the paperclip (what to add is chosen above the box). */
+  plus?: { open: boolean; onTap: () => void };
+  /** More buttons before Send, 30 px each. */
+  right?: any[];
+  /** There is something to send even without text (files). */
+  ready?: boolean;
+  /** Not yet (slow mode): Send does nothing and the text stays. */
+  held?: boolean;
   enabled: boolean;
   placeholder: string;
   onSend: (b: string) => void;
@@ -440,7 +452,7 @@ export function Composer({
   // (border 2, padding 16 + 6, paperclip 34, send button 30).
   const [ownW, setOwnW] = useState(0);
   const [boxW, setBoxW] = useState(0);
-  const fieldW = ownW || (boxW ? boxW - 2 - 16 - 6 - (onAttach ? 34 : 0) - 30 : 0);
+  const fieldW = ownW || (boxW ? boxW - 2 - 16 - 6 - (onAttach || plus ? 34 : 0) - 30 * (1 + (right?.length ?? 0)) : 0);
   const measured = useRef(false);
   const fit = (v: string) => {
     setMirror(v);
@@ -460,7 +472,7 @@ export function Composer({
   }, [prefill?.key]);
   const send = () => {
     const body = draft.current.trim();
-    if (!body || !enabled) return;
+    if ((!body && !ready) || !enabled || held) return;
     onSend(body);
     draft.current = '';
     setHas(false);
@@ -478,7 +490,7 @@ export function Composer({
     setMirror('');
     setBox('');
   };
-  const live = has && enabled;
+  const live = (has || !!ready) && enabled && !held;
   // Multi-line: Enter sends, Shift+Enter starts a new line, pasted text keeps its lines.
   const shiftAt = useRef(0);
   const sentAt = useRef(0);
@@ -549,6 +561,11 @@ export function Composer({
             <Icon name="clip" color={enabled ? p.text2 : p.text3} size={16} />
           </view>
         ) : null}
+        {plus ? (
+          <view className={`AttachBtn ${plus.open ? 'AttachBtn-on' : ''}`} bindtap={enabled ? plus.onTap : undefined} accessibility-element accessibility-label="Add files, a GIF or a poll" ignore-focus>
+            <Icon name="plus" color={enabled ? p.text2 : p.text3} size={17} />
+          </view>
+        ) : null}
         <textarea
           id="composer"
           className="ComposerInput"
@@ -567,6 +584,7 @@ export function Composer({
           bindfocus={() => setFocus(true)}
           bindblur={() => setFocus(false)}
         />
+        {right}
         {/* `ignore-focus`: a tap here leaves the field focused, so a phone's keyboard stays up. */}
         <view className={`SendBtn ${live ? 'SendBtn-live' : ''}`} bindtap={send} ignore-focus>
           <Icon name="send" color={live ? p.onAccent : p.text3} size={14} stroke={2.2} />

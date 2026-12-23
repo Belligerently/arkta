@@ -48,6 +48,10 @@ only, certificates a user installed are not trusted, no iOS.
   process holds no passwords or tokens (only the Rust backend and the Keychain do).
   Rebuild once a Lynxtron runtime with fuses is published.
 - **Android:** arm64 only, sideloaded (not on Google Play or F-Droid yet).
+- **Windows and Linux: not released.** `scripts/package-win.sh` builds a Windows installer,
+  but neither the installer nor Arkta has been run on a real Windows PC (only the design
+  preview, once, under Wine with a patched copy of Lynxtron). Linux has to wait: Lynxtron
+  can't open windows there yet (https://github.com/lynx-family/lynxtron/issues/436).
 - Third-party notice to review: Fresco 2.3.0 pulls in Bolts 1.4.0, published under
   Facebook's BSD + PATENTS licence (Bolts was later relicensed to MIT); moving to a
   newer Fresco without Bolts would remove the question.
@@ -56,23 +60,24 @@ only, certificates a user installed are not trusted, no iOS.
 
 - **New features (2026-12-17), unverified live:** XMPP presence/status, contact add/rename/remove, typing (XEP-0085), receipts (XEP-0184), carbons (XEP-0280) and MAM history (XEP-0313); Spacebar read-state sync, pins, kick/ban, jump to a message, @mention suggestions; desktop notifications and the dock badge. Covered by unit tests and the design preview only. XMPP corrections (XEP-0308) and replies (XEP-0461) are likewise unit-tested and previewed only; a correction that fails to send keeps the new text on screen with a notice. Not done: XMPP Invisible (no XEP-0186 parser), keyboard selection in mention suggestions.
 - **Second round (2026-12-17), unverified live:** multi-line composer; XMPP file sharing (XEP-0363/0066), inline pictures, reactions (XEP-0444), delete for everyone (XEP-0424), saved history, occupant private messages, invites (XEP-0249), moderation, topic changes and in-conversation search; Spacebar custom-emoji reactions, server search, channel permission overwrites, thread archiving, ban with message deletion and server deletion. Unit-tested and checked in the design preview only. Work through `docs/LIVE_TEST_CHECKLIST.md` to verify them. Known gaps: the upload service is looked for only among the server's disco items; carbons of occupant private messages are ignored; in rooms a reaction or deletion shows at once but relies on the room echoing it. (Uploads are sent from disk as they go since 0.2.0, not read into memory.) Since 0.3.0 a chat opens with about three pages (150 messages) and loads more as you scroll up to the top or tap "Load earlier messages", keeping your place; checked with the Spacebar design preview on the emulator, not yet against a live XMPP archive.
+- **0.4.0 (2026-12-23), unverified live:** Spacebar muting and notification levels, mark as read, profile editing, nicknames, notes, several files per message with previews and spoilers, the emoji and GIF pickers, polls, who reacted, search filters, time-outs, bans, invites, custom emoji management, server pictures, slow mode and signed-in devices. Built from Spacebar's server source and checked against a mock server and in the design preview only. Limits: a direct message's mute stays on the device; "until I unmute" is stored as an end date in 2100; GIF search works only if the instance has it set up; "Recent" emoji last until Arkta closes; a code block over 2,000 characters has no copy button; the reactions list shows at most 100 people. Not there: stickers, setting up two-step sign-in, changing your password or email, writing forum posts, server folders, message links, bots' slash commands.
+- **Settings that didn't stick (fixed in 0.4.0):** "Spacebar link previews" and "Check for updates when Arkta starts" went back to their defaults at every restart, because neither host saved them.
 - **Spacebar inbox and pings (2026-12-18), unverified live:** the inbox (bell) with unread channels, "Mark read" (one channel's `ack`) and "Mark all read" (`POST read-states/ack-bulk`), and its Mentions tab (`GET users/@me/mentions`, 25 at a time); highlighted messages that mention you, @everyone/@here or one of your roles (your own included, so you can ping yourself); coloured @mentions that open a profile; white unread dots on channels and categories; channel icons (the channel's `icon` image from the CDN's `channel-icons`, fetched when its server is opened); and permissions (from roles only, before channel overwrites) and mutual servers on profiles. Built from Spacebar's server source and checked against a mock server, the design preview and the Android emulator. Not yet tried against spacebar.chat. Unicode emoji in channel names already showed as text.
 - **Phones draw behind the system bars (2026-12-18):** Arkta now runs edge to edge on Android and pads itself by the status bar, navigation bar and keyboard sizes the host sends (`app:insets`). The strips under the bars take the colour of the screen below them, and the chat's part slides with the chat. Checked on the emulator (API 36, gesture navigation, on-screen keyboard); not yet on a phone with three-button navigation, a display cutout or in landscape. The inbox and the bell now count only channels you can see.
 - **Spacebar markdown and link previews (2026-12-18):** bold, italics, underline, strikethrough, spoilers, inline code and code blocks (no syntax colouring), quotes (`>` and `>>>`), headers, `-#` small text, lists, masked links (asked before opening) and bare links. Messages of only emoji (unicode or custom, up to 27) show large, and `<t:…>` timestamps use their style (`R` shows e.g. "3 hours ago", worked out when the message is drawn, so it doesn't tick on its own). On Android the system's monospace typeface is registered with Lynx for code. Link previews show the site, a side thumbnail for articles and a play button on videos (tapping opens the link; videos don't play inside Arkta). By default their pictures load from the site linked, over HTTPS and only from public addresses (Settings › Privacy & security can limit them to the instance and GIF services). Checked in the design preview and the emulator, not yet against spacebar.chat.
 - **Spacebar:** sign-in takes the account's **email or phone number**, never a username:
   the standard server only looks those two up, so a username-only account can't sign in
   with a password from any client. No captcha (instances that require one at sign-in
-  can't be used), no security-key (WebAuthn) sign-in, and **no voice or video**. One file
-  per message (25 MB). Images from other sites than the instance and the GIF services
+  can't be used), no security-key (WebAuthn) sign-in, and **no voice or video**. Images from other sites than the instance and the GIF services
   (Tenor, Giphy, Klipy) aren't shown, only linked; animated WebP and GIF videos (MP4)
   show at most a still picture. Not yet seen on a live instance: Tenor/Giphy embeds
   loading and animating (checked with a local GIF in the design preview). Reactions can
   use the server's own custom emoji (that server's only; a server's first 500 are kept)
-  and about 120 common unicode ones; custom emoji in running text show as `:name:`, and a
-  message of only custom emoji shows them large. Composer emoji insertion isn't there.
+  and about 120 common unicode ones; custom emoji show inside text, and a
+  message of only custom emoji shows them large.
   Channel permission overwrites cover 11 common permissions (role permissions: 14).
   Search uses the instance's `messages/search` route, which matches words anywhere in a
-  message (no `from:`/`has:` filters); an instance can turn it off. The member list
+  message (filters: person, dates, mentions of you, channel; no `has:`); an instance can turn it off. The member list
   loads 300 members at a time (more as you scroll) and handles only full (SYNC)
   updates; people joining or leaving wait for the next request, while presence changes
   apply live. Who is online is only as good as the instance's sessions: like the
@@ -184,8 +189,8 @@ request. Keychain items are encrypted by macOS and unlocked with the user's logi
 - **Not verified:** the full loop with a real account (save after sign-in, then sign in
   automatically at the next launch), because no test account was available. Whether
   macOS shows an access prompt after a rebuild is also unchecked.
-- On Linux the backend reports that saving is unsupported; the address is still
-  remembered.
+- Windows (Credential Manager) and Linux (Secret Service) storage is written but has never
+  been run; Arkta isn't released for either (see below).
 
 ## Sign-in: finding the server
 

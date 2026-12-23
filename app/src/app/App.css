@@ -1474,3 +1474,73 @@
 .SbEmbedThumbImg { width: 76px; height: 76px; }
 .SbEmbedMedia { display: flex; flex-direction: column; }
 .SbPlay { position: absolute; width: 48px; height: 48px; border-radius: 24px; background-color: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; padding-left: 3px; }
+
+/* ============================================================
+   0.4.0: notifications, profile editor, files, GIFs, polls, server lists
+   ============================================================ */
+.SbSheetTall { max-height: 94%; overflow: hidden; }
+.SbFormScroll { flex-shrink: 1; min-height: 0px; }
+.SbFormActions { margin-top: 18px; }
+.SbTextBox { display: flex; flex-direction: column; padding: 8px 10px; border-radius: var(--r-field); background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); }
+.SbTextBoxInput { font-size: 13px; line-height: 18px; color: var(--text); caret-color: var(--signal); }
+.SbTextBoxInput::placeholder { color: var(--text-3); }
+.SbMutedRow { display: flex; flex-direction: row; align-items: center; padding: 9px 10px 9px 12px; border-radius: var(--r-field); background-color: var(--sunken); }
+.SbMutedText { flex: 1; color: var(--text); font-size: 13px; margin: 0px 10px; }
+.SbOptions { display: flex; flex-direction: column; }
+.SbOption { display: flex; flex-direction: row; align-items: flex-start; padding: 7px 0px; cursor: pointer; }
+.SbOptionHint { color: var(--text-2); }
+.SbRadio { display: flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 9px; border-width: 1.5px; border-style: solid; border-color: var(--line-strong); background-color: var(--raised); flex-shrink: 0; }
+.SbRadio-on { border-color: var(--signal); }
+.SbRadioDot { width: 9px; height: 9px; border-radius: 5px; background-color: var(--signal); }
+.SbEditBanner { height: 92px; border-radius: var(--r-card); overflow: hidden; flex-shrink: 0; }
+.SbEditBannerImg { width: 100%; height: 100%; }
+.SbEditPics { display: flex; flex-direction: row; align-items: center; margin-top: 12px; }
+.SbEditPicBtns { display: flex; flex-direction: row; flex-wrap: wrap; row-gap: 7px; flex: 1; margin-left: 12px; }
+.SbSwatches { display: flex; flex-direction: row; flex-wrap: wrap; }
+.SbSwatch { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 0px 8px 8px 0px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: transparent; cursor: pointer; }
+.SbSwatch-on { border-color: var(--text); }
+.SbTray { height: 158px; margin-bottom: 6px; border-radius: 12px; background-color: var(--sunken); }
+.SbTrayRow { display: flex; flex-direction: row; padding: 9px 4px 9px 9px; }
+.SbTrayItem { display: flex; flex-direction: column; width: 132px; height: 140px; margin-right: 8px; padding: 5px; border-radius: 10px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line); flex-shrink: 0; }
+.SbTrayPic { position: relative; display: flex; align-items: center; justify-content: center; height: 80px; border-radius: 7px; background-color: var(--sunken); overflow: hidden; }
+.SbTrayImg { width: 100%; height: 80px; }
+.SbTrayImg-hid { opacity: 0.12; }
+.SbTraySpoiler { position: absolute; left: 0px; right: 0px; top: 33px; text-align: center; color: var(--text); font-size: 10.5px; font-weight: 700; letter-spacing: 0.6px; }
+.SbTrayName { color: var(--text); font-size: 11.5px; font-weight: 600; margin: 5px 2px 0px 2px; }
+.SbTrayFoot { display: flex; flex-direction: row; align-items: center; height: 26px; padding-left: 2px; }
+.SbTraySize { color: var(--text-3); font-size: 10px; font-family: Menlo; }
+.SbPlus { display: flex; flex-direction: row; align-items: center; align-self: flex-start; padding: 7px; margin-bottom: 6px; border-radius: 12px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); }
+.SbGap { width: 7px; flex-shrink: 0; }
+.AttachBtn-on { background-color: var(--signal-tint); }
+.SbEmojiBtn { margin-right: 2px; }
+.SbInlineEmoji { width: 18px; height: 18px; }
+.SbGifs { height: 360px; }
+.SbGifHead { display: flex; flex-direction: row; align-items: center; padding: 8px 6px 8px 10px; }
+.SbGifField { display: flex; flex-direction: column; flex: 1; margin-right: 6px; }
+.SbGifCols { display: flex; flex-direction: row; padding: 0px 3px 8px 8px; }
+.SbGifCol { display: flex; flex-direction: column; flex: 1; }
+.SbGif { display: flex; align-items: center; justify-content: center; margin: 0px 5px 5px 0px; border-radius: 8px; background-color: var(--sunken); overflow: hidden; cursor: pointer; }
+.SbPollRow { display: flex; flex-direction: row; align-items: center; margin-bottom: 7px; }
+.SbPollField { display: flex; flex-direction: column; flex: 1; }
+.SbReactorsBody { padding: 12px 8px 14px 8px; }
+.SbReactorTabs { height: 30px; margin: 0px 14px 6px 14px; }
+.SbReactorTabRow { display: flex; flex-direction: row; align-items: center; height: 28px; }
+.SbReactorList { height: 260px; }
+.SbReactor { height: 38px; border-radius: var(--r-row); }
+.SbDevice { display: flex; flex-direction: row; align-items: center; padding: 9px 4px; border-bottom-width: 1px; border-style: solid; border-color: var(--line); }
+.SbDeviceInfo { display: flex; flex-direction: column; flex: 1; margin: 0px 10px; }
+.SbDeviceInfo-first { margin-left: 2px; }
+.SbDeviceName { color: var(--text); font-size: 13px; font-weight: 600; }
+.SbDeviceSub { color: var(--text-2); font-size: 11.5px; line-height: 16px; margin-top: 1px; }
+.SbGuildPics { display: flex; flex-direction: row; }
+.SbEmojiRow { height: 42px; }
+.SbEmojiEdit { display: flex; flex-direction: column; flex: 1; margin: 0px 6px 0px 10px; }
+.SbServerTabs { flex: 1; }
+.SbSearchOpts { margin-top: 9px; }
+.SbSearchDates { display: flex; flex-direction: row; margin: 7px 0px 8px 0px; }
+.SbSearchGo { display: flex; flex-direction: row; justify-content: flex-end; margin: 7px 0px 6px 0px; }
+.SbMediaCover { color: var(--text-2); font-weight: 700; letter-spacing: 0.6px; }
+.SbCodeTop { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 16px; margin-bottom: 2px; }
+.SbCodeCopy { color: var(--signal); font-size: 11px; font-weight: 600; cursor: pointer; }
+.SbFolded { display: flex; flex-direction: row; align-items: center; padding: 6px 18px; cursor: pointer; }
+.SbFoldedText { color: var(--text-3); font-size: 12px; margin-left: 7px; }

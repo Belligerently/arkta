@@ -5,7 +5,7 @@
 // App.tsx calls them before handing each event to its reducer. The host shows a
 // notification only while the window isn't focused.
 import { displayName, mentionsNick, roomTitle, type State } from './model';
-import { dmTitle, pingsMe, readable, type SbState } from './sbmodel';
+import { dmTitle, notifies, pingsMe, readable, type SbState } from './sbmodel';
 import type { BackendEvent } from './xmpp';
 
 export type NotifyMode = 'off' | 'names' | 'text';
@@ -48,11 +48,11 @@ export function xmppNotice(s: State, ev: BackendEvent, mode: NotifyMode): Notice
   return null;
 }
 
-/** Spacebar: what counts as a ping (DMs, @you, allowed @everyone and role pings). */
+/** Spacebar: pings (DMs, @you, allowed @everyone and role pings), and every message where you turned that on. Mutes apply. */
 export function sbNotice(s: SbState, ev: BackendEvent, mode: NotifyMode): Notice | null {
   if (mode === 'off' || !s.signedIn || ev.type !== 'sb_message' || ev.client_id) return null;
   const m = ev.message;
-  if (m.own || !pingsMe(s, m)) return null;
+  if (m.own || !notifies(s, m)) return null;
   const who = m.author.display_name || m.author.username;
   const dm = s.dms.find((d) => d.id === m.channel_id);
   let where = '';
@@ -67,5 +67,5 @@ export function sbNotice(s: SbState, ev: BackendEvent, mode: NotifyMode): Notice
     }
   }
   const text = readable(m.content, s, [m.author, ...(m.mentions ?? [])]).trim() || (m.attachments.length ? 'Sent a file' : 'New message');
-  return { platform: 'spacebar', target: m.channel_id, title: `${who}${where}`, body: mode === 'text' ? clip(text) : dm ? 'New message' : 'Mentioned you' };
+  return { platform: 'spacebar', target: m.channel_id, title: `${who}${where}`, body: mode === 'text' ? clip(text) : dm || !pingsMe(s, m) ? 'New message' : 'Mentioned you' };
 }

@@ -227,7 +227,7 @@ async fn run() {
                         let _ = out_tx.send(Event::error("keychain", msg));
                     }
                     Err(_) => {
-                        let _ = out_tx.send(Event::error("keychain", "The Keychain request failed."));
+                        let _ = out_tx.send(Event::error("keychain", format!("The {} request failed.", keychain::VAULT)));
                     }
                 }
             }
@@ -392,7 +392,7 @@ async fn run() {
                         let _ = out_tx.send(Event::error("sb_keychain", msg));
                     }
                     Err(_) => {
-                        let _ = out_tx.send(Event::error("sb_keychain", "The Keychain request failed."));
+                        let _ = out_tx.send(Event::error("sb_keychain", format!("The {} request failed.", keychain::VAULT)));
                     }
                 }
             }
@@ -437,8 +437,8 @@ async fn run() {
             Command::SbProfile { user_id, guild_id } => {
                 sb_forward(&sb, &out_tx, spacebar::SbCmd::Profile { user_id, guild_id }).await;
             }
-            Command::SbCreateInvite { channel_id } => {
-                sb_forward(&sb, &out_tx, spacebar::SbCmd::CreateInvite { channel_id }).await;
+            Command::SbCreateInvite { channel_id, max_age, max_uses } => {
+                sb_forward(&sb, &out_tx, spacebar::SbCmd::CreateInvite { channel_id, max_age, max_uses }).await;
             }
             Command::SbLeaveGuild { guild_id } => {
                 sb_forward(&sb, &out_tx, spacebar::SbCmd::LeaveGuild { guild_id }).await;
@@ -449,20 +449,35 @@ async fn run() {
             Command::SbOpenDm { user_id } => {
                 sb_forward(&sb, &out_tx, spacebar::SbCmd::OpenDm { user_id }).await;
             }
-            Command::SbSendFile { channel_id, path, body, client_id, reply_to } => {
-                let (c, ch) = (client_id.clone(), channel_id.clone());
-                let cmd = Command::SbSendFile { channel_id, path, body, client_id, reply_to };
+            cmd @ (Command::SbSendFiles { .. } | Command::SbSendPoll { .. }) => {
+                let (client_id, room) = match &cmd {
+                    Command::SbSendFiles { client_id, channel_id, .. } | Command::SbSendPoll { client_id, channel_id, .. } => (client_id.clone(), Some(channel_id.clone())),
+                    _ => (None, None),
+                };
                 if !sb_forward(&sb, &out_tx, spacebar::SbCmd::Ui(cmd)).await {
-                    let _ = out_tx.send(Event::Error {
-                        code: "sb_send_failed",
-                        message: "Not signed in to Spacebar.".into(),
-                        client_id: c,
-                        room: Some(ch),
-                        condition: None,
-                    });
+                    let _ = out_tx.send(Event::Error { code: "sb_send_failed", message: "Not signed in to Spacebar.".into(), client_id, room, condition: None });
                 }
             }
             cmd @ (Command::SbEdit { .. }
+            | Command::SbNotifyGuild { .. }
+            | Command::SbNotifyChannel { .. }
+            | Command::SbEditProfile { .. }
+            | Command::SbSetPicture { .. }
+            | Command::SbSetNick { .. }
+            | Command::SbGetNote { .. }
+            | Command::SbSetNote { .. }
+            | Command::SbFilePreview { .. }
+            | Command::SbGifs { .. }
+            | Command::SbReactors { .. }
+            | Command::SbTimeout { .. }
+            | Command::SbBans { .. }
+            | Command::SbUnban { .. }
+            | Command::SbInvites { .. }
+            | Command::SbDeleteInvite { .. }
+            | Command::SbRenameEmoji { .. }
+            | Command::SbDeleteEmoji { .. }
+            | Command::SbSessions
+            | Command::SbEndSession { .. }
             | Command::SbDelete { .. }
             | Command::SbReact { .. }
             | Command::SbTyping { .. }
@@ -496,7 +511,7 @@ async fn run() {
             | Command::SbSetOverwrite { .. }
             | Command::SbDeleteOverwrite { .. }) => {
                 // Typing and image fetches are silent when signed out.
-                let quiet = matches!(cmd, Command::SbTyping { .. } | Command::SbMedia { .. });
+                let quiet = matches!(cmd, Command::SbTyping { .. } | Command::SbMedia { .. } | Command::SbFilePreview { .. } | Command::SbGetNote { .. });
                 if quiet {
                     if let Some(h) = &sb {
                         let _ = h.tx.send(spacebar::SbCmd::Ui(cmd)).await;
@@ -600,7 +615,7 @@ async fn sb_forward(
     out: &mpsc::UnboundedSender<Event>,
     cmd: spacebar::SbCmd,
 ) -> bool {
-    let is_send = matches!(cmd, spacebar::SbCmd::Send { .. } | spacebar::SbCmd::Ui(Command::SbSendFile { .. }));
+    let is_send = matches!(cmd, spacebar::SbCmd::Send { .. } | spacebar::SbCmd::Ui(Command::SbSendFiles { .. } | Command::SbSendPoll { .. }));
     if let Some(h) = sb
         && h.tx.send(cmd).await.is_ok()
     {

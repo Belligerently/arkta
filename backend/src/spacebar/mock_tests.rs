@@ -165,6 +165,53 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
         ("GET", "/api/v9/users/2/profile?with_mutual_guilds=true") => {
             respond(&mut s, "200 OK", &json!({"user": {"id": "2", "username": "ana"}, "user_profile": {"bio": "hi"}, "mutual_guilds": [{"id": "8", "nick": null}]})).await
         }
+        ("PATCH", "/api/v9/users/@me/guilds/7/settings") => {
+            // Merged into the stored settings, as the server does.
+            let mut v = json!({"guild_id": null, "muted": false, "message_notifications": 1, "channel_overrides": null});
+            for (k, x) in body.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            respond(&mut s, "200 OK", &v).await
+        }
+        ("PATCH", "/api/v9/users/@me") if body["password"] == "wrong" => {
+            respond(&mut s, "400 Bad Request", &json!({"code": 50035, "message": "Invalid Form Body",
+                "errors": {"password": {"_errors": [{"code": "INVALID_PASSWORD", "message": "Invalid password"}]}}})).await
+        }
+        ("PATCH", "/api/v9/users/@me") => {
+            let name = body["username"].as_str().unwrap_or("me");
+            respond(&mut s, "200 OK", &json!({"id": "1", "username": name, "avatar": null})).await
+        }
+        ("PATCH", "/api/v9/users/@me/profile") => respond(&mut s, "200 OK", &body).await,
+        ("GET", "/api/v9/users/1/profile?with_mutual_guilds=true") => {
+            respond(&mut s, "200 OK", &json!({"user": {"id": "1", "username": "me"}, "user_profile": {"bio": "new bio"}})).await
+        }
+        ("PATCH", "/api/v9/guilds/7/members/@me") => {
+            respond(&mut s, "200 OK", &json!({"guild_id": "7", "nick": body["nick"], "user": {"id": "1", "username": "me"}, "roles": [{"id": "70"}]})).await
+        }
+        ("PATCH", "/api/v9/guilds/7/members/2") => {
+            respond(&mut s, "200 OK", &json!({"guild_id": "7", "user": {"id": "2", "username": "ana"}, "roles": [],
+                "communication_disabled_until": body["communication_disabled_until"]})).await
+        }
+        ("GET", "/api/v9/users/@me/notes/2") => respond(&mut s, "200 OK", &json!({"note": "met at the club", "note_user_id": "2"})).await,
+        ("PUT", "/api/v9/users/@me/notes/2") | ("DELETE", "/api/v9/guilds/7/bans/9") | ("DELETE", "/api/v9/invites/AbC-1")
+        | ("DELETE", "/api/v9/guilds/7/emojis/5") | ("POST", "/api/v9/auth/sessions/logout") => respond(&mut s, "204 No Content", &Value::Null).await,
+        ("GET", "/api/v9/gifs/search?media_format=gif&locale=en&q=cat+jam") => {
+            respond(&mut s, "200 OK", &json!([{"id": "5", "title": "jam", "url": "https://klipy.com/gifs/jam", "gif_src": "https://static.klipy.com/j.gif", "width": 200, "height": 100}])).await
+        }
+        ("GET", "/api/v9/channels/10/messages/250/reactions/%F0%9F%91%8D?limit=100") => {
+            respond(&mut s, "200 OK", &json!([{"id": "2", "username": "ana"}, {"bad": 1}])).await
+        }
+        ("GET", "/api/v9/guilds/7/bans") => respond(&mut s, "200 OK", &json!([{"reason": "spam", "user": {"id": "9", "username": "mal"}}])).await,
+        ("GET", "/api/v9/guilds/7/invites") => respond(&mut s, "200 OK", &json!([{"code": "AbC-1", "channel": {"id": "10"}, "expires_at": null}])).await,
+        ("GET", "/api/v9/guilds/7/emojis") => respond(&mut s, "200 OK", &json!([{"id": "5", "name": "blob", "animated": false}])).await,
+        ("POST", "/api/v9/guilds/7/emojis") => respond(&mut s, "201 Created", &json!({"id": "5", "name": body["name"]})).await,
+        ("GET", "/api/v9/auth/sessions") => {
+            respond(&mut s, "200 OK", &json!({"user_sessions": [{"id_hash": crate::avatar::hex(&<sha2::Sha256 as sha2::Digest>::digest(b"S")),
+                "approx_last_used_time": "2026-12-20T10:00:00.000Z", "client_info": {"os": "macos", "platform": "Arkta"}}]})).await
+        }
+        ("GET", p) if p.starts_with("/api/v9/guilds/7/messages/search?") => {
+            respond(&mut s, "200 OK", &json!({"total_results": 1, "messages": [[msg("320", "2", "found")]]})).await
+        }
         ("POST", "/api/v9/channels/11/messages") => {
             respond(&mut s, "403 Forbidden", &json!({"message": "Missing Permissions", "code": 50013})).await
         }
@@ -210,6 +257,8 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
             {"id": "6", "type": 9, "user": {"id": "6", "username": "odd"}}
         ],
         "presences": [{"user": {"id": "2"}, "status": "idle", "activities": []}],
+        "user_guild_settings": {"entries": [{"guild_id": "7", "muted": false, "message_notifications": 0, "channel_overrides": [
+            {"channel_id": "11", "muted": true, "mute_config": {"end_time": 4102444800000u64, "selected_time_window": -1}, "message_notifications": 3}]}]},
         "private_channels": [{"id": "20", "type": 1, "recipients": [{"id": "2", "username": "ana"}]}]
     }});
     let _ = ws.send(send(ready)).await;
@@ -518,9 +567,9 @@ async fn friends_reactions_files_and_more() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("note.txt");
     std::fs::write(&file, b"hello").unwrap();
-    h.tx.send(ui(Command::SbSendFile {
+    h.tx.send(ui(Command::SbSendFiles {
         channel_id: "10".into(),
-        path: file.to_string_lossy().into_owned(),
+        files: vec![crate::ipc::SbFile { path: file.to_string_lossy().into_owned(), spoiler: false }],
         body: "here it is".into(),
         client_id: Some("f1".into()),
         reply_to: Some("250".into()),
@@ -536,7 +585,7 @@ async fn friends_reactions_files_and_more() {
     assert!(raw.contains(r#""attachments":[{"filename":"note.txt","id":"0"}]"#) || raw.contains(r#""id":"0""#));
     assert!(raw.contains(r#""message_reference""#) && raw.contains("here it is"));
     // A folder is refused before anything is sent.
-    h.tx.send(ui(Command::SbSendFile { channel_id: "10".into(), path: dir.to_string_lossy().into_owned(), body: String::new(), client_id: Some("f2".into()), reply_to: None }))
+    h.tx.send(ui(Command::SbSendFiles { channel_id: "10".into(), files: vec![crate::ipc::SbFile { path: dir.to_string_lossy().into_owned(), spoiler: false }], body: String::new(), client_id: Some("f2".into()), reply_to: None }))
         .await
         .unwrap();
     ev.until("folder refused", |e| matches!(e, Event::Error { code: "sb_send_failed", client_id: Some(c), .. } if c == "f2")).await;
@@ -606,6 +655,137 @@ async fn friends_reactions_files_and_more() {
     assert!(matches!(e, Event::SbProfile { ref mutual_guilds, .. } if mutual_guilds == &vec!["8".to_string()]), "{e:?}");
     assert!(m.find("PUT", "/api/v9/channels/10/messages/250/reactions/%F0%9F%91%8D/@me").is_some());
     assert!(m.find("POST", "/api/v9/channels/10/typing").is_some());
+
+    h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
+    ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;
+    ev.assert_no_secrets();
+}
+
+/// 0.4.0: the requests must match the server's `schemas.json` (it refuses extra or missing fields).
+#[tokio::test]
+async fn settings_profile_files_and_server_tools() {
+    use crate::ipc::{Command, SbFile, Secret};
+    let m = mock().await;
+    let (tx, mut ev) = setup();
+    let h = start(params(m.http_port, PASSWORD), tx).expect("start");
+    let send = async |c: Command| h.tx.send(SbCmd::Ui(c)).await.unwrap();
+    let sent = |method: &str, path: &str| -> Value { serde_json::from_str(&m.find(method, path).unwrap_or_else(|| panic!("no {method} {path}"))).unwrap() };
+
+    let Event::SbReady { notify, .. } = ev.until("ready", |e| matches!(e, Event::SbReady { .. })).await else { unreachable!() };
+    assert_eq!((notify.len(), notify[0].level, notify[0].channels[0].muted, notify[0].channels[0].until), (1, 0, true, None));
+
+    // Mute a server for good, then a channel.
+    send(Command::SbNotifyGuild { guild_id: "7".into(), muted: Some(true), minutes: 0, level: None, suppress_everyone: Some(true), suppress_roles: None, hide_muted: None }).await;
+    let Event::SbNotify { settings } = ev.until("muted", |e| matches!(e, Event::SbNotify { .. })).await else { unreachable!() };
+    assert!(settings.muted && settings.until.is_none() && settings.suppress_everyone && settings.guild_id == "7");
+    let b = sent("PATCH", "/api/v9/users/@me/guilds/7/settings");
+    assert_eq!(b, json!({"muted": true, "mute_config": {"end_time": 4_102_444_800_000u64, "selected_time_window": -1}, "suppress_everyone": true}));
+    m.log.lock().unwrap().clear();
+    send(Command::SbNotifyChannel { guild_id: "7".into(), channel_id: "10".into(), muted: false, minutes: 0, until: None, level: 2 }).await;
+    let Event::SbNotify { settings } = ev.until("channel", |e| matches!(e, Event::SbNotify { .. })).await else { unreachable!() };
+    assert_eq!((settings.channels[0].id.as_str(), settings.channels[0].level, settings.channels[0].muted), ("10", 2, false));
+    assert_eq!(
+        sent("PATCH", "/api/v9/users/@me/guilds/7/settings"),
+        json!({"channel_overrides": {"10": {"channel_id": "10", "muted": false, "mute_config": {"end_time": 0, "selected_time_window": 0}, "message_notifications": 2}}})
+    );
+
+    // Profile: a wrong password is reported and nothing else is changed.
+    let edit = |username: Option<&str>, password: Option<&str>| Command::SbEditProfile {
+        username: username.map(Into::into),
+        password: password.map(|p| Secret(p.into())),
+        bio: Some("new bio".into()),
+        pronouns: Some("they/them".into()),
+        accent_color: Some(0x3498db),
+        remove_avatar: false,
+        remove_banner: true,
+    };
+    send(edit(Some("newme"), Some("wrong"))).await;
+    let e = ev.until("refused", |e| matches!(e, Event::Error { code: "sb_profile_edit", .. })).await;
+    assert!(matches!(e, Event::Error { ref message, .. } if message.contains("password")), "{e:?}");
+    assert!(m.find("PATCH", "/api/v9/users/@me/profile").is_none());
+    send(edit(Some("newme"), None)).await;
+    ev.until("password needed", |e| matches!(e, Event::Error { code: "sb_profile_edit", .. })).await;
+    send(edit(None, None)).await;
+    ev.until("saved", |e| matches!(e, Event::SbDone { op: "sb_profile_edit" })).await;
+    assert_eq!(sent("PATCH", "/api/v9/users/@me/profile"), json!({"bio": "new bio", "pronouns": "they/them", "accent_color": 0x3498db, "banner": null}));
+    ev.until("fresh profile", |e| matches!(e, Event::SbProfile { bio, .. } if bio == "new bio")).await;
+
+    // Pictures and several files.
+    let dir = std::env::temp_dir().join(format!("arkta-sb-many-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (pic, txt) = (dir.join("pic.png"), dir.join("note.txt"));
+    std::fs::write(&pic, png()).unwrap();
+    std::fs::write(&txt, b"hello").unwrap();
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    m.log.lock().unwrap().clear();
+    send(Command::SbSetPicture { what: "avatar".into(), path: path(&pic), guild_id: None, name: None }).await;
+    ev.until("avatar saved", |e| matches!(e, Event::SbDone { op: "sb_profile_edit" })).await;
+    assert!(sent("PATCH", "/api/v9/users/@me")["avatar"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+    send(Command::SbSetPicture { what: "emoji".into(), path: path(&pic), guild_id: Some("7".into()), name: Some("blob".into()) }).await;
+    let Event::SbEmojis { emojis, .. } = ev.until("emoji", |e| matches!(e, Event::SbEmojis { .. })).await else { unreachable!() };
+    assert_eq!(emojis[0].name, "blob");
+    assert!(sent("POST", "/api/v9/guilds/7/emojis")["image"].as_str().unwrap().starts_with("data:image/png"));
+    send(Command::SbFilePreview { key: "f:1".into(), path: path(&pic) }).await;
+    ev.until("preview", |e| matches!(e, Event::SbAvatar { key, data: Some(_) } if key == "f:1")).await;
+    let file = |p: &std::path::Path, spoiler| SbFile { path: path(p), spoiler };
+    send(Command::SbSendFiles { channel_id: "10".into(), files: vec![file(&pic, true), file(&txt, false)], body: "two".into(), client_id: Some("m1".into()), reply_to: None }).await;
+    ev.until("files sent", |e| matches!(e, Event::SbMessage { client_id: Some(c), .. } if c == "m1")).await;
+    let raw = m.find("POST", "/api/v9/channels/10/messages").unwrap();
+    assert!(raw.contains("name=\"files[0]\"; filename=\"SPOILER_pic.png\"") && raw.contains("name=\"files[1]\"; filename=\"note.txt\""), "{raw}");
+    // One bad file: nothing is sent, and the message says which.
+    std::fs::write(&txt, b"").unwrap();
+    send(Command::SbSendFiles { channel_id: "10".into(), files: vec![file(&pic, false), file(&txt, false)], body: String::new(), client_id: Some("m2".into()), reply_to: None }).await;
+    let e = ev.until("refused", |e| matches!(e, Event::Error { client_id: Some(c), .. } if c == "m2")).await;
+    assert!(matches!(e, Event::Error { ref message, .. } if message.contains("note.txt")));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Nickname, note, time-out.
+    send(Command::SbSetNick { guild_id: "7".into(), user_id: "1".into(), nick: " Chief ".into() }).await;
+    ev.until("nick", |e| matches!(e, Event::SbMember { member } if member.nick.as_deref() == Some("Chief") && member.roles == ["70"])).await;
+    send(Command::SbGetNote { user_id: "2".into() }).await;
+    ev.until("note", |e| matches!(e, Event::SbNote { note, .. } if note == "met at the club")).await;
+    send(Command::SbTimeout { guild_id: "7".into(), user_id: "2".into(), minutes: 10 }).await;
+    ev.until("timed out", |e| matches!(e, Event::SbMember { member } if member.user.id == "2" && member.timed_out_until.is_some())).await;
+
+    // A poll, GIFs, who reacted.
+    m.log.lock().unwrap().clear();
+    let poll = |answers: &[&str]| Command::SbSendPoll { channel_id: "10".into(), question: "Tea?".into(), answers: answers.iter().map(|a| a.to_string()).collect(), hours: 24, multi: true, client_id: Some("p1".into()) };
+    send(poll(&["yes", " "])).await;
+    ev.until("too few answers", |e| matches!(e, Event::Error { code: "sb_send_failed", .. })).await;
+    send(poll(&["yes", "no"])).await;
+    ev.until("poll sent", |e| matches!(e, Event::SbMessage { client_id: Some(c), .. } if c == "p1")).await;
+    assert_eq!(
+        sent("POST", "/api/v9/channels/10/messages")["poll"],
+        json!({"question": {"text": "Tea?"}, "answers": [{"answer_id": 1, "poll_media": {"text": "yes"}}, {"answer_id": 2, "poll_media": {"text": "no"}}],
+            "duration": 24, "allow_multiselect": true, "layout_type": 1})
+    );
+    send(Command::SbGifs { query: "cat jam".into() }).await;
+    ev.until("gifs", |e| matches!(e, Event::SbGifs { gifs, error: None, .. } if gifs.len() == 1)).await;
+    send(Command::SbGifs { query: String::new() }).await;
+    ev.until("no gif service", |e| matches!(e, Event::SbGifs { error: Some(_), .. })).await;
+    send(Command::SbReactors { channel_id: "10".into(), message_id: "250".into(), emoji: "👍".into() }).await;
+    ev.until("reactors", |e| matches!(e, Event::SbReactors { users, .. } if users.len() == 1)).await;
+
+    // Filters alone are a search.
+    send(Command::SbSearch { guild_id: "7".into(), query: String::new(), channel_id: None, offset: 0, author_id: Some("2".into()), mentions: None, after: Some(1_798_020_000_000), before: None, oldest: true }).await;
+    ev.until("found", |e| matches!(e, Event::SbSearch { messages, .. } if messages.len() == 1)).await;
+    let asked = m.log.lock().unwrap().iter().find(|(_, p, _)| p.contains("messages/search?")).unwrap().1.clone();
+    assert!(asked.contains("author_id=2") && asked.contains("min_id=") && asked.contains("sort_order=asc") && !asked.contains("content"), "{asked}");
+
+    // Running a server.
+    send(Command::SbBans { guild_id: "7".into() }).await;
+    ev.until("bans", |e| matches!(e, Event::SbBans { bans, .. } if bans[0].reason.as_deref() == Some("spam"))).await;
+    send(Command::SbUnban { guild_id: "7".into(), user_id: "9".into() }).await;
+    ev.until("bans again", |e| matches!(e, Event::SbBans { .. })).await;
+    assert!(m.find("DELETE", "/api/v9/guilds/7/bans/9").is_some());
+    send(Command::SbDeleteInvite { guild_id: "7".into(), code: "AbC-1".into() }).await;
+    ev.until("invites", |e| matches!(e, Event::SbInvites { invites, .. } if invites.len() == 1)).await;
+    send(Command::SbSessions).await;
+    let Event::SbSessions { sessions, .. } = ev.until("devices", |e| matches!(e, Event::SbSessions { .. })).await else { unreachable!() };
+    assert!(sessions[0].current, "this connection is recognised by its READY session id");
+    send(Command::SbEndSession { id: "c".repeat(64) }).await;
+    ev.until("device out", |e| matches!(e, Event::SbSessions { .. })).await;
+    assert_eq!(sent("POST", "/api/v9/auth/sessions/logout"), json!({"session_id_hashes": ["c".repeat(64)]}));
 
     h.tx.send(SbCmd::Close { logout: false }).await.unwrap();
     ev.until("disconnected", |e| matches!(e, Event::SbState { state: ConnState::Disconnected, .. })).await;

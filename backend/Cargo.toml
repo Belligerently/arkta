@@ -45,6 +45,11 @@ sha2 = "0.10"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
+# The same on Windows (Credential Manager) and Linux (the desktop's Secret Service, such as
+# GNOME Keyring or KWallet, over D-Bus in pure Rust).
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+
 # Android: trusted roots from the system CA folders (see src/tls.rs). Same
 # version tokio-xmpp already uses.
 [target.'cfg(target_os = "android")'.dependencies]

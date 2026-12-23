@@ -6,7 +6,7 @@
 // (Discord-style) communities are organised: guilds → categories → channels.
 
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
-import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
 import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
@@ -17,7 +17,9 @@ import {
   glyphs,
   hue,
   openUrl,
-  pickSbFile,
+  pickSbFiles,
+  sendSbFiles,
+  dropSbFiles,
   timeLabel,
   type Command,
   type ConnState,
@@ -45,6 +47,8 @@ import {
   mentionCandidates,
   CREATE_PUBLIC_THREADS,
   PIN_MESSAGES,
+  MODERATE_MEMBERS,
+  canHighGuild,
   idCmp,
   toWire,
   canSend,
@@ -88,8 +92,16 @@ import {
   SEARCH_PAGE,
   emojiOnly,
   overwriteName,
+  applyEmoji,
+  findPerson,
+  isMuted,
+  isSpoiler,
+  parseDay,
+  unreadRows,
+  type SearchFilters,
 } from './sbmodel';
 import { ChannelSheet, ConfirmSheet, JoinSheet, NameSheet, RoleEditor, RolePicker, SheetFrame } from './SbSheets';
+import { BansTab, DevicesSheet, EmojiTab, FileTray, GifPicker, GuildPictures, InviteOptions, InvitesTab, NoteBox, NotifySheet, PollSheet, ProfileEditor, ReactorsSheet, TimeoutSheet, slowLabel, type Draft } from './SbExtras';
 import { FriendsPage } from './SbFriends';
 import { InboxPanel } from './SbInbox';
 import { inlinePlain, mayHaveMarkdown, parseMd, type Block, type Inline } from './markdown';
@@ -204,7 +216,7 @@ function Rail({ s, onView, onSwitch, onAdd, xmppUnread }: { s: SbState; onView: 
   const add = useHover();
   return (
     <view className="SbRail">
-      <view className={`SbRailTop ${IS_MOBILE ? 'SbRailTop-phone' : ''}`}>
+      <view className={`SbRailTop ${framed() ? 'SbRailTop-phone' : ''}`}>
         <DragBar className="DragFill" />
       </view>
       <RailItem id={HOME} label="Direct messages" icon="chat" active={s.view === HOME} unread={unreadIn(s, HOME)} mentions={mentionsIn(s, HOME)} index={0} onTap={() => onView(HOME)} />
@@ -255,7 +267,13 @@ function ChanRow({
   badge,
   threads,
   img,
+  muted,
+  onMenu,
 }: {
+  /** Muted: dimmed, with no unread mark (mentions still show). */
+  muted?: boolean;
+  /** Long press, or the dots on hover: mark as read, notifications, … */
+  onMenu?: () => void;
   label: string;
   icon?: 'hash' | 'info' | 'thread' | 'users';
   /** The channel's own icon (an image), in place of the # icon. */
@@ -277,13 +295,15 @@ function ChanRow({
   const p = usePalette();
   const { hover, pressed, bind } = useHover();
   const count = badge ?? 0;
+  if (muted) unread = 0;
   unread = unread || count;
   return (
     <view
       {...bind}
       className={`Row SbChan ${thread ? 'SbChan-thread' : ''} ${active ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''} ${mo('enter-row')}`}
-      style={{ animationDelay: `${Math.min(index, 12) * 18}ms` }}
+      style={{ animationDelay: `${Math.min(index, 12) * 18}ms`, ...(muted && !active ? { opacity: 0.55 } : {}) }}
       bindtap={onTap}
+      bindlongpress={onMenu}
     >
       {avatar ? (
         <Avatar id={avatar.id} label={label} src={avatar.src} size={24} ring={active ? p.rowActive : undefined} />
@@ -295,6 +315,15 @@ function ChanRow({
       <text className={`RowTitle ${avatar ? '' : 'SbChanTitle'} ${unread ? 'RowTitle-unread' : ''} ${active ? 'RowTitle-active' : ''} ${!active && !unread ? 'SbChanTitle-quiet' : ''} L1`} text-maxline="1">
         {label}
       </text>
+      {onMenu && hover && !isTouch() ? (
+        <view className="SbChanGear" catchtap={onMenu} accessibility-element accessibility-label={`More for ${label}`}>
+          <Icon name="more" color={p.text2} size={13} />
+        </view>
+      ) : muted ? (
+        <view className="SbChanGear">
+          <Icon name="bellOff" color={p.text3} size={12} />
+        </view>
+      ) : null}
       {onSettings && (hover || active) ? (
         <view className="SbChanGear" catchtap={onSettings}>
           <Icon name="settings" color={p.text2} size={13} />
@@ -365,7 +394,9 @@ function ChannelPane({
   inboxOpen,
   onInbox,
   lit,
+  onChanMenu,
 }: {
+  onChanMenu: (c: SbChannel) => void;
   s: SbState;
   /** The highlighted channel: the open one, or on phones the one you came back from. */
   lit: string | null;
@@ -391,7 +422,13 @@ function ChannelPane({
   const guild = s.view === HOME ? null : s.guilds.find((g) => g.id === s.view) ?? null;
   const manage = guild ? can(s, guild, null, P.MANAGE_CHANNELS) : false;
   const incoming = Object.values(s.relationships).filter((r) => r.kind === REL.INCOMING).length;
-  const groups = useMemo(() => (guild ? channelGroups(guild, s) : []), [guild, s.members, s.me]);
+  const all = useMemo(() => (guild ? channelGroups(guild, s) : []), [guild, s.members, s.me]);
+  const quiet = (id: string) => isMuted(s, id, s.view);
+  // "Hide muted channels": gone unless open or naming you.
+  const groups =
+    guild && s.notify[guild.id]?.hide_muted
+      ? all.map((g) => ({ ...g, channels: g.channels.filter((c) => !quiet(c.id) || lit === c.id || !!s.chans[c.id]?.mentions) })).filter((g) => g.channels.length)
+      : all;
   const shutSet = useMemo(() => new Set(collapsed), [collapsed]);
   const dot = s.conn === 'online' ? p.ok : s.conn === 'disconnected' ? p.text3 : p.away;
   const bell = useHover();
@@ -400,12 +437,12 @@ function ChannelPane({
   useEffect(() => {
     for (const c of guild?.channels ?? []) if (c.icon) onMedia(`ci:${c.id}`, `chicon:${c.icon}`);
   }, [guild?.id, guild?.channels]);
-  const unreadHere = (id: string) => (s.chans[id]?.unread ?? 0) > 0 && id !== s.active;
+  const unreadHere = (id: string) => (s.chans[id]?.unread ?? 0) > 0 && id !== s.active && !quiet(id);
   let i = 0;
   return (
     <view className="Sidebar SbSide" style={{ width: `${width}px` }}>
       {/* The window buttons sit in this strip; the title goes below them. */}
-      <view className={`SbSideTop ${IS_MOBILE ? 'SbSideTop-phone' : ''}`}>
+      <view className={`SbSideTop ${framed() ? 'SbSideTop-phone' : ''}`}>
         <DragBar className="DragFill" />
       </view>
       {guild ? (
@@ -426,7 +463,7 @@ function ChannelPane({
             </view>
           ) : groups.length === 0 ? (
             <view>
-              <text className="SectionEmpty">No text channels you can see here.</text>
+              <text className="SectionEmpty">{all.length ? 'Every channel here is muted and hidden. Change that under Notifications in the server menu.' : 'No text channels you can see here.'}</text>
               {manage ? (
                 <view className="SbSideAction">
                   <Btn label="Create a channel" kind="plain" icon="plus" onTap={() => onCreateChannel(null)} />
@@ -441,7 +478,7 @@ function ChannelPane({
                 <view key={key} className="Section">
                   {g.category ? (
                     <view className="SectionHead">
-                      <view className="SectionToggle" bindtap={() => onToggleCollapsed(`c:${key}`)}>
+                      <view className="SectionToggle" bindtap={() => onToggleCollapsed(`c:${key}`)} bindlongpress={() => onChanMenu(g.category!)}>
                         {s.images[`ci:${g.category.id}`] ? <image src={s.images[`ci:${g.category.id}`]} mode="aspectFill" className="SbCatIcon" /> : null}
                         <text className="SectionTitle L1" text-maxline="1">
                           {(g.category.name ?? '').toUpperCase()}
@@ -471,10 +508,10 @@ function ChannelPane({
                         const shutT = shut || shutSet.has(`t:${c.id}`);
                         const shown = shutT ? all.filter((t) => t.id === lit) : all;
                         // Hidden threads still count toward the parent's bold name and badge.
-                        const hiddenUnread = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.unread ?? 0), 0) : 0;
+                        const hiddenUnread = shutT ? all.reduce((n, t) => n + (unreadHere(t.id) ? s.chans[t.id].unread : 0), 0) : 0;
                         const hiddenPings = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.mentions ?? 0), 0) : 0;
                         // A shut category still shows the open channel and channels with something unread.
-                        if (shut && lit !== c.id && !shown.length && !(s.chans[c.id]?.unread ?? 0) && !hiddenUnread) return null;
+                        if (shut && lit !== c.id && !shown.length && !((quiet(c.id) ? s.chans[c.id]?.mentions : s.chans[c.id]?.unread) ?? 0) && !hiddenUnread && !hiddenPings) return null;
                         return (
                         <view key={c.id} className="SbChanGroup">
                           <ChanRow
@@ -486,6 +523,8 @@ function ChannelPane({
                             badge={(s.chans[c.id]?.mentions ?? 0) + hiddenPings}
                             index={i++}
                             onTap={() => onOpen(c.id)}
+                            muted={quiet(c.id)}
+                            onMenu={() => onChanMenu(c)}
                             onSettings={manage ? () => onChannelSettings(c) : undefined}
                             threads={all.length && !shut ? { count: all.length, open: !shutT, onToggle: () => onToggleCollapsed(`t:${c.id}`) } : undefined}
                           />
@@ -501,6 +540,8 @@ function ChannelPane({
                               badge={s.chans[t.id]?.mentions ?? 0}
                               index={i++}
                               onTap={() => onOpen(t.id)}
+                              muted={quiet(t.id)}
+                              onMenu={() => onChanMenu(t)}
                             />
                           ))}
                         </view>
@@ -524,9 +565,11 @@ function ChannelPane({
                 avatar={dmAvatar(s, c)}
                 active={lit === c.id}
                 unread={s.chans[c.id]?.unread ?? 0}
-                badge={s.chans[c.id]?.mentions ?? 0}
+                badge={quiet(c.id) ? 0 : s.chans[c.id]?.mentions ?? 0}
                 index={i++}
                 onTap={() => onOpen(c.id)}
+                muted={quiet(c.id)}
+                onMenu={() => onChanMenu(c)}
               />
             ))}
           </view>
@@ -635,6 +678,8 @@ interface MsgCtx {
   media: (key: string, url: string) => void;
   /** Open the full emoji picker for this message. */
   onMoreEmoji: (m: SbMsg) => void;
+  /** Show who reacted. */
+  onReactors: (m: SbMsg, emoji: string) => void;
   /** Phones: lets a swipe left on a message reply to it (see gestures.tsx). */
   claim?: MainThreadRef<Claim>;
 }
@@ -652,12 +697,40 @@ function EmojiImg({ s, media, id, name, size }: { s: SbState; media: (key: strin
   return <view style={{ width: `${size}px`, height: `${size}px` }} />;
 }
 
-/** Every emoji to react with: this server's own, then common ones by group. */
-function EmojiPicker({ s, guild, media, onPick, onClose }: { s: SbState; guild?: SbGuild; media: (key: string, url: string) => void; onPick: (emoji: string, id: string | null) => void; onClose: () => void }) {
+/** Emoji picked since Arkta started, newest first. */
+const recent: { name: string; id: string | null }[] = [];
+function used(name: string, id: string | null) {
+  const i = recent.findIndex((r) => r.name === name && r.id === id);
+  if (i >= 0) recent.splice(i, 1);
+  recent.unshift({ name, id });
+  recent.length = Math.min(recent.length, 40);
+}
+
+/** A custom emoji in running text (its name until the picture is here). */
+function InlineEmoji({ s, media, id, name }: { s: SbState; media: (key: string, url: string) => void; id: string; name: string }) {
+  const k = `e:${id}`;
+  const data = s.images[k];
+  const missing = data === undefined;
+  useEffect(() => {
+    if (missing) media(k, `emoji:${id}`);
+  }, [k, missing]);
+  return data ? <image src={data} mode="aspectFit" className="SbInlineEmoji" /> : <text>:{name}:</text>;
+}
+
+/** Every emoji to react with or write: this server's own, then your other servers' (writing only), then common ones by group. */
+function EmojiPicker({ s, guild, media, onPick: pick, onClose, others }: { s: SbState; guild?: SbGuild; media: (key: string, url: string) => void; onPick: (emoji: string, id: string | null) => void; onClose: () => void; others?: boolean }) {
   const p = usePalette();
-  const custom = guild?.emojis ?? [];
-  const tabs = [...(custom.length ? ['Server'] : []), ...EMOJI_GROUPS.map((g) => g.label)];
+  const onPick = (name: string, id: string | null) => {
+    used(name, id);
+    pick(name, id);
+  };
+  const elsewhere = others ? s.guilds.filter((g) => g.id !== guild?.id).flatMap((g) => g.emojis ?? []) : [];
+  const [start] = useState(() => recent.slice());
+  const own = guild?.emojis ?? [];
+  const tabs = [...(start.length ? ['Recent'] : []), ...(own.length ? ['Server'] : []), ...(elsewhere.length ? ['Other servers'] : []), ...EMOJI_GROUPS.map((g) => g.label)];
   const [tab, setTab] = useState(tabs[0]);
+  const custom = tab === 'Other servers' ? elsewhere : own;
+  const isCustom = tab === 'Server' || tab === 'Other servers';
   // A server can have hundreds: show them a page at a time so they aren't all fetched at once.
   const [shown, setShown] = useState(96);
   const group = EMOJI_GROUPS.find((g) => g.label === tab);
@@ -667,7 +740,7 @@ function EmojiPicker({ s, guild, media, onPick, onClose }: { s: SbState; guild?:
         <scroll-view className="SbEmojiTabScroll" scroll-orientation="horizontal">
           <view className="SbEmojiTabRow">
             {tabs.map((t) => (
-              <view key={t} className={`SbEmojiTab ${tab === t ? 'SbEmojiTab-on' : ''}`} bindtap={() => setTab(t)}>
+              <view key={t} className={`SbEmojiTab ${tab === t ? 'SbEmojiTab-on' : ''}`} bindtap={() => (setTab(t), setShown(96))}>
                 <text className={`SbEmojiTabText ${tab === t ? 'SbEmojiTabText-on' : ''}`}>{t === 'Server' ? guild?.name ?? 'Server' : t}</text>
               </view>
             ))}
@@ -677,7 +750,13 @@ function EmojiPicker({ s, guild, media, onPick, onClose }: { s: SbState; guild?:
       </view>
       <scroll-view className="SbEmojiGrid" scroll-orientation="vertical">
         <view className="SbEmojiWrap">
-          {tab === 'Server'
+          {tab === 'Recent'
+            ? start.map((e) => (
+                <view key={`${e.name}${e.id}`} className="SbEmojiCell" bindtap={() => onPick(e.name, e.id)}>
+                  {e.id ? <EmojiImg s={s} media={media} id={e.id} name={e.name} size={26} /> : <text className="SbEmojiCellText">{e.name}</text>}
+                </view>
+              ))
+            : isCustom
             ? custom.slice(0, shown).map((e) => (
                 <view key={e.id} className="SbEmojiCell" accessibility-element accessibility-label={`:${e.name}:`} bindtap={() => onPick(e.name, e.id)}>
                   <EmojiImg s={s} media={media} id={e.id} name={e.name} size={26} />
@@ -689,16 +768,16 @@ function EmojiPicker({ s, guild, media, onPick, onClose }: { s: SbState; guild?:
                 </view>
               ))}
         </view>
-        {tab === 'Server' && custom.length > shown ? (
+        {isCustom && custom.length > shown ? (
           <view className="SbEmojiMore">
             <Btn label={`Show ${Math.min(96, custom.length - shown)} more`} kind="plain" onTap={() => setShown(shown + 96)} />
           </view>
         ) : null}
       </scroll-view>
-      {tab === 'Server' ? (
+      {isCustom ? (
         <view className="SbEmojiFoot">
           <Icon name="info" color={p.text3} size={11} />
-          <text className="SbEmojiFootText">{custom.length} custom emoji in {guild?.name ?? 'this server'}</text>
+          <text className="SbEmojiFootText">{custom.length} custom emoji in {tab === 'Server' ? guild?.name ?? 'this server' : 'your other servers'}</text>
         </view>
       ) : null}
     </view>
@@ -715,7 +794,10 @@ function MediaImage({
   name,
   open,
   play,
+  spoiler,
 }: {
+  /** Covered until tapped. */
+  spoiler?: boolean;
   ctx: MsgCtx;
   k: string;
   url: string;
@@ -728,6 +810,7 @@ function MediaImage({
 }) {
   const p = usePalette();
   const data = ctx.s.images[k];
+  const [shown, setShown] = useState(!spoiler);
   // Also asks again if the image was dropped to save memory while this stayed on screen.
   const missing = data === undefined;
   useEffect(() => {
@@ -749,9 +832,14 @@ function MediaImage({
     <view
       className="SbMedia"
       style={{ width: `${bw}px`, height: `${bh}px` }}
-      bindtap={play && open ? () => openUrl(open) : data && viewerReady() ? () => viewImage({ src: data, url: open ?? url, name }) : open ? () => openUrl(open) : undefined}
+      bindtap={!shown ? () => setShown(true) : play && open ? () => openUrl(open) : data && viewerReady() ? () => viewImage({ src: data, url: open ?? url, name }) : open ? () => openUrl(open) : undefined}
     >
-      {data ? (
+      {!shown ? (
+        <view className="SbMediaNote" accessibility-element accessibility-label="Spoiler, tap to show">
+          <Icon name="eyeOff" color={p.text2} size={15} />
+          <text className="SbMediaNoteText SbMediaCover">SPOILER</text>
+        </view>
+      ) : data ? (
         <image src={data} mode="aspectFill" className={`SbMediaImg ${mo('enter-fade')}`} />
       ) : data === '' ? (
         <view className="SbMediaNote">
@@ -858,8 +946,9 @@ function FileRow({ a }: { a: SbAttachment }) {
     <view {...bind} className={`SbFile ${a.url ? 'SbFile-link' : ''} ${hover && a.url ? 'SbFile-hover' : ''}`} bindtap={a.url ? () => openUrl(a.url!) : undefined}>
       <Icon name="clip" color={p.text2} size={13} />
       <text className="SbFileName L1" text-maxline="1">
-        {a.filename}
+        {a.filename.replace(/^SPOILER_/, '')}
       </text>
+      {isSpoiler(a) ? <text className="SbFileSize">spoiler</text> : null}
       <text className="SbFileSize">{sizeLabel(a.size)}</text>
       {a.url ? <Icon name="external" color={hover ? p.text : p.text3} size={12} /> : null}
     </view>
@@ -912,6 +1001,7 @@ function Reactions({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
         <view
           key={r.emoji_id ?? r.emoji}
           className={`SbReact ${r.me ? 'SbReact-me' : ''} ${mo('enter-badge')}`}
+          bindlongpress={() => ctx.onReactors(m, r.emoji_id ? `${r.emoji}:${r.emoji_id}` : r.emoji)}
           bindtap={() => (r.me || ctx.canReactExisting) && m.id && ctx.onReact(m, r.emoji, r.emoji_id, !r.me)}
         >
           {r.emoji_id ? <EmojiImg s={ctx.s} media={ctx.media} id={r.emoji_id} name={r.emoji} size={16} /> : <text className="SbReactEmoji">{r.emoji}</text>}
@@ -923,10 +1013,12 @@ function Reactions({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
 }
 
 /** Text pieces as inline text: mentions get their own colour; tapping a person opens them. */
-function richNodes(parts: TextPart[], onUser?: (id: string) => void): any {
+function richNodes(parts: TextPart[], onUser?: (id: string) => void, emoji?: (id: string, name: string, key: number) => any): any {
   if (!parts.some((x) => x.kind)) return parts.map((x) => x.text).join('');
   return parts.map((x, i) =>
-    x.kind && x.kind !== 'chan' ? (
+    x.kind === 'emoji' ? (
+      emoji ? emoji(x.id!, x.text.slice(1, -1), i) : x.text
+    ) : x.kind && x.kind !== 'chan' ? (
       <text key={i} className={`SbMentionTag`} bindtap={x.kind === 'user' && onUser ? () => onUser(x.id!) : undefined}>
         {x.text}
       </text>
@@ -940,8 +1032,6 @@ function richNodes(parts: TextPart[], onUser?: (id: string) => void): any {
   );
 }
 
-/** Code's typeface: Menlo on the Mac; Android has none by that name. */
-const MONO = { fontFamily: IS_MOBILE ? 'monospace' : 'Menlo' };
 
 /** A spoiler: hidden until tapped. */
 function Spoiler({ plain, children }: { plain: string; children: any }) {
@@ -989,6 +1079,22 @@ function inlineNodes(kids: Inline[], ctx: MsgCtx, k = ''): any[] {
   });
 }
 
+function CopyCode({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setDone(false), 1600);
+    return () => clearTimeout(t);
+  }, [done]);
+  // The host copies at most 2,000 characters.
+  if (text.length > 2000) return null;
+  return (
+    <text className="SbCodeCopy" bindtap={() => copyText(text).then(setDone)} accessibility-label="Copy this code">
+      {done ? 'Copied' : 'Copy'}
+    </text>
+  );
+}
+
 function MdBlocks({ blocks, ctx, cls }: { blocks: Block[]; ctx: MsgCtx; cls: string }) {
   return (
     <>
@@ -999,11 +1105,12 @@ function MdBlocks({ blocks, ctx, cls }: { blocks: Block[]; ctx: MsgCtx; cls: str
         if (b.t === 'code')
           return (
             <view key={i} className="SbCodeBlock">
-              {b.lang ? (
+              <view className="SbCodeTop">
                 <text className="SbCodeLang" style={MONO}>
-                  {b.lang}
+                  {b.lang ?? ''}
                 </text>
-              ) : null}
+                <CopyCode text={b.text} />
+              </view>
               <text className="SbCodeBlockText" style={MONO}>
                 {b.text}
               </text>
@@ -1095,7 +1202,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
       ) : null}
       {m.attachments.map((a, i) =>
         isImage(a) ? (
-          <MediaImage key={a.id ?? i} ctx={ctx} k={`m:a:${a.id ?? `${m.key}-${i}`}`} url={a.url!} w={a.width} h={a.height} name={a.filename} open={a.url} />
+          <MediaImage key={a.id ?? i} ctx={ctx} k={`m:a:${a.id ?? `${m.key}-${i}`}`} url={a.url!} w={a.width} h={a.height} name={a.filename} open={a.url} spoiler={isSpoiler(a)} />
         ) : (
           <FileRow key={`${i}-${a.filename}`} a={a} />
         )
@@ -1166,6 +1273,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
               {mineOrManage ? (
                 <ToolBtn icon="trash" label="Delete" color={p.danger} onTap={() => ctx.onDelete(m)} />
               ) : null}
+              <ToolBtn icon="more" label="More" onTap={() => ctx.onHold?.(m.key)} />
             </>
           )}
         </view>
@@ -1315,17 +1423,39 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
   guild: SbGuild;
   channelId: string;
   onClose: () => void;
-  onSearch: (query: string, offset: number, channel: string | null) => void;
+  onSearch: (query: string, offset: number, f: SearchFilters) => void;
   onOpen: (channel: string, id: string) => void;
 }) {
   const p = usePalette();
   const q = s.search;
   const typed = useRef(q?.query ?? '');
   const [here, setHere] = useState(false);
-  const go = (offset = 0) => {
+  const [mine, setMine] = useState(false);
+  const [oldest, setOldest] = useState(false);
+  const [more, setMore] = useState(false);
+  const [err, setErr] = useState('');
+  const from = useRef('');
+  const days = useRef({ after: '', before: '' });
+  const go = () => {
     const t = typed.current.trim();
-    if (t) onSearch(t, offset, here ? channelId : null);
+    const f: SearchFilters = { channel: here ? channelId : null, mine, oldest };
+    if (more && from.current.trim()) {
+      f.author = findPerson(s, guild.id, from.current);
+      if (!f.author) return setErr(`Arkta hasn't seen anyone called “${from.current.trim()}” here. Use their username.`);
+    }
+    if (more && days.current.after.trim()) {
+      f.after = parseDay(days.current.after);
+      if (!f.after) return setErr('Write dates as year-month-day, like 2026-12-23.');
+    }
+    if (more && days.current.before.trim()) {
+      f.before = parseDay(days.current.before);
+      if (!f.before) return setErr('Write dates as year-month-day, like 2026-12-23.');
+    }
+    if (!t && !f.author && !f.mine && !f.after && !f.before) return setErr('Type a word, or choose a filter.');
+    setErr('');
+    onSearch(t, 0, f);
   };
+  const page = (offset: number) => q && onSearch(q.query, offset, q.filters ?? {});
   const list = q?.messages;
   const chanName = (cid: string) => guild.channels?.find((c) => c.id === cid)?.name ?? 'channel';
   return (
@@ -1336,13 +1466,42 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
         <IconBtn icon="x" title="Close" onTap={onClose} />
       </view>
       <view className="SbSearchBar">
-        <Field id="sb-search" icon="search" placeholder="Words in a message" defaultValue={typed.current} autoFocus onInput={(v) => (typed.current = v)} onConfirm={() => go(0)} />
-        <view className="SbSearchOpts">
-          <Checkbox on={here} onChange={setHere} label={`Only #${chanName(channelId)}`} />
+        <Field id="sb-search" icon="search" placeholder="Words in a message" defaultValue={typed.current} autoFocus onInput={(v) => (typed.current = v)} onConfirm={go} />
+        <view className="SbPickRow SbSearchOpts">
+          {[
+            { label: `Only #${chanName(channelId)}`, on: here, set: setHere },
+            { label: 'Mentions me', on: mine, set: setMine },
+            { label: 'Oldest first', on: oldest, set: setOldest },
+            { label: 'Person and dates', on: more, set: setMore },
+          ].map((o) => (
+            <view key={o.label} className={`SbPick ${o.on ? 'SbPick-on' : ''}`} bindtap={() => o.set(!o.on)} accessibility-element accessibility-label={o.label}>
+              <text className={`SbPickText ${o.on ? 'SbPickText-on' : ''} L1`} text-maxline="1">
+                {o.label}
+              </text>
+            </view>
+          ))}
+        </view>
+        {more ? (
+          <view className={mo('enter-fade')}>
+            <Field id="sb-search-from" icon="user" placeholder="From (username)" onInput={(v) => (from.current = v)} onConfirm={go} next="sb-search-after" />
+            <view className="SbSearchDates">
+              <view className="SbPollField">
+                <Field id="sb-search-after" placeholder="Since 2026-12-01" onInput={(v) => (days.current.after = v)} onConfirm={go} prev="sb-search-from" next="sb-search-before" />
+              </view>
+              <view className="SbGap" />
+              <view className="SbPollField">
+                <Field id="sb-search-before" placeholder="Before 2026-12-23" onInput={(v) => (days.current.before = v)} onConfirm={go} prev="sb-search-after" />
+              </view>
+            </view>
+          </view>
+        ) : null}
+        {err ? <text className="LoginError">{err}</text> : null}
+        <view className="SbSearchGo">
+          <Btn label="Search" onTap={go} />
         </view>
       </view>
-      {!q ? (
-        <text className="SbPinsEmpty">Press Return to search. Spacebar matches the words anywhere in a message.</text>
+      {!q || q.idle ? (
+        <text className="SbPinsEmpty">Spacebar matches the words anywhere in a message.</text>
       ) : q.error ? (
         <text className="SbPinsEmpty SbTopText-err">{q.error}</text>
       ) : !list ? (
@@ -1351,7 +1510,7 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
           <text className="SbPinsEmpty">Searching…</text>
         </view>
       ) : list.length === 0 ? (
-        <text className="SbPinsEmpty">Nothing matches “{q.query}”.</text>
+        <text className="SbPinsEmpty">{q.query ? `Nothing matches “${q.query}”.` : 'Nothing matches those filters.'}</text>
       ) : (
         <scroll-view className="SbSearchList" style={{ height: `${Math.min(340, 34 + list.length * 84 + (q.total > SEARCH_PAGE ? 44 : 0))}px` }} scroll-orientation="vertical">
           <text className="SbSearchCount">
@@ -1377,9 +1536,9 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
           ))}
           {q.total > SEARCH_PAGE ? (
             <view className="SbSearchPager">
-              {q.offset > 0 ? <Btn label="Newer" kind="plain" onTap={() => onSearch(q.query, Math.max(0, q.offset - SEARCH_PAGE), here ? channelId : null)} /> : null}
+              {q.offset > 0 ? <Btn label="Previous" kind="plain" onTap={() => page(Math.max(0, q.offset - SEARCH_PAGE))} /> : null}
               <view className="FootGap" />
-              {q.offset + list.length < q.total ? <Btn label="Older" kind="plain" onTap={() => onSearch(q.query, q.offset + SEARCH_PAGE, here ? channelId : null)} /> : null}
+              {q.offset + list.length < q.total ? <Btn label="Next" kind="plain" onTap={() => page(q.offset + SEARCH_PAGE)} /> : null}
             </view>
           ) : null}
         </scroll-view>
@@ -1389,6 +1548,14 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
 }
 
 /** Bar above the message box: replying to someone, or editing. */
+/** Files per message (the instance's limit is 10 unless its admin changed it). */
+const MAX_FILES = 10;
+const PREVIEW_FILES: Draft[] = [
+  { id: 'p1', filename: 'harbour-at-dusk.jpg', size: 2481152, image: true, spoiler: false },
+  { id: 'p2', filename: 'ending.png', size: 812000, image: true, spoiler: true },
+  { id: 'p3', filename: 'release-notes.pdf', size: 48213, image: false, spoiler: false },
+];
+
 function SbConvo({
   s,
   id,
@@ -1408,7 +1575,10 @@ function SbConvo({
   claim,
   replyHook,
   standby,
+  onNotify,
 }: {
+  /** The bell in the header: this channel's notifications. */
+  onNotify?: () => void;
   /** Phones: back to the channel list (shows a back button). */
   onBack?: () => void;
   /** Phones: swipe a message to reply (the swipe itself is handled by the panel around this). */
@@ -1443,7 +1613,7 @@ function SbConvo({
   const items = useMemo(() => sbTimeline(msgs, Date.now(), ch?.newAfter ?? null, ping), [msgs, ch?.newAfter, s.me?.id, myRoles]);
   const authors = useMemo(() => msgs.map((m) => m.author), [msgs]);
   const render = (t: string) => readable(t, s, authors);
-  const rich = (t: string) => richNodes(readableParts(t, s, authors, guild?.id), onProfile);
+  const rich = (t: string) => richNodes(readableParts(t, s, authors, guild?.id), onProfile, (eid, name, key) => <InlineEmoji key={key} s={s} media={(k, url) => command({ type: 'sb_media', key: k, url })} id={eid} name={name} />);
   const onLink = (url: string, masked: boolean) => (masked ? onAskLink(url) : openUrl(url));
   const dm = info.kind === 1 || info.kind === 3;
   const thread = isThread(info.kind);
@@ -1471,10 +1641,21 @@ function SbConvo({
   };
   // Search (one server at a time).
   const searchOpen = !!guild && s.search?.guild === guild.id;
-  const search = (query: string, offset: number, channel: string | null) => {
+  const search = (query: string, offset: number, f: SearchFilters) => {
     if (!guild) return;
-    act({ t: 'search', guild: guild.id, query, offset });
-    command({ type: 'sb_search', guild_id: guild.id, query, offset, ...(channel ? { channel_id: channel } : {}) });
+    act({ t: 'search', guild: guild.id, query, offset, filters: f });
+    command({
+      type: 'sb_search',
+      guild_id: guild.id,
+      query,
+      offset,
+      ...(f.channel ? { channel_id: f.channel } : {}),
+      ...(f.author ? { author_id: f.author.id } : {}),
+      ...(f.mine && s.me ? { mentions: s.me.id } : {}),
+      ...(f.after ? { after: f.after } : {}),
+      ...(f.before ? { before: f.before } : {}),
+      ...(f.oldest ? { oldest: true } : {}),
+    });
   };
   const openAt = (channel: string, mid: string) => {
     const have = !!s.chans[channel]?.messages.some((m) => m.id === mid);
@@ -1570,7 +1751,12 @@ function SbConvo({
       }
     },
     media: (key, url) => command({ type: 'sb_media', key, url }),
-    onMoreEmoji: (m) => setEmojiFor(m),
+    onMoreEmoji: (m) => (setPanel(null), setEmojiFor(m)),
+    onReactors: (m, emoji) => {
+      if (!m.id) return;
+      act({ t: 'reactors', at: { channelId: id, messageId: m.id, emoji } });
+      command({ type: 'sb_reactors', channel_id: id, message_id: m.id, emoji });
+    },
     // Pin Messages is bit 51, above the 32-bit range.
     canPin: dm || canHigh(s, id, PIN_MESSAGES),
     onPin: (m) => {
@@ -1666,39 +1852,65 @@ function SbConvo({
     if (editing) setFill({ key: `clear-${Date.now()}`, text: '' });
     setEditing(null);
   }
+  // Files for the next message, and what is open above the box: the + menu, emoji or GIFs.
+  const [files, setFiles] = useState<Draft[]>(preview.includes('sbtray') ? PREVIEW_FILES : []);
+  const [panel, setPanel] = useState<'plus' | 'emoji' | 'gif' | null>(preview.includes('sbplus') ? 'plus' : preview.includes('sbgifs') ? 'gif' : preview.includes('sbwrite') ? 'emoji' : null);
+  const [poll, setPoll] = useState(preview.includes('sbpoll'));
+  const pollP = usePresence(poll);
+  const mayAttach = dm || canIn(s, id, P.ATTACH_FILES);
+  // Leaving the channel forgets files that weren't sent.
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  useEffect(() => () => dropSbFiles(filesRef.current.map((f) => f.id)), []);
+  const newKey = () => `c${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const send = (raw: string) => {
-    const body = applyMentions(raw, { ...typedMentions(s, id, raw, authors), ...picked.current });
+    const body = applyEmoji(applyMentions(raw, { ...typedMentions(s, id, raw, authors), ...picked.current }), s.guilds, guild?.id);
     picked.current = {};
     setMentionQ(null);
     if (editing?.id) {
-      if (body !== editing.content) command({ type: 'sb_edit', channel_id: id, message_id: editing.id, body });
+      if (body && body !== editing.content) command({ type: 'sb_edit', channel_id: id, message_id: editing.id, body });
       if (preview) act({ t: 'event', ev: { type: 'sb_message_edited', channel_id: id, id: editing.id, content: body } });
       stopEditing();
       return;
     }
     if (ch?.jumped) toPresent();
-    onSend(body, replyTo ?? undefined);
+    setPanel(null);
+    if (files.length && s.me) {
+      const key = newKey();
+      const r = replyTo;
+      const attachments = files.map((f) => ({ filename: f.filename, size: f.size }));
+      act({ t: 'outgoing', channel: id, msg: { key, author: s.me, own: true, content: body, ts: Date.now(), edited: false, attachments, status: 'pending', reply: r?.id ? { id: r.id, author: r.author, content: r.content.slice(0, 200) } : null } });
+      if (!preview)
+        sendSbFiles({ channel_id: id, files: files.map((f) => ({ id: f.id, spoiler: f.spoiler })), body, client_id: key, ...(r?.id ? { reply_to: r.id } : {}) }).then((ok) => !ok && act({ t: 'failed', key }));
+      setFiles([]);
+    } else onSend(body, replyTo ?? undefined);
     setReplyTo(null);
   };
-
-  const attach = async (body: string) => {
-    if (!s.me) return;
-    const key = `c${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-    const reply = replyTo;
-    setReplyTo(null);
-    const replyInfo = reply?.id ? { id: reply.id, author: reply.author, content: reply.content.slice(0, 200) } : null;
-    if (preview) {
-      act({ t: 'outgoing', channel: id, msg: { key, author: s.me, own: true, content: body, ts: Date.now(), edited: false, attachments: [{ filename: 'notes.pdf', size: 48213 }], status: 'pending', reply: replyInfo } });
-      return;
-    }
-    const f = await pickSbFile({ channel_id: id, body, client_id: key, ...(reply?.id ? { reply_to: reply.id } : {}) });
-    if (!f) return;
-    if (f.size < 0) {
-      act({ t: 'notice', code: 'sb_send_failed', message: 'Arkta can send files up to 25 MB.' });
-      return;
-    }
-    act({ t: 'outgoing', channel: id, msg: { key, author: s.me, own: true, content: body, ts: Date.now(), edited: false, attachments: [{ filename: f.filename, size: f.size }], status: 'pending', reply: replyInfo } });
+  const attach = async () => {
+    setPanel(null);
+    if (files.length >= MAX_FILES) return act({ t: 'notice', code: 'sb_send_failed', message: `A message can have up to ${MAX_FILES} files.` });
+    const r = await pickSbFiles(MAX_FILES - files.length);
+    if (r.files.length) setFiles((cur) => [...cur, ...r.files.map((f) => ({ ...f, spoiler: false }))].slice(0, MAX_FILES));
+    if (r.tooBig) act({ t: 'notice', code: 'sb_send_failed', message: `${r.tooBig === 1 ? 'One file was' : `${r.tooBig} files were`} left out: Arkta can send files up to 25 MB.` });
+    if (r.extra) act({ t: 'notice', code: 'sb_send_failed', message: `${r.extra === 1 ? 'One file was' : `${r.extra} files were`} left out: a message can have up to ${MAX_FILES}.` });
   };
+  /** Add to the end of what is being written. */
+  const write = (text: string) => {
+    const next = draft.current && !/\s$/.test(draft.current) ? `${draft.current} ${text} ` : `${draft.current}${text} `;
+    draft.current = next;
+    setFill({ key: `e${Date.now()}`, text: next });
+  };
+  // Slow mode: how long until you may write again (people who manage the channel aren't held).
+  const slow = dm || canIn(s, id, P.MANAGE_MESSAGES) || canIn(s, id, P.MANAGE_CHANNELS) ? 0 : self?.slowmode ?? 0;
+  const lastMine = slow ? msgs.reduce((n, m) => (m.own && m.status !== 'failed' ? Math.max(n, m.ts) : n), 0) : 0;
+  const slowLeft = slow && lastMine ? Math.max(0, Math.ceil((lastMine + slow * 1000 - Date.now()) / 1000)) : 0;
+  useEffect(() => {
+    if (!slowLeft) return;
+    const t = setTimeout(() => setNow(Date.now()), 1000);
+    return () => clearTimeout(t);
+  }, [slowLeft, now]);
+  // People you blocked: their messages stay folded until you ask.
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
 
   // Short conversations sit at the bottom, like a chat: a spacer above the
   // messages fills whatever the messages don't.
@@ -1790,6 +2002,7 @@ function SbConvo({
           />
         ) : null}
         <IconBtn icon="bookmark" active={pinsOpen} onTap={() => (act({ t: 'search', guild: guild?.id ?? '', query: null }), act({ t: 'pins', channel: pinsOpen ? null : id }))} title="Pinned messages" />
+        {onNotify && !isCompact() ? <IconBtn icon={isMuted(s, id, guild?.id ?? HOME) ? 'bellOff' : 'bell'} onTap={onNotify} title="Notifications" /> : null}
         {guild ? <IconBtn icon="users" active={membersOpen} onTap={onToggleMembers} title="Members" /> : null}
       </view>
       {searchOpen && guild ? (
@@ -1879,7 +2092,14 @@ function SbConvo({
                 <view className="SbDayLine" />
               </view>
             ) : (
-              <MsgGroup key={it.key} ctx={ctx} author={it.author} msgs={it.msgs} onProfile={onProfile} />
+              s.relationships[it.author.id]?.kind === REL.BLOCKED && !unfolded[it.key] ? (
+                <view key={it.key} className="SbFolded" bindtap={() => setUnfolded((u) => ({ ...u, [it.key]: true }))}>
+                  <Icon name="ban" color={p.text3} size={12} />
+                  <text className="SbFoldedText">{it.msgs.length === 1 ? 'A message' : `${it.msgs.length} messages`} from someone you blocked. Tap to show.</text>
+                </view>
+              ) : (
+                <MsgGroup key={it.key} ctx={ctx} author={it.author} msgs={it.msgs} onProfile={onProfile} />
+              )
             )
           )}
           <view className="TimelinePad" />
@@ -1905,6 +2125,12 @@ function SbConvo({
             </text>
           </>
         ) : null}
+        <view className="FootGap" />
+        {self?.slowmode && writable ? (
+          <text className="SbTypingText L1" text-maxline="1">
+            {slowLeft ? `Slow mode: ${slowLeft} s left` : `Slow mode: ${slowLabel(self.slowmode)}`}
+          </text>
+        ) : null}
       </view>
       {writable ? (
         <Composer
@@ -1922,10 +2148,50 @@ function SbConvo({
           }
           onSend={send}
           onInput={onDraft}
-          onAttach={editing || !(dm || canIn(s, id, P.ATTACH_FILES)) ? undefined : attach}
+          plus={editing ? undefined : { open: panel === 'plus', onTap: () => (setEmojiFor(null), setPanel((v) => (v === 'plus' ? null : 'plus'))) }}
+          right={[
+            <view
+              key="emoji"
+              className={`AttachBtn SbEmojiBtn ${panel === 'emoji' ? 'AttachBtn-on' : ''}`}
+              bindtap={() => (setEmojiFor(null), setPanel((v) => (v === 'emoji' ? null : 'emoji')))}
+              accessibility-element
+              accessibility-label="Emoji"
+              ignore-focus
+            >
+              <Icon name="smile" color={p.text2} size={16} />
+            </view>,
+          ]}
+          ready={files.length > 0 && !editing}
+          held={slowLeft > 0 && !editing}
           prefill={editing ? { key: editing.key, text: editing.content } : fill}
           above={
-            emojiFor ? (
+            <>
+            {panel === 'plus' ? (
+              <view className={`SbPlus ${mo('enter-fade')}`}>
+                {mayAttach ? <Btn label="Files" kind="secondary" icon="clip" onTap={attach} /> : null}
+                {mayAttach ? <view className="SbGap" /> : null}
+                <Btn label="GIF" kind="secondary" icon="image" onTap={() => setPanel('gif')} />
+                <view className="SbGap" />
+                <Btn label="Poll" kind="secondary" icon="poll" onTap={() => (setPanel(null), setPoll(true))} />
+              </view>
+            ) : panel === 'gif' ? (
+              <GifPicker
+                s={s}
+                command={command}
+                act={act}
+                onClose={() => setPanel(null)}
+                onPick={(url) => {
+                  if (slowLeft) return;
+                  setPanel(null);
+                  onSend(url, replyTo ?? undefined);
+                  setReplyTo(null);
+                }}
+              />
+            ) : panel === 'emoji' ? (
+              <EmojiPicker s={s} guild={guild} media={ctx.media} others onClose={() => setPanel(null)} onPick={(name, eid) => write(eid ? `:${name}:` : name)} />
+            ) : null}
+            {files.length && !editing ? <FileTray s={s} files={files} onChange={setFiles} /> : null}
+            {emojiFor ? (
               <EmojiPicker
                 s={s}
                 guild={guild}
@@ -1960,7 +2226,8 @@ function SbConvo({
               <ComposerBar icon="pencil" label="Editing your message" detail="Enter saves" onCancel={stopEditing} />
             ) : replyTo ? (
               <ComposerBar icon="reply" label={`Replying to ${replyName}`} detail={replyTo.content ? render(replyTo.content) : 'an attachment'} onCancel={() => setReplyTo(null)} />
-            ) : null
+            ) : null}
+            </>
           }
         />
       ) : (
@@ -1981,6 +2248,16 @@ function SbConvo({
         actions={heldMsg ? sbActions(heldMsg, ctx) : []}
         onClose={(chosen) => hold(null, chosen)}
       />
+      {pollP.mounted ? (
+        <PollSheet
+          exiting={pollP.state === 'exit'}
+          onClose={() => setPoll(false)}
+          onSend={(x) => {
+            setPoll(false);
+            command({ type: 'sb_send_poll', channel_id: id, client_id: newKey(), ...x });
+          }}
+        />
+      ) : null}
     </view>
   );
 }
@@ -1992,7 +2269,9 @@ function sbActions(m: SbMsg, ctx: MsgCtx): SheetAction[] {
   if (m.own && !m.poll) out.push({ icon: 'pencil', label: 'Edit message', onTap: () => ctx.onEdit(m) });
   if (ctx.canThread && !m.thread) out.push({ icon: 'thread', label: 'Start a thread', onTap: () => ctx.onThread(m) });
   if (ctx.canPin && (m.kind ?? 0) !== 6) out.push({ icon: 'bookmark', label: m.pinned ? 'Unpin message' : 'Pin message', accent: m.pinned, onTap: () => ctx.onPin(m) });
+  if (m.reactions?.length) out.push({ icon: 'users', label: 'Who reacted', onTap: () => ctx.onReactors(m, m.reactions![0].emoji_id ? `${m.reactions![0].emoji}:${m.reactions![0].emoji_id}` : m.reactions![0].emoji) });
   if (m.content) out.push({ icon: 'copy', label: 'Copy text', onTap: () => void copyText(m.content) });
+  if (m.id) out.push({ icon: 'key', label: 'Copy message ID', onTap: () => void copyText(m.id!) });
   if (m.own || ctx.canManage) out.push({ icon: 'trash', label: 'Delete message', danger: true, onTap: () => ctx.onDelete(m) });
   return out;
 }
@@ -2183,7 +2462,14 @@ function ProfileCard({
   onConfirm,
   onModerate,
   onGuild,
+  onEdit,
+  onNick,
+  onTimeout,
 }: {
+  /** Edit your own profile. */
+  onEdit: () => void;
+  onNick: (guildId: string, user: SbUser, nick: string) => void;
+  onTimeout: (guildId: string, user: SbUser) => void;
   s: SbState;
   exiting: boolean;
   onClose: () => void;
@@ -2206,7 +2492,9 @@ function ProfileCard({
   const d = cur.data;
   const u = d?.user ?? s.users[cur.userId];
   const guild = cur.guildId ? s.guilds.find((g) => g.id === cur.guildId) : undefined;
-  const member = d?.member ?? (guild ? s.members[guild.id]?.[cur.userId] : undefined);
+  // The gateway's copy is the newer one (a nickname, role or time-out just changed).
+  const live = guild ? s.members[guild.id]?.[cur.userId] : undefined;
+  const member = live ? { ...live, joined_at: live.joined_at ?? d?.member?.joined_at } : d?.member;
   const roles = memberRoles(guild, member ?? undefined);
   const color = roleColor(guild, member ?? undefined);
   const banner = s.images[`ub:${cur.userId}`];
@@ -2226,6 +2514,9 @@ function ProfileCard({
   const outranks = !!guild && !!member && !isMe && guild.owner_id !== cur.userId && top > theirTop;
   const mayKick = outranks && can(s, guild!, null, P.KICK_MEMBERS);
   const mayBan = outranks && can(s, guild!, null, P.BAN_MEMBERS);
+  const mayTime = outranks && canHighGuild(guild!, s, MODERATE_MEMBERS);
+  const mayNick = !!guild && !!member && (isMe ? can(s, guild, null, P.CHANGE_NICKNAME) || can(s, guild, null, P.MANAGE_NICKNAMES) : outranks && can(s, guild, null, P.MANAGE_NICKNAMES));
+  const timedOut = !!member?.timed_out_until && member.timed_out_until > Date.now();
   const perms = guild && member ? memberPerms(guild, cur.userId, member.roles) : null;
   const mutual = isMe ? [] : (d?.mutual_guilds ?? []).map((id) => s.guilds.find((g) => g.id === id)).filter((g): g is SbGuild => !!g);
   const mutualShown = allMutual ? mutual : mutual.slice(0, 4);
@@ -2370,7 +2661,13 @@ function ProfileCard({
               ) : null}
             </view>
           ) : null}
+          {!isMe && u && d ? <NoteBox key={cur.userId} s={s} userId={cur.userId} command={command} /> : null}
           <view className="SbProfileActions">
+            {isMe ? (
+              <view className="SbProfileMain">
+                <Btn full label="Edit profile" icon="pencil" onTap={onEdit} />
+              </view>
+            ) : null}
             {!isMe && u && rel !== REL.BLOCKED ? (
               <view className="SbProfileMain">
                 <Btn full label="Message" icon="chat" onTap={() => onMessage(cur.userId)} />
@@ -2398,6 +2695,20 @@ function ProfileCard({
             ) : null}
           </view>
           {rel === REL.OUTGOING ? <text className="SetHint">Friend request sent. Tap "Pending" to cancel it.</text> : null}
+          {u && guild && (mayNick || mayTime) ? (
+            <view className="SbProfileMod">
+              {mayNick ? (
+                <view className="SbProfileMain">
+                  <Btn full label={member?.nick ? 'Change nickname' : 'Set a nickname'} kind="secondary" onTap={() => onNick(guild.id, u, member?.nick ?? '')} />
+                </view>
+              ) : null}
+              {mayTime ? (
+                <view className={mayNick ? 'SbProfileAct' : 'SbProfileMain'}>
+                  <Btn full={!mayNick} label={timedOut ? 'Timed out' : 'Time out'} kind="secondary" icon="clock" onTap={() => onTimeout(guild.id, u)} />
+                </view>
+              ) : null}
+            </view>
+          ) : null}
           {u && guild && (mayKick || mayBan) ? (
             <view className="SbProfileMod">
               {mayKick ? (
@@ -2435,7 +2746,11 @@ function SbMenu({
   onProfile,
   onClose,
   onStatus,
+  onEdit,
+  onDevices,
 }: {
+  onEdit: () => void;
+  onDevices: () => void;
   s: SbState;
   exiting: boolean;
   left: number;
@@ -2482,6 +2797,8 @@ function SbMenu({
         </view>
         <view className="MenuSep" />
         <MenuItem icon="user" label="View my profile" onTap={onProfile} />
+        <MenuItem icon="pencil" label="Edit profile" onTap={onEdit} />
+        <MenuItem icon="monitor" label="Signed-in devices" onTap={onDevices} />
         <MenuItem icon="at" label="Switch to XMPP" onTap={onSwitch} />
         <MenuItem icon="settings" label="Settings…" onTap={onSettings} />
         <view className="MenuSep" />
@@ -2502,7 +2819,11 @@ function GuildMenu({
   onLeave,
   onClose,
   onCreateChannel,
+  onNotify,
+  onRead,
 }: {
+  onNotify: () => void;
+  onRead: (() => void) | null;
   s: SbState;
   guild: SbGuild;
   exiting: boolean;
@@ -2519,6 +2840,8 @@ function GuildMenu({
   return (
     <view className="ScrimClear" bindtap={onClose}>
       <view className={`Popover SbGuildMenu ${exiting ? mo('exit-drop') : mo('enter-drop')}`} style={{ left: `${left}px`, top: `${top}px` }} catchtap={() => {}}>
+        {onRead ? <MenuItem icon="checks" label="Mark as read" onTap={onRead} /> : null}
+        <MenuItem icon="bell" label="Notifications" onTap={onNotify} />
         {onInvite ? <MenuItem icon="plus" label="Invite people" onTap={onInvite} /> : null}
         <MenuItem icon="settings" label="Server settings" onTap={onSettings} />
         {manage ? <MenuItem icon="hash" label="Create channel" onTap={onCreateChannel} /> : null}
@@ -2533,6 +2856,8 @@ function GuildMenu({
   );
 }
 
+type ServerTab = 'overview' | 'roles' | 'emoji' | 'invites' | 'bans';
+
 function ServerSheet({
   s,
   guild,
@@ -2544,7 +2869,11 @@ function ServerSheet({
   command,
   onDeleteRole,
   startRole,
+  startTab,
+  act,
 }: {
+  startTab?: ServerTab;
+  act: (a: SbAction) => void;
   s: SbState;
   guild: SbGuild;
   exiting: boolean;
@@ -2559,7 +2888,7 @@ function ServerSheet({
   startRole?: string;
 }) {
   const p = usePalette();
-  const [tab, setTab] = useState<'overview' | 'roles'>(startRole ? 'roles' : 'overview');
+  const [tab, setTab] = useState<ServerTab>(startTab ?? (startRole ? 'roles' : 'overview'));
   const manage = can(s, guild, null, P.MANAGE_GUILD);
   const manageRoles = can(s, guild, null, P.MANAGE_ROLES);
   const [roleId, setRoleId] = useState<string | null>(startRole ?? null);
@@ -2624,11 +2953,15 @@ function ServerSheet({
       </view>
       <view className="SheetTabs">
         <Tabs
+          className="SbServerTabs"
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'overview', label: 'Overview' },
-            { value: 'roles', label: `Roles${guild.roles ? ` · ${guild.roles.length}` : ''}` },
+            { value: 'overview' as ServerTab, label: isCompact() ? 'About' : 'Overview' },
+            { value: 'roles' as ServerTab, label: `Roles${guild.roles && !isCompact() ? ` · ${guild.roles.length}` : ''}` },
+            ...(can(s, guild, null, P.MANAGE_EMOJI) ? [{ value: 'emoji' as ServerTab, label: 'Emoji' }] : []),
+            ...(manage ? [{ value: 'invites' as ServerTab, label: 'Invites' }] : []),
+            ...(can(s, guild, null, P.BAN_MEMBERS) ? [{ value: 'bans' as ServerTab, label: 'Bans' }] : []),
           ]}
         />
       </view>
@@ -2636,7 +2969,8 @@ function ServerSheet({
         <view key="ov" className={`SheetBody SbServerBody ${mo('enter-fade')}`}>
           {manage ? (
             <>
-              <text className="LoginLabel SetLabel-first">Server name</text>
+              <GuildPictures s={s} guild={guild} act={act} />
+              <text className="LoginLabel">Server name</text>
               <Field id="sb-guild-name" placeholder="Server name" defaultValue={guild.name} onInput={(v) => (form.current.name = v)} onConfirm={save} next="sb-guild-desc" />
               <text className="LoginLabel">Description</text>
               <Field
@@ -2674,7 +3008,7 @@ function ServerSheet({
               <text className="FactValue">{manage ? 'you can edit this server' : 'view only'}</text>
             </view>
           </view>
-          <text className="SetHint">Icons and banners can't be changed in Arkta yet. Channels: use the server menu. Roles: the Roles tab.</text>
+          <text className="SetHint">Channels are added from the server menu and edited with the gear beside them.</text>
           {s.me && guild.owner_id !== s.me.id ? (
             <view className="SbServerLeave">
               <Btn label="Leave server" kind="danger" icon="door" onTap={onLeave} />
@@ -2685,6 +3019,12 @@ function ServerSheet({
             </view>
           ) : null}
         </view>
+      ) : tab === 'emoji' ? (
+        <EmojiTab key="emoji" s={s} guild={guild} command={command} act={act} emojiOf={(name, id) => <EmojiImg s={s} media={(key, url) => command({ type: 'sb_media', key, url })} id={id} name={name} size={24} />} />
+      ) : tab === 'invites' ? (
+        <InvitesTab key="inv" s={s} guild={guild} command={command} act={act} />
+      ) : tab === 'bans' ? (
+        <BansTab key="bans" s={s} guild={guild} command={command} act={act} />
       ) : editing && manageRoles ? (
         <RoleEditor key={editing.id} s={s} guild={guild} role={editing} command={command} onBack={() => setRoleId(null)} onDelete={(r) => (setRoleId(null), onDeleteRole(r))} />
       ) : (
@@ -2734,7 +3074,7 @@ function ServerSheet({
   );
 }
 
-function InviteSheet({ s, exiting, onClose }: { s: SbState; exiting: boolean; onClose: () => void }) {
+function InviteSheet({ s, exiting, onClose, onNew }: { s: SbState; exiting: boolean; onClose: () => void; onNew: (channelId: string, age: number, uses: number) => void }) {
   const p = usePalette();
   const last = useRef(s.invite);
   if (s.invite) last.current = s.invite;
@@ -2770,9 +3110,10 @@ function InviteSheet({ s, exiting, onClose }: { s: SbState; exiting: boolean; on
                 onTap={() => copyText(inv.code ?? '').then((ok) => setCopied(ok))}
               />
             </view>
-            <text className="SetHint">Works for 24 hours, any number of times. Instance: {s.instance}.</text>
+            <text className="SetHint">For {s.instance}.</text>
           </>
         )}
+        <InviteOptions onNew={(age, uses) => (setCopied(false), onNew(inv.channelId, age, uses))} />
       </view>
     </SheetFrame>
   );
@@ -2860,10 +3201,12 @@ export function SbShell({
   const [guildMenu, setGuildMenu] = useState(preview.includes('sbguildmenu'));
   const [server, setServer] = useState<string | null>(preview.includes('sbserver') || preview.includes('sbroleedit') ? viewGuild?.id ?? null : null);
   const [leave, setLeave] = useState<string | null>(null);
+  // The profile editor uses the same loaded profile as the card, which stays closed under it.
+  const editMeRef = useRef(false);
   const guildMenuP = usePresence(guildMenu && !!viewGuild);
   const serverP = usePresence(!!server);
   const leaveP = usePresence(!!leave);
-  const profileP = usePresence(!!s.profile);
+  const profileP = usePresence(!!s.profile && !editMeRef.current);
   const inviteP = usePresence(!!s.invite);
   const lastServer = useRef<string | null>(null);
   if (server) lastServer.current = server;
@@ -2882,6 +3225,48 @@ export function SbShell({
     const t = setTimeout(() => act({ t: 'mentions', close: true }), 400);
     return () => clearTimeout(t);
   }, [inbox]);
+  // Notification settings (a server, or one of its channels), your profile, devices, nicknames, time-outs.
+  const [notifyFor, setNotifyFor] = useState<{ guildId: string; channelId: string | null } | null>(preview.includes('sbnotify') && viewGuild ? { guildId: viewGuild.id, channelId: preview.includes('sbnotifychan') ? '31' : null } : null);
+  const notifyP = usePresence(!!notifyFor);
+  const lastNotify = useRef(notifyFor);
+  if (notifyFor) lastNotify.current = notifyFor;
+  const [editMe, setEditMe] = useState(false);
+  editMeRef.current = editMe;
+  const editMeP = usePresence(editMe);
+  const [devices, setDevices] = useState(preview.includes('sbdevices'));
+  const devicesP = usePresence(devices);
+  const [nickFor, setNickFor] = useState<{ guildId: string; user: SbUser; nick: string } | null>(null);
+  const nickP = usePresence(!!nickFor);
+  const lastNick = useRef(nickFor);
+  if (nickFor) lastNick.current = nickFor;
+  const [timeFor, setTimeFor] = useState<{ guildId: string; user: SbUser } | null>(null);
+  const timeP = usePresence(!!timeFor);
+  const lastTime = useRef(timeFor);
+  if (timeFor) lastTime.current = timeFor;
+  const reactorsP = usePresence(!!s.reactors);
+  const lastReactors = useRef(s.reactors);
+  if (s.reactors) lastReactors.current = s.reactors;
+  // A channel, category or conversation's own menu (long press, or the dots on hover).
+  const [chanMenu, setChanMenu] = useState<SbChannel | null>(null);
+  const editProfile = () => {
+    if (!s.me) return;
+    // The form starts from the profile as the instance has it.
+    act({ t: 'profile', userId: s.me.id });
+    command({ type: 'sb_profile', user_id: s.me.id });
+    setEditMe(true);
+  };
+  useEffect(() => {
+    if (preview.includes('sbmyform')) editProfile();
+    if (preview.includes('sbreactors')) {
+      const m = s.chans['31']?.messages.find((x) => x.reactions?.length && x.id);
+      const r = m?.reactions?.[0];
+      if (m && r) {
+        const emoji = r.emoji_id ? `${r.emoji}:${r.emoji_id}` : r.emoji;
+        act({ t: 'reactors', at: { channelId: '31', messageId: m.id!, emoji } });
+        command({ type: 'sb_reactors', channel_id: '31', message_id: m.id!, emoji });
+      }
+    }
+  }, []);
   const [join, setJoin] = useState(preview.includes('sbjoin'));
   const joinP = usePresence(join);
   type ChanSheet = { guildId: string; channel: SbChannel | null; parentId: string | null };
@@ -3146,6 +3531,23 @@ export function SbShell({
     command({ type: 'sb_profile', user_id: userId, guild_id: g?.id });
   };
 
+  /** What a long press on a channel, category or conversation offers. */
+  const chanActions = (c: SbChannel): SheetAction[] => {
+    const g = viewGuild;
+    const out: SheetAction[] = [];
+    const rows = unreadRows(s, g?.id ?? HOME, c.id);
+    if (rows.length) out.push({ icon: 'checks', label: 'Mark as read', onTap: () => ackRows(rows, true) });
+    if (g) {
+      out.push({ icon: isMuted(s, c.id, g.id) ? 'bellOff' : 'bell', label: 'Notifications', onTap: () => setNotifyFor({ guildId: g.id, channelId: c.id }) });
+      if (!isThread(c.kind) && can(s, g, null, P.MANAGE_CHANNELS)) out.push({ icon: 'settings', label: c.kind === 4 ? 'Category settings' : 'Channel settings', onTap: () => setChanSheet({ guildId: g.id, channel: c, parentId: null }) });
+    } else {
+      const off = s.mutedDms.includes(c.id);
+      out.push({ icon: off ? 'bell' : 'bellOff', label: off ? `Unmute on ${DEVICE}` : `Mute on ${DEVICE}`, onTap: () => onToggleCollapsed(`m:${c.id}`) });
+    }
+    out.push({ icon: 'key', label: c.kind === 4 ? 'Copy category ID' : 'Copy channel ID', onTap: () => void copyText(c.id) });
+    return out;
+  };
+
   const inviteChannel = (g: SbGuild): SbChannel | undefined => {
     const visible = channelGroups(g, s).flatMap((x) => x.channels);
     const here = visible.find((c) => c.id === s.active);
@@ -3170,6 +3572,7 @@ export function SbShell({
         onMenu={onMenu}
         onGuildMenu={() => setGuildMenu((v) => !v)}
         onFriends={() => (act({ t: 'friends' }), setFriendsShown(true))}
+        onChanMenu={setChanMenu}
         onChannelSettings={(c) => viewGuild && setChanSheet({ guildId: viewGuild.id, channel: c, parentId: null })}
         onCreateChannel={(parentId) => viewGuild && setChanSheet({ guildId: viewGuild.id, channel: null, parentId })}
         collapsed={collapsed}
@@ -3231,6 +3634,7 @@ export function SbShell({
               onAskThread={(channelId, m) => setThreadAsk({ channelId, m })}
               claim={gestures ? claim : undefined}
               replyHook={replyHook}
+              onNotify={() => (activeGuild && s.active ? setNotifyFor({ guildId: activeGuild.id, channelId: s.active }) : s.active && onToggleCollapsed(`m:${s.active}`))}
             />
           ) : s.view === HOME ? (
             <FriendsPage
@@ -3300,6 +3704,8 @@ export function SbShell({
             if (s.me) profile(s.me.id);
           }}
           onClose={onCloseMenu}
+          onEdit={() => (onCloseMenu(), editProfile())}
+          onDevices={() => (onCloseMenu(), setDevices(true))}
           onStatus={(st) => {
             onCloseMenu();
             setStatus(st);
@@ -3331,6 +3737,8 @@ export function SbShell({
             setLeave(viewGuild.id);
           }}
           onClose={() => setGuildMenu(false)}
+          onNotify={() => (setGuildMenu(false), setNotifyFor({ guildId: viewGuild.id, channelId: null }))}
+          onRead={unreadRows(s, viewGuild.id).length ? () => (setGuildMenu(false), ackRows(unreadRows(s, viewGuild.id), true)) : null}
           onCreateChannel={() => {
             setGuildMenu(false);
             setChanSheet({ guildId: viewGuild.id, channel: null, parentId: null });
@@ -3358,6 +3766,8 @@ export function SbShell({
           command={command}
           onDeleteRole={(r) => setConfirm({ kind: 'role', guildId: serverGuild.id, r })}
           startRole={preview.includes('sbroleedit') ? '901' : undefined}
+          startTab={(['emoji', 'invites', 'bans'] as const).find((t) => preview.includes(`sbserver${t}`))}
+          act={act}
         />
       ) : null}
       {leaveP.mounted && leaveGuild ? (
@@ -3371,7 +3781,36 @@ export function SbShell({
           }}
         />
       ) : null}
-      {inviteP.mounted ? <InviteSheet s={s} exiting={inviteP.state === 'exit'} onClose={() => act({ t: 'closeInvite' })} /> : null}
+      {inviteP.mounted ? <InviteSheet s={s} exiting={inviteP.state === 'exit'} onClose={() => act({ t: 'closeInvite' })} onNew={(channelId, age, uses) => (act({ t: 'invite', channelId }), command({ type: 'sb_create_invite', channel_id: channelId, max_age: age, max_uses: uses }))} /> : null}
+      {notifyP.mounted && lastNotify.current
+        ? (() => {
+            const at = lastNotify.current;
+            const g = s.guilds.find((x) => x.id === at.guildId);
+            const c = at.channelId ? g?.channels?.find((x) => x.id === at.channelId) ?? null : null;
+            if (!g || (at.channelId && !c)) return null;
+            const rows = unreadRows(s, g.id, at.channelId ?? undefined);
+            return <NotifySheet s={s} guild={g} channel={c} exiting={notifyP.state === 'exit'} onClose={() => setNotifyFor(null)} command={command} onRead={rows.length ? () => ackRows(rows, true) : null} />;
+          })()
+        : null}
+      {editMeP.mounted && s.me ? <ProfileEditor s={s} exiting={editMeP.state === 'exit'} onClose={() => (setEditMe(false), act({ t: 'closeProfile' }))} command={command} act={act} /> : null}
+      {devicesP.mounted ? <DevicesSheet s={s} exiting={devicesP.state === 'exit'} onClose={() => setDevices(false)} command={command} act={act} /> : null}
+      {reactorsP.mounted && lastReactors.current ? (
+        <ReactorsSheet
+          s={s}
+          m={s.chans[lastReactors.current.channelId]?.messages.find((x) => x.id === lastReactors.current!.messageId)}
+          guildId={guildOf(s, lastReactors.current.channelId)?.id}
+          exiting={reactorsP.state === 'exit'}
+          onClose={() => act({ t: 'reactors', at: null })}
+          onShow={(emoji) => {
+            const at = lastReactors.current!;
+            act({ t: 'reactors', at: { ...at, emoji } });
+            command({ type: 'sb_reactors', channel_id: at.channelId, message_id: at.messageId, emoji });
+          }}
+          onProfile={(uid) => (act({ t: 'reactors', at: null }), profile(uid))}
+          emojiOf={(name, eid) => (eid ? <EmojiImg s={s} media={(key, url) => command({ type: 'sb_media', key, url })} id={eid} name={name} size={16} /> : <text className="SbReactEmoji">{name}</text>)}
+        />
+      ) : null}
+      <ActionSheet open={!!chanMenu} actions={chanMenu ? chanActions(chanMenu) : []} onClose={() => setChanMenu(null)} />
       {profileP.mounted ? (
         <ProfileCard
           s={s}
@@ -3385,7 +3824,31 @@ export function SbShell({
           command={command}
           onConfirm={(what, r) => setConfirm({ kind: what, r })}
           onModerate={(what, guildId, user) => setConfirm({ kind: what, guildId, user })}
+          onEdit={editProfile}
+          onNick={(guildId, user, nick) => setNickFor({ guildId, user, nick })}
+          onTimeout={(guildId, user) => setTimeFor({ guildId, user })}
         />
+      ) : null}
+      {nickP.mounted && lastNick.current ? (
+        <NameSheet
+          key={`nick-${lastNick.current.user.id}`}
+          title={lastNick.current.user.id === s.me?.id ? 'Your nickname' : `Nickname for ${userName(lastNick.current.user)}`}
+          label={`Nickname in ${s.guilds.find((g) => g.id === lastNick.current!.guildId)?.name ?? 'this server'}`}
+          placeholder={userName(lastNick.current.user)}
+          initial={lastNick.current.nick}
+          action="Save"
+          hint="Only for this server. Leave it empty to use the account's own name."
+          optional
+          exiting={nickP.state === 'exit'}
+          onClose={() => setNickFor(null)}
+          onSubmit={(nick) => {
+            if (nickFor && nick !== nickFor.nick) command({ type: 'sb_set_nick', guild_id: nickFor.guildId, user_id: nickFor.user.id, nick });
+            setNickFor(null);
+          }}
+        />
+      ) : null}
+      {timeP.mounted && lastTime.current && s.guilds.some((g) => g.id === lastTime.current!.guildId) ? (
+        <TimeoutSheet s={s} guild={s.guilds.find((g) => g.id === lastTime.current!.guildId)!} user={lastTime.current.user} exiting={timeP.state === 'exit'} onClose={() => setTimeFor(null)} command={command} />
       ) : null}
       {joinP.mounted ? <JoinSheet s={s} exiting={joinP.state === 'exit'} onClose={() => setJoin(false)} command={command} /> : null}
       {chanP.mounted && lastChan.current

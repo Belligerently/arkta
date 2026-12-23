@@ -192,17 +192,6 @@ pub enum Command {
         #[serde(default)]
         reply_to: Option<String>,
     },
-    /// Send a file the user picked in the host's file dialog (the host adds `path`).
-    SbSendFile {
-        channel_id: String,
-        path: String,
-        #[serde(default)]
-        body: String,
-        #[serde(default)]
-        client_id: Option<String>,
-        #[serde(default)]
-        reply_to: Option<String>,
-    },
     SbEdit {
         channel_id: String,
         message_id: String,
@@ -264,6 +253,11 @@ pub enum Command {
         name: Option<String>,
         #[serde(default)]
         topic: Option<String>,
+        /// Seconds each person waits between messages (slow mode), 0–21600.
+        #[serde(default)]
+        slowmode: Option<u32>,
+        #[serde(default)]
+        nsfw: Option<bool>,
     },
     SbDeleteChannel {
         channel_id: String,
@@ -362,6 +356,7 @@ pub enum Command {
         delete_days: u8,
     },
     /// Search a guild's messages (answered by `sb_search`). `offset` pages through results (25 a page).
+    /// `query` may be empty when another filter is set.
     SbSearch {
         guild_id: String,
         query: String,
@@ -369,6 +364,20 @@ pub enum Command {
         channel_id: Option<String>,
         #[serde(default)]
         offset: u32,
+        /// Only messages by this person.
+        #[serde(default)]
+        author_id: Option<String>,
+        /// Only messages that mention this person.
+        #[serde(default)]
+        mentions: Option<String>,
+        /// Only messages sent after / before these times (ms since the epoch).
+        #[serde(default)]
+        after: Option<u64>,
+        #[serde(default)]
+        before: Option<u64>,
+        /// Oldest first.
+        #[serde(default)]
+        oldest: bool,
     },
     /// Delete a guild you own.
     SbDeleteGuild {
@@ -496,9 +505,14 @@ pub enum Command {
         #[serde(default)]
         guild_id: Option<String>,
     },
-    /// Create a one-day invite to a channel (answered by `sb_invite`).
+    /// Create an invite to a channel (answered by `sb_invite`). `max_age` in seconds
+    /// (0: never expires; one day when left out), `max_uses` 0: no limit.
     SbCreateInvite {
         channel_id: String,
+        #[serde(default)]
+        max_age: Option<u32>,
+        #[serde(default)]
+        max_uses: Option<u32>,
     },
     /// Leave a guild.
     SbLeaveGuild {
@@ -516,6 +530,161 @@ pub enum Command {
     SbOpenDm {
         user_id: String,
     },
+
+    // ---- Spacebar additions (0.4.0) ----
+    /// Your notification settings for a guild (answered by `sb_notify`). Only what is given changes.
+    SbNotifyGuild {
+        guild_id: String,
+        #[serde(default)]
+        muted: Option<bool>,
+        /// With `muted`: for how many minutes (0: until you unmute).
+        #[serde(default)]
+        minutes: u32,
+        /// 0 every message, 1 only mentions, 2 nothing.
+        #[serde(default)]
+        level: Option<u8>,
+        #[serde(default)]
+        suppress_everyone: Option<bool>,
+        #[serde(default)]
+        suppress_roles: Option<bool>,
+        #[serde(default)]
+        hide_muted: Option<bool>,
+    },
+    /// Your notification settings for one channel. The server keeps mute and level together,
+    /// so both are always sent. `until` (ms) keeps a running mute's end; `level` 3: as the guild.
+    SbNotifyChannel {
+        guild_id: String,
+        channel_id: String,
+        muted: bool,
+        #[serde(default)]
+        minutes: u32,
+        #[serde(default)]
+        until: Option<u64>,
+        level: u8,
+    },
+    /// Edit your profile. Only what is given changes; a new username needs your password.
+    SbEditProfile {
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        password: Option<Secret>,
+        #[serde(default)]
+        bio: Option<String>,
+        #[serde(default)]
+        pronouns: Option<String>,
+        #[serde(default)]
+        accent_color: Option<u32>,
+        #[serde(default)]
+        remove_avatar: bool,
+        #[serde(default)]
+        remove_banner: bool,
+    },
+    /// Set a picture from a file the user picked in the host's dialog. `what`: avatar | banner
+    /// (yours), guild_icon | guild_banner, or emoji (named `name`).
+    SbSetPicture {
+        what: String,
+        path: String,
+        #[serde(default)]
+        guild_id: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Set a nickname in a guild (empty: none). Your own, or someone else's (Manage Nicknames).
+    SbSetNick {
+        guild_id: String,
+        user_id: String,
+        nick: String,
+    },
+    /// Your private note about someone (answered by `sb_note`).
+    SbGetNote {
+        user_id: String,
+    },
+    SbSetNote {
+        user_id: String,
+        note: String,
+    },
+    /// Send several files in one message. Paths come from the host's file dialog.
+    SbSendFiles {
+        channel_id: String,
+        files: Vec<SbFile>,
+        body: String,
+        #[serde(default)]
+        client_id: Option<String>,
+        #[serde(default)]
+        reply_to: Option<String>,
+    },
+    /// A small picture of a picked file, before it is sent (answered by `sb_avatar`, key `f:<id>`).
+    /// Host only: the UI never supplies a path.
+    SbFilePreview {
+        key: String,
+        path: String,
+    },
+    /// Search the instance's GIF service, or list popular ones (empty query). Answered by `sb_gifs`.
+    SbGifs {
+        query: String,
+    },
+    SbSendPoll {
+        channel_id: String,
+        question: String,
+        answers: Vec<String>,
+        hours: u32,
+        #[serde(default)]
+        multi: bool,
+        #[serde(default)]
+        client_id: Option<String>,
+    },
+    /// Who reacted with an emoji (`emoji` as for `sb_react`; answered by `sb_reactors`).
+    SbReactors {
+        channel_id: String,
+        message_id: String,
+        emoji: String,
+    },
+    /// Time someone out for this many minutes (0 ends it). Needs Timeout Members.
+    SbTimeout {
+        guild_id: String,
+        user_id: String,
+        minutes: u32,
+    },
+    /// People banned from a guild (answered by `sb_bans`).
+    SbBans {
+        guild_id: String,
+    },
+    SbUnban {
+        guild_id: String,
+        user_id: String,
+    },
+    /// A guild's invites (answered by `sb_invites`; needs Manage Server).
+    SbInvites {
+        guild_id: String,
+    },
+    SbDeleteInvite {
+        guild_id: String,
+        code: String,
+    },
+    SbRenameEmoji {
+        guild_id: String,
+        emoji_id: String,
+        name: String,
+    },
+    SbDeleteEmoji {
+        guild_id: String,
+        emoji_id: String,
+    },
+    /// Where your account is signed in (answered by `sb_sessions`).
+    SbSessions,
+    /// Sign one of those devices out.
+    SbEndSession {
+        id: String,
+    },
+}
+
+/// A file to send, as picked in the host's dialog.
+#[derive(Debug, Deserialize, Clone)]
+pub struct SbFile {
+    pub path: String,
+    /// Hidden until tapped.
+    #[serde(default)]
+    pub spoiler: bool,
 }
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -752,6 +921,80 @@ pub struct SbChannel {
     /// The channel's own icon (an image hash on the CDN's channel-icons).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Slow mode: seconds each person waits between messages.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub slowmode: u32,
+    /// Marked for adults.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nsfw: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Your notification settings in a guild (READY's `user_guild_settings`).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbNotify {
+    pub guild_id: String,
+    pub muted: bool,
+    /// When the mute ends (ms); None: it doesn't.
+    pub until: Option<u64>,
+    /// 0 every message, 1 only mentions, 2 nothing.
+    pub level: u8,
+    pub suppress_everyone: bool,
+    pub suppress_roles: bool,
+    pub hide_muted: bool,
+    pub channels: Vec<SbNotifyChan>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbNotifyChan {
+    pub id: String,
+    pub muted: bool,
+    pub until: Option<u64>,
+    /// As for a guild, or 3: whatever the guild uses.
+    pub level: u8,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbGif {
+    pub id: String,
+    pub title: String,
+    /// The page to post in the message (it embeds as the GIF).
+    pub url: String,
+    /// The GIF file itself, for the preview.
+    pub src: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbBanEntry {
+    pub user: SbUser,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbInviteEntry {
+    pub code: String,
+    pub channel_id: Option<String>,
+    pub inviter: Option<SbUser>,
+    /// ms since the epoch; None: never.
+    pub expires: Option<u64>,
+}
+
+/// A device your account is signed in on.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbSession {
+    /// The instance's hash of the session id (not a secret).
+    pub id: String,
+    pub client: String,
+    pub os: Option<String>,
+    pub location: Option<String>,
+    pub last_used: Option<u64>,
+    /// The device you're looking from.
+    pub current: bool,
 }
 
 #[derive(Debug, Deserialize, Clone, PartialEq)]
@@ -1284,6 +1527,56 @@ pub enum Event {
         relationships: Vec<SbRelationship>,
         /// Where you last read each channel (synced across devices).
         read_states: Vec<SbReadState>,
+        /// Your notification settings per guild (synced; guilds left out use the defaults).
+        notify: Vec<SbNotify>,
+    },
+    /// Notification settings changed from here.
+    SbNotify {
+        settings: SbNotify,
+    },
+    /// Something the UI asked for is finished (`op` is the command's error code), so it can
+    /// stop showing "Saving…" or close its sheet.
+    SbDone {
+        op: &'static str,
+    },
+    SbNote {
+        user_id: String,
+        note: String,
+    },
+    /// A guild's custom emoji changed.
+    SbEmojis {
+        guild_id: String,
+        emojis: Vec<SbEmoji>,
+    },
+    SbGifs {
+        query: String,
+        gifs: Vec<SbGif>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    SbReactors {
+        message_id: String,
+        emoji: String,
+        users: Vec<SbUser>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    SbBans {
+        guild_id: String,
+        bans: Vec<SbBanEntry>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    SbInvites {
+        guild_id: String,
+        invites: Vec<SbInviteEntry>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    SbSessions {
+        sessions: Vec<SbSession>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// A channel was marked read (here or on another device).
     SbAck {

@@ -9,6 +9,7 @@
 import { app, clipboard, dialog, LynxWindow, lynxBridge, Notification, shell } from '@lynx-js/lynxtron';
 import { LYNX_BUNDLE_PATH } from './vendorPaths';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -90,25 +91,46 @@ const ALLOWED = new Set([
   'sb_vote',
   'sb_set_status',
   'sb_group_dm',
-  // sb_send_file is not here: only the host sends it, with a path the user
-  // picked in the native dialog (app:pickSbFile).
+  'sb_notify_guild',
+  'sb_notify_channel',
+  'sb_edit_profile',
+  'sb_set_nick',
+  'sb_get_note',
+  'sb_set_note',
+  'sb_gifs',
+  'sb_send_poll',
+  'sb_reactors',
+  'sb_timeout',
+  'sb_bans',
+  'sb_unban',
+  'sb_invites',
+  'sb_delete_invite',
+  'sb_rename_emoji',
+  'sb_delete_emoji',
+  'sb_sessions',
+  'sb_end_session',
+  // sb_send_files, sb_set_picture and sb_file_preview are not here: only the host sends
+  // them, with paths the user picked in the native dialog.
 ]);
 // Dev-only design harness: ARKTA_UI_PREVIEW=login|chat|room renders fixture
 // data in the UI and never talks to a server. Off unless the variable is set.
 const PREVIEW = process.env.ARKTA_UI_PREVIEW || '';
 
+const EXE = process.platform === 'win32' ? 'xmpp-core.exe' : 'xmpp-core';
+
 function backendPath(): string {
   if (process.env.XMPP_CORE_BIN) return process.env.XMPP_CORE_BIN;
   // Packaged app: Contents/Resources/bin/xmpp-core (electron-builder.yml extraResources).
+  // On Windows the packager puts them beside Arkta.exe instead.
   const resources = (process as unknown as { resourcesPath?: string }).resourcesPath;
-  if (resources) {
-    const packed = path.join(resources, 'bin', 'xmpp-core');
-    if (existsSync(packed)) return packed;
+  for (const dir of [resources, process.platform === 'win32' ? path.dirname(process.execPath) : undefined]) {
+    const packed = dir && path.join(dir, 'bin', EXE);
+    if (packed && existsSync(packed)) return packed;
   }
   // dist/desktop/main.js -> <repo>/backend/target/{release,debug}/xmpp-core
   const root = path.resolve(__dirname, '..', '..', '..', 'backend', 'target');
-  const release = path.join(root, 'release', 'xmpp-core');
-  return existsSync(release) ? release : path.join(root, 'debug', 'xmpp-core');
+  const release = path.join(root, 'release', EXE);
+  return existsSync(release) ? release : path.join(root, 'debug', EXE);
 }
 
 let win: LynxWindow | null = null;
@@ -119,10 +141,16 @@ let lastState: unknown = { type: 'connection_state', state: 'disconnected' };
 let lastSbState: unknown = { type: 'sb_state', state: 'disconnected' };
 let appearance: 'light' | 'dark' = 'light';
 
-// Window chrome concern: follow the macOS light/dark setting.
+// Window chrome concern: follow the system's light/dark setting (macOS, Windows, GNOME-style desktops).
+const DARK_QUERY: [string, string[], (out: string) => boolean] =
+  process.platform === 'win32'
+    ? ['reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'AppsUseLightTheme'], (o) => /AppsUseLightTheme\s+REG_DWORD\s+0x0\b/.test(o)]
+    : process.platform === 'darwin'
+      ? ['defaults', ['read', '-g', 'AppleInterfaceStyle'], (o) => o.trim() === 'Dark']
+      : ['gsettings', ['get', 'org.gnome.desktop.interface', 'color-scheme'], (o) => o.includes('prefer-dark')];
 function readAppearance(cb?: () => void) {
-  execFile('defaults', ['read', '-g', 'AppleInterfaceStyle'], (err, out) => {
-    const next = !err && String(out).trim() === 'Dark' ? 'dark' : 'light';
+  execFile(DARK_QUERY[0], DARK_QUERY[1], { windowsHide: true }, (err, out) => {
+    const next = !err && DARK_QUERY[2](String(out)) ? 'dark' : 'light';
     if (next !== appearance) {
       appearance = next;
       win?.sendGlobalEvent('app:appearance', { appearance });
@@ -137,7 +165,9 @@ function readAppearance(cb?: () => void) {
 const SETTINGS_DIR =
   process.platform === 'darwin'
     ? path.join(os.homedir(), 'Library', 'Application Support', 'Arkta')
-    : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'arkta');
+    : process.platform === 'win32'
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Arkta')
+      : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'arkta');
 const SETTINGS_FILE = path.join(SETTINGS_DIR, 'settings.json');
 // The app was called Arkta until 2026-12-18: move its folder (settings, saved
 // accounts, history) to the new name once, before anything reads it.
@@ -157,6 +187,8 @@ const SETTINGS_SCHEMA: Record<string, readonly string[]> = {
   history: ['keep', 'off'],
   // Which platform's screens are showing (both can be signed in).
   platform: ['xmpp', 'spacebar'],
+  previews: ['any', 'instance'],
+  updates: ['auto', 'manual'],
 };
 
 function cleanSettings(raw: unknown): Record<string, string> {
@@ -193,14 +225,15 @@ function saveSettings(raw: unknown): boolean {
 
 /**
  * Spacebar sidebar sections you collapsed: `c:<category id>` and `t:<channel id>`
- * (that channel's threads hidden). Ids only, nothing about messages.
+ * (that channel's threads hidden), and conversations you muted, `m:<id>` (Spacebar has nowhere
+ * to keep those). Ids only, nothing about messages.
  */
 const SIDEBAR_FILE = path.join(SETTINGS_DIR, 'sidebar.json');
 
 function cleanCollapsed(raw: unknown): string[] {
   const list = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).collapsed : null;
   if (!Array.isArray(list)) return [];
-  const ok = list.filter((k): k is string => typeof k === 'string' && (/^[ct]:\d{1,25}$/.test(k) || /^x:(rooms|people)$/.test(k)));
+  const ok = list.filter((k): k is string => typeof k === 'string' && (/^[ctm]:\d{1,25}$/.test(k) || /^x:(rooms|people)$/.test(k)));
   return [...new Set(ok)].slice(-2000);
 }
 
@@ -324,7 +357,7 @@ function startBackend() {
     return;
   }
   // No credentials in argv or env: they are only written to stdin.
-  child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+  child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   const rl = readline.createInterface({ input: child.stdout });
   rl.on('line', (line) => {
     let ev: any;
@@ -364,8 +397,8 @@ app.whenReady().then(() => {
     minWidth: 760,
     minHeight: 520,
     title: 'Arkta',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 20 },
+    // Elsewhere the system's own title bar holds the window buttons (the UI leaves no room for them).
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 20 } } : { autoHideMenuBar: true }),
     lynxPreference: {
       preload: path.join(__dirname, 'preload.js'),
     },
@@ -381,7 +414,7 @@ app.whenReady().then(() => {
   });
 
   // Lets a freshly loaded UI catch up with the current connection state.
-  lynxBridge.handle('xmpp:snapshot', () => ({ backend: !!child, state: lastState, appearance, preview: PREVIEW, settings: loadSettings(), account: loadAccount(), sbState: lastSbState, sbAccount: loadSbAccount(), collapsed: loadCollapsed() }));
+  lynxBridge.handle('xmpp:snapshot', () => ({ os: process.platform, backend: !!child, state: lastState, appearance, preview: PREVIEW, settings: loadSettings(), account: loadAccount(), sbState: lastSbState, sbAccount: loadSbAccount(), collapsed: loadCollapsed() }));
 
   lynxBridge.handle('app:saveSettings', (_event, args) => ({ ok: saveSettings(args) }));
   lynxBridge.handle('app:saveCollapsed', (_event, args) => ({ ok: saveCollapsed(args) }));
@@ -443,39 +476,87 @@ app.whenReady().then(() => {
     return { ok: sendToBackend({ type: 'set_avatar', path: file }) };
   });
 
-  // Spacebar attachment: native file dialog; the path goes straight to the
-  // backend (which checks size and type), never through the UI.
-  lynxBridge.handle('app:pickSbFile', async (_event, args) => {
+  // Spacebar attachments: native file dialog. The host keeps the paths and hands the UI an id
+  // for each, so the UI can show, reorder and drop files without ever seeing (or making up) a path.
+  const picked = new Map<string, string>();
+  const SNOWFLAKE = /^[0-9]{1,20}$/;
+  const PICTURES = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
+  lynxBridge.handle('app:pickSbFiles', async (_event, args) => {
+    const max = Math.min(10, Math.max(1, Math.floor(Number((args as Record<string, unknown> | undefined)?.max)) || 1));
+    const res = await dialog.showOpenDialog(win!, { title: 'Attach files', buttonLabel: 'Attach', properties: ['openFile', 'multiSelections'] });
+    const chosen = res.canceled ? [] : res.filePaths ?? [];
+    const files: { id: string; filename: string; size: number; image: boolean }[] = [];
+    let tooBig = 0;
+    let extra = 0;
+    for (const file of chosen) {
+      try {
+        const st = statSync(file);
+        if (!st.isFile()) continue;
+        // Same limit the backend enforces; checked here too so nothing is sent.
+        if (st.size > 25 * 1024 * 1024) tooBig++;
+        else if (files.length >= max) extra++;
+        else {
+          const id = randomUUID();
+          picked.set(id, file);
+          const image = PICTURES.includes(path.extname(file).slice(1).toLowerCase());
+          files.push({ id, filename: path.basename(file), size: st.size, image });
+          if (image) sendToBackend({ type: 'sb_file_preview', key: `f:${id}`, path: file });
+        }
+      } catch {
+        // Gone or unreadable: left out.
+      }
+    }
+    // Forgotten drafts: keep the newest.
+    while (picked.size > 50) picked.delete(picked.keys().next().value!);
+    return { ok: files.length > 0, files, tooBig, extra };
+  });
+  lynxBridge.handle('app:dropSbFiles', (_event, args) => {
+    const ids = (args as Record<string, unknown> | undefined)?.ids;
+    if (Array.isArray(ids)) for (const id of ids) picked.delete(String(id));
+    return { ok: true };
+  });
+  lynxBridge.handle('app:sendSbFiles', (_event, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     const str = (k: string) => (typeof a[k] === 'string' ? (a[k] as string) : undefined);
     const channel = str('channel_id');
-    if (!channel || !/^[0-9]{1,20}$/.test(channel)) return { ok: false };
-    const res = await dialog.showOpenDialog(win!, { title: 'Send a file', buttonLabel: 'Send', properties: ['openFile'] });
-    const file = res.filePaths?.[0];
-    if (res.canceled || !file) return { ok: false, canceled: true };
-    let size = 0;
-    try {
-      const st = statSync(file);
-      if (!st.isFile()) return { ok: false };
-      size = st.size;
-    } catch {
-      return { ok: false };
-    }
-    // Same limit the backend enforces; checked here too so nothing is sent.
-    if (size > 25 * 1024 * 1024) return { ok: false, tooBig: true };
+    const list = Array.isArray(a.files) ? a.files.slice(0, 10) : [];
+    const files = list.map((f: any) => ({ path: picked.get(String(f?.id)), spoiler: f?.spoiler === true }));
+    if (!channel || !SNOWFLAKE.test(channel) || !files.length || files.some((f) => !f.path)) return { ok: false };
     const reply = str('reply_to');
     const ok = sendToBackend({
-      type: 'sb_send_file',
+      type: 'sb_send_files',
       channel_id: channel,
-      path: file,
+      files,
       body: (str('body') ?? '').slice(0, 4000),
       client_id: str('client_id'),
-      ...(reply && /^[0-9]{1,20}$/.test(reply) ? { reply_to: reply } : {}),
+      ...(reply && SNOWFLAKE.test(reply) ? { reply_to: reply } : {}),
     });
-    return { ok, filename: path.basename(file), size };
+    // Kept when it couldn't be handed over, so it can be tried again.
+    if (ok) for (const f of list) picked.delete(String((f as any)?.id));
+    return { ok };
+  });
+  // A picture for your profile, a server or a new emoji: picked here, set by the backend.
+  lynxBridge.handle('app:pickSbPicture', async (_event, args) => {
+    const a = (args ?? {}) as Record<string, unknown>;
+    const what = String(a.what);
+    const guild = typeof a.guild_id === 'string' ? a.guild_id : undefined;
+    const own = what === 'avatar' || what === 'banner';
+    if (!own && (!['guild_icon', 'guild_banner', 'emoji'].includes(what) || !guild || !SNOWFLAKE.test(guild))) return { ok: false };
+    const res = await dialog.showOpenDialog(win!, {
+      title: what === 'emoji' ? 'Choose a picture for the emoji' : 'Choose a picture',
+      buttonLabel: 'Use Picture',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: PICTURES }],
+    });
+    const file = res.filePaths?.[0];
+    if (res.canceled || !file) return { ok: false, canceled: true };
+    const name = path.basename(file, path.extname(file)).replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32);
+    return {
+      ok: sendToBackend({ type: 'sb_set_picture', what, path: file, ...(own ? {} : { guild_id: guild }), ...(what === 'emoji' ? { name: name.length >= 2 ? name : 'emoji' } : {}) }),
+    };
   });
 
-  // XMPP file sharing: the same pattern as app:pickSbFile. The host picks the
+  // XMPP file sharing: the host picks the
   // file and sends `send_file` itself, so the UI never supplies a path.
   lynxBridge.handle('app:pickXmppFile', async (_event, args) => {
     const a = (args ?? {}) as Record<string, unknown>;

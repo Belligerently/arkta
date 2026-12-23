@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from '@lynx-js/react';
 import type { IconName } from './icons';
-import { Avatar, Btn, Checkbox, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, IS_MOBILE } from './ui';
+import { Avatar, Btn, Checkbox, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
 import { knownUpdate, onGlobal, updateCall, type ConnState, type SbUser, type Settings, type UpdateAnswer } from './xmpp';
 
 export type SettingsPage = 'appearance' | 'account' | 'privacy' | 'about';
@@ -319,7 +319,7 @@ export function SettingsSheet({
                       { value: 'dark', label: 'Dark' },
                     ]}
                   />
-                  <text className="SetHint">{IS_MOBILE ? "Auto follows your phone's dark theme setting." : 'Auto follows your macOS appearance.'}</text>
+                  <text className="SetHint">{IS_MOBILE ? "Auto follows your phone's dark theme setting." : `Auto follows ${DESKTOP === 'darwin' ? 'your macOS appearance' : DESKTOP === 'win32' ? "Windows' app mode" : "your desktop's dark style (GNOME's setting)"}.`}</text>
 
                   <text className="SetLabel">Motion</text>
                   <Tabs
@@ -345,7 +345,7 @@ export function SettingsSheet({
                     ]}
                   />
                   <text className="SetHint">
-                    {IS_MOBILE ? 'For direct messages and mentions, while Arkta is in the background and still connected. Android may stop it after a while in the background; there is no push service yet.' : "For direct messages and mentions, while Arkta isn't the front window. The dock icon counts them either way."}
+                    {IS_MOBILE ? 'For direct messages and mentions, while Arkta is in the background and still connected. Android may stop it after a while in the background; there is no push service yet.' : "For direct messages and mentions, while Arkta isn't the front window." + (DESKTOP === 'darwin' ? ' The dock icon counts them either way.' : '')}
                   </text>
 
                   <text className="SetLabel">XMPP history on {DEVICE}</text>
@@ -451,7 +451,7 @@ export function SettingsSheet({
                       label="PASSWORD"
                       value={
                         passwordSaved
-                          ? IS_MOBILE ? 'encrypted on this phone with a key held in the Android Keystore; nowhere else' : 'saved in your macOS Keychain (encrypted, tied to your Mac login); nowhere else'
+                          ? IS_MOBILE ? 'encrypted on this phone with a key held in the Android Keystore; nowhere else' : `saved in your ${VAULT} (encrypted, tied to your login); nowhere else`
                           : 'kept in memory only, not saved'
                       }
                     />

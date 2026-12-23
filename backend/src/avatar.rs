@@ -210,6 +210,83 @@ pub fn prepare_for_publish(file_bytes: &[u8]) -> Result<Prepared, String> {
     })
 }
 
+/// What a picture the user picked is for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Shape {
+    /// Profile picture or server icon: 512×512.
+    Square,
+    /// 5:2, at most 1200 wide.
+    Banner,
+    /// At most 128 on its longer side, never cropped.
+    Emoji,
+    /// A thumbnail in the composer.
+    Preview,
+}
+
+/// Largest GIF sent as it is, so it keeps moving.
+const GIF_KEEP_BYTES: usize = 2 * 1024 * 1024;
+const GIF_EMOJI_BYTES: usize = 256 * 1024;
+
+/// A picture from the user's own files. Phone photos are larger than anything accepted from
+/// the network (`decode_limited`), and carry their rotation separately.
+fn decode_picked(bytes: &[u8]) -> Result<DynamicImage, String> {
+    use image::ImageDecoder;
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "That isn't a picture Arkta can read.".to_string())?;
+    if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP)) {
+        return Err("Use a PNG, JPEG, GIF or WebP picture.".into());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(320 * 1024 * 1024);
+    reader.limits(limits);
+    let bad = |_| "That picture is damaged or too large.".to_string();
+    let mut dec = reader.into_decoder().map_err(bad)?;
+    let turn = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(dec).map_err(bad)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// The picked picture as a data URI, sized for what it is for. Location and other details in
+/// the file are left behind (it is encoded again), except in small GIFs, which are kept whole.
+pub fn picked_to_data_uri(bytes: &[u8], shape: Shape) -> Result<String, String> {
+    let img = decode_picked(bytes)?;
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return Err("That picture is empty.".into());
+    }
+    let gif_cap = if shape == Shape::Emoji { GIF_EMOJI_BYTES } else { GIF_KEEP_BYTES };
+    if bytes.starts_with(b"GIF8") && shape != Shape::Preview && bytes.len() <= gif_cap {
+        return Ok(format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
+    }
+    // Scale down to fit; never up.
+    let fit = |img: DynamicImage, side: u32| if img.width() > side || img.height() > side { img.resize(side, side, FilterType::CatmullRom) } else { img };
+    let out = match shape {
+        Shape::Square => {
+            let side = w.min(h);
+            fit(img.crop_imm((w - side) / 2, (h - side) / 2, side, side), 512)
+        }
+        Shape::Banner => {
+            let (cw, ch) = if u64::from(w) * 2 > u64::from(h) * 5 { (h * 5 / 2, h) } else { (w, w * 2 / 5) };
+            let (cw, ch) = (cw.max(1), ch.max(1));
+            fit(img.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch), 1200)
+        }
+        Shape::Emoji => fit(img, 128),
+        Shape::Preview => fit(img, 240),
+    };
+    if shape == Shape::Emoji || has_transparency(&out) {
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(out.to_rgba8())
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .map_err(|e| format!("could not encode PNG: {e}"))?;
+        return Ok(data_uri(&png));
+    }
+    jpeg_uri(&out, 88)
+}
+
 /// Shared avatar cache. Keys of `by_jid` are bare JIDs, room JIDs or
 /// `room@service/nick` occupant JIDs; values are the current avatar hash
 /// (None = known to have no avatar).
@@ -247,6 +324,33 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn picked_pictures_fit_what_they_are_for() {
+        let png = |w, h, a| {
+            let img = image::RgbaImage::from_pixel(w, h, image::Rgba([9, 9, 200, a]));
+            let mut out = Vec::new();
+            DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut out), ImageFormat::Png).unwrap();
+            out
+        };
+        let size = |uri: &str| {
+            use base64::Engine;
+            let b = base64::engine::general_purpose::STANDARD.decode(uri.split(',').nth(1).unwrap()).unwrap();
+            image::load_from_memory(&b).unwrap().dimensions()
+        };
+        // Wider than anything accepted from the network: a phone photo.
+        let photo = png(5000, 1500, 255);
+        assert!(decode_limited(&photo).is_err());
+        let a = picked_to_data_uri(&photo, Shape::Square).unwrap();
+        assert!(a.starts_with("data:image/jpeg"));
+        assert_eq!(size(&a), (512, 512));
+        assert_eq!(size(&picked_to_data_uri(&photo, Shape::Banner).unwrap()), (1200, 480));
+        let e = picked_to_data_uri(&png(300, 100, 0), Shape::Emoji).unwrap();
+        assert!(e.starts_with("data:image/png"), "emoji keep transparency");
+        assert_eq!(size(&e), (128, 43));
+        assert_eq!(size(&picked_to_data_uri(&png(40, 40, 255), Shape::Square).unwrap()), (40, 40), "never enlarged");
+        assert!(picked_to_data_uri(b"<svg/>", Shape::Square).is_err());
     }
 
     #[test]

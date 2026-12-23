@@ -18,17 +18,20 @@ asar: true
 asarUnpack:
   - statics/
 npmRebuild: false
+afterPack: ./after-pack.cjs
 extraResources:
   - from: src/assets
     to: assets
-  # The Rust backend, started by the host as its own process (see main.ts backendPath).
-  - from: ../backend/target/release/xmpp-core
-    to: bin/xmpp-core
 icon: arkta.png
 electronBranding:
   projectName: lynxtron
   productName: Lynxtron
+# extraResources below: the Rust backend for that system, started by the host as its own
+# process (see main.ts backendPath).
 mac:
+  extraResources:
+    - from: ../backend/target/release/xmpp-core
+      to: bin/xmpp-core
   artifactName: Arkta-${version}-mac-${arch}.${ext}
   category: public.app-category.social-networking
   target:
@@ -40,10 +43,16 @@ mac:
 dmg:
   title: Arkta ${version}
 win:
+  extraResources:
+    - from: ../backend/target/x86_64-pc-windows-gnu/release/xmpp-core.exe
+      to: bin/xmpp-core.exe
   target:
     - target: nsis
       arch: x64
   artifactName: Arkta-${version}-win-x64.${ext}
+# The newer installer compiler: it runs natively on Apple silicon.
+toolsets:
+  nsis: 1.2.1
 nsis:
   artifactName: Arkta-${version}-win-x64-Setup.${ext}
   oneClick: false

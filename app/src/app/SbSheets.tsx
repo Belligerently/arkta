@@ -10,6 +10,8 @@ import { Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } fr
 import type { Command, SbChannel, SbGuild, SbOverwrite, SbRole } from './xmpp';
 import { OVERWRITE_PERMS, ROLE_PERMS, inviteCode, myTopRole, overwriteBit, roleHas, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
 
+import { SlowPicker } from './SbExtras';
+
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
 /** Keeps a busy flag on until `done` changes, or for at most 8 s. */
@@ -24,10 +26,10 @@ function useBusy(done: unknown): [boolean, (v: boolean) => void] {
   return [busy, setBusy];
 }
 
-export function SheetFrame({ title, exiting, onClose, children, wide }: { title: string; exiting: boolean; onClose: () => void; children: any; wide?: boolean }) {
+export function SheetFrame({ title, exiting, onClose, children, wide, tall }: { title: string; exiting: boolean; onClose: () => void; children: any; wide?: boolean; /** Never taller than the screen: put the content in a `SbFormScroll`. */ tall?: boolean }) {
   return (
     <view className={`Scrim ${exiting ? mo('exit-fade') : mo('enter-fade')}`} bindtap={onClose}>
-      <view className={`Sheet ${wide ? 'SbSheetWide' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
+      <view className={`Sheet ${wide ? 'SbSheetWide' : ''} ${tall ? 'SbSheetTall' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
         <view className="SheetHead">
           <text className="SheetTitle L1" text-maxline="1">
             {title}
@@ -92,7 +94,10 @@ export function NameSheet({
   exiting,
   onClose,
   onSubmit,
+  optional,
 }: {
+  /** May be left empty. */
+  optional?: boolean;
   title: string;
   label: string;
   placeholder: string;
@@ -107,8 +112,8 @@ export function NameSheet({
   const [err, setErr] = useState('');
   const go = () => {
     const t = v.current.trim();
-    if (!t) return setErr('Give it a name.');
-    if (Array.from(t).length > 100) return setErr('Names can be at most 100 characters.');
+    if (!t && !optional) return setErr('Give it a name.');
+    if (Array.from(t).length > (optional ? 32 : 100)) return setErr(`Names can be at most ${optional ? 32 : 100} characters.`);
     onSubmit(t);
   };
   return (
@@ -240,7 +245,9 @@ export function ChannelSheet({
   const [parent, setParent] = useState<string | null>(channel ? channel.parent_id ?? null : parentId ?? null);
   const form = useRef({ name: channel?.name ?? '', topic: channel?.topic ?? '' });
   const [err, setErr] = useState('');
-  const [busy, setBusy] = useBusy(`${channel?.name}|${channel?.topic}|${(guild.channels ?? []).length}`);
+  const [slow, setSlow] = useState(channel?.slowmode ?? 0);
+  const [nsfw, setNsfw] = useState(!!channel?.nsfw);
+  const [busy, setBusy] = useBusy(`${channel?.name}|${channel?.topic}|${channel?.slowmode}|${channel?.nsfw}|${(guild.channels ?? []).length}`);
   const cats = (guild.channels ?? []).filter((c) => c.kind === 4);
   const [tab, setTab] = useState<'general' | 'perms'>(startPerms && canPerms ? 'perms' : 'general');
   const save = () => {
@@ -250,16 +257,19 @@ export function ChannelSheet({
     if (!name) return setErr('Give the channel a name.');
     if (Array.from(name).length > 100) return setErr('Channel names can be at most 100 characters.');
     setErr('');
-    setBusy(true);
     if (channel) {
       const topic = form.current.topic.trim();
-      command({
-        type: 'sb_update_channel',
-        channel_id: channel.id,
+      const change = {
         ...(name !== channel.name ? { name } : {}),
         ...(topic !== (channel.topic ?? '') ? { topic } : {}),
-      });
+        ...(slow !== (channel.slowmode ?? 0) ? { slowmode: slow } : {}),
+        ...(nsfw !== !!channel.nsfw ? { nsfw } : {}),
+      };
+      if (!Object.keys(change).length) return onClose();
+      setBusy(true);
+      command({ type: 'sb_update_channel', channel_id: channel.id, ...change });
     } else {
+      setBusy(true);
       command({ type: 'sb_create_channel', guild_id: guild.id, name, kind: Number(kind), ...(kind !== '4' && parent ? { parent_id: parent } : {}) });
     }
   };
@@ -307,6 +317,9 @@ export function ChannelSheet({
           <>
             <text className="LoginLabel">Topic</text>
             <Field id="sb-chan-topic" placeholder="What this channel is for" defaultValue={form.current.topic} onInput={(v) => (form.current.topic = v)} onConfirm={save} prev="sb-chan-name" />
+            <text className="LoginLabel">Slow mode: one message each</text>
+            <SlowPicker value={slow} onPick={setSlow} />
+            <Checkbox on={nsfw} onChange={setNsfw} label="For adults only" />
           </>
         ) : null}
         {!channel && kind !== '4' && cats.length ? (

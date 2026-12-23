@@ -494,7 +494,9 @@ const TITLES: Record<string, string> = {
   sb_rate_limited: 'Slow down',
   sb_network: 'Network problem',
   sb_auth: 'Signed out of Spacebar',
-  sb_keychain: VAULT_SHORT,
+  get sb_keychain() {
+    return VAULT_SHORT;
+  },
   sb_not_connected: 'Not signed in to Spacebar',
   sb_not_found: 'Not found',
   sb_remote: 'Instance reported an error',

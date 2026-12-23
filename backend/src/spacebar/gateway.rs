@@ -20,6 +20,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::api::{self, SbError};
+use super::manage::MAX_NOTE;
 use super::{Ctx, Next, SbCmd};
 use crate::ipc::{ConnState, Event};
 
@@ -324,6 +325,8 @@ struct ReadyLite {
     private_channels: Option<Value>,
     relationships: Option<Value>,
     presences: Option<Value>,
+    user_guild_settings: Option<Value>,
+    session_id: Option<Value>,
 }
 
 /// The guild fields `api::guild_from` and the presence pass use (not members,
@@ -358,7 +361,7 @@ impl ReadyLite {
     fn into_value(self) -> Value {
         let guilds = self.guilds.map(|g| Value::Array(g.into_iter().map(GuildLite::into_value).collect()));
         let rest = ReadyLite { guilds: None, ..self };
-        let mut m = lite_object!(rest: user, read_state, merged_members, private_channels, relationships, presences);
+        let mut m = lite_object!(rest: user, read_state, merged_members, private_channels, relationships, presences, user_guild_settings, session_id);
         if let Some(g) = guilds {
             m.insert("guilds".into(), g);
         }
@@ -386,6 +389,10 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
             let Some(user) = d.get("user").and_then(api::user_from) else { return };
             if let Ok(mut me) = ctx.me.lock() {
                 *me = Some(user.id.clone());
+            }
+            if let Ok(mut s) = ctx.session.lock() {
+                use sha2::Digest;
+                *s = d.get("session_id").and_then(Value::as_str).map(|i| crate::avatar::hex(&sha2::Sha256::digest(i.as_bytes())));
             }
             let empty = Vec::new();
             let raw = d.get("guilds").and_then(Value::as_array).unwrap_or(&empty);
@@ -434,7 +441,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
                 }
             }
             let read_states = api::read_states_from(d.get("read_state"));
-            ctx.emit(Event::SbReady { user: user.clone(), guilds, dms, members, relationships, read_states });
+            ctx.emit(Event::SbReady { user: user.clone(), guilds, dms, members, relationships, read_states, notify: api::notify_list(d.get("user_guild_settings")) });
             // Friends' (and guild members') presence as of now.
             let guild_presences = raw.iter().filter_map(|g| g.get("presences").and_then(Value::as_array)).flatten();
             let top = d.get("presences").and_then(Value::as_array).into_iter().flatten();
@@ -488,6 +495,16 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
             let m = d.get("message_id").and_then(Value::as_str).filter(|m| api::is_snowflake(m));
             if let (Some(ch), Some(m)) = (ch, m) {
                 ctx.emit(Event::SbAck { channel_id: ch.to_string(), message_id: m.to_string() });
+            }
+        }
+        "GUILD_EMOJIS_UPDATE" => {
+            if let Some(gid) = d.get("guild_id").and_then(Value::as_str).filter(|g| api::is_snowflake(g)) {
+                ctx.emit(Event::SbEmojis { guild_id: gid.to_string(), emojis: api::emojis_from(d.get("emojis")).unwrap_or_default() });
+            }
+        }
+        "USER_NOTE_UPDATE" => {
+            if let Some(id) = d.get("id").and_then(Value::as_str).filter(|g| api::is_snowflake(g)) {
+                ctx.emit(Event::SbNote { user_id: id.to_string(), note: d.get("note").and_then(Value::as_str).unwrap_or("").chars().take(MAX_NOTE).collect() });
             }
         }
         "CHANNEL_PINS_UPDATE" => {

@@ -36,8 +36,8 @@ class ArktaHost(private val app: Context) {
         const val UI_EVENT = "xmpp:event"
 
         // Commands the UI may send: the desktop list, verbatim. `set_avatar`,
-        // `sb_send_file` and `send_file` are absent (only the host sends them,
-        // with a file the user picked), and so is `host_secrets`.
+        // `sb_send_files`, `sb_set_picture`, `sb_file_preview` and `send_file` are absent
+        // (only the host sends them, with files the user picked), and so is `host_secrets`.
         val ALLOWED: Set<String> = setOf(
             "connect",
             "forget_password",
@@ -110,6 +110,24 @@ class ArktaHost(private val app: Context) {
             "sb_vote",
             "sb_set_status",
             "sb_group_dm",
+            "sb_notify_guild",
+            "sb_notify_channel",
+            "sb_edit_profile",
+            "sb_set_nick",
+            "sb_get_note",
+            "sb_set_note",
+            "sb_gifs",
+            "sb_send_poll",
+            "sb_reactors",
+            "sb_timeout",
+            "sb_bans",
+            "sb_unban",
+            "sb_invites",
+            "sb_delete_invite",
+            "sb_rename_emoji",
+            "sb_delete_emoji",
+            "sb_sessions",
+            "sb_end_session",
         )
 
         private const val DISCONNECTED = """{"type":"connection_state","state":"disconnected"}"""
@@ -119,6 +137,7 @@ class ArktaHost(private val app: Context) {
         private val BAD_TO = Regex("[${Prefs.JS_SPACE}<>\"']")
         private val COLOR = Regex("^#[0-9a-fA-F]{6}$")
         private val CONTROL = Regex("[\\u0000-\\u001f]")
+        private val PICTURES = setOf("png", "jpg", "jpeg", "gif", "webp")
         private const val SB_FILE_LIMIT = 25L * 1024 * 1024
         private const val XMPP_FILE_LIMIT = 100L * 1024 * 1024
         // The backend's own avatar limit (avatar.rs MAX_FILE_BYTES).
@@ -165,6 +184,8 @@ class ArktaHost(private val app: Context) {
     var systemBars: Pair<Boolean, Int>? = null
 
     private var pendingPick: Pick? = null
+    /** Picked Spacebar files waiting to be sent, by the id the UI knows them by (it never sees a path). */
+    private val picked = java.util.concurrent.ConcurrentHashMap<String, File>()
     private var pendingClick: Pair<String, String>? = null
 
     private val backend = Backend(
@@ -453,10 +474,19 @@ class ArktaHost(private val app: Context) {
             "app:copyText" -> reply(Json.reply(copyText(args)))
             "app:openUrl" -> reply(Json.reply(openUrl(args)))
             "app:pickAvatar" -> pick(Pick(Pick.Kind.AVATAR, args, reply))
-            "app:pickSbFile" -> {
-                val channel = args.opt("channel_id") as? String
-                if (channel == null || !DIGITS_20.matches(channel)) reply(Json.reply(false))
-                else pick(Pick(Pick.Kind.SB_FILE, args, reply))
+            "app:pickSbFiles" -> pick(Pick(Pick.Kind.SB_FILES, args, reply))
+            "app:dropSbFiles" -> {
+                val ids = args.opt("ids") as? org.json.JSONArray
+                if (ids != null) for (i in 0 until ids.length()) picked.remove(ids.optString(i))?.parentFile?.deleteRecursively()
+                reply(Json.reply(true))
+            }
+            "app:sendSbFiles" -> reply(Json.reply(sendSbFiles(args)))
+            "app:pickSbPicture" -> {
+                val what = args.opt("what") as? String
+                val guild = args.opt("guild_id") as? String
+                val own = what == "avatar" || what == "banner"
+                val server = what in setOf("guild_icon", "guild_banner", "emoji") && guild != null && DIGITS_20.matches(guild)
+                if (own || server) pick(Pick(Pick.Kind.SB_PICTURE, args, reply)) else reply(Json.reply(false))
             }
             "app:pickXmppFile" -> {
                 val to = args.opt("to") as? String
@@ -550,10 +580,10 @@ class ArktaHost(private val app: Context) {
     // ---- file pickers -----------------------------------------------------------
 
     class Pick(val kind: Kind, val args: JSONObject, val callback: (JavaOnlyMap) -> Unit) {
-        enum class Kind { AVATAR, SB_FILE, XMPP_FILE }
+        enum class Kind { AVATAR, SB_FILES, SB_PICTURE, XMPP_FILE }
 
         val mimeTypes: Array<String>
-            get() = if (kind == Kind.AVATAR) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp") else arrayOf("*/*")
+            get() = if (kind == Kind.AVATAR || kind == Kind.SB_PICTURE) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp") else arrayOf("*/*")
     }
 
     private fun pick(p: Pick) {
@@ -564,7 +594,7 @@ class ArktaHost(private val app: Context) {
                 return@post
             }
             pendingPick = p
-            if (!a.launchPicker(p.mimeTypes)) {
+            if (!a.launchPicker(p.mimeTypes, p.kind == Pick.Kind.SB_FILES)) {
                 pendingPick = null
                 p.callback(Json.reply(false))
             }
@@ -582,10 +612,69 @@ class ArktaHost(private val app: Context) {
         io.execute { finishPick(p, uri) }
     }
 
+    /** Several files (main thread). */
+    fun onPickedMany(uris: List<Uri>) {
+        val p = pendingPick ?: return
+        pendingPick = null
+        if (uris.isEmpty()) {
+            p.callback(Json.reply(false, "canceled" to true))
+            return
+        }
+        io.execute {
+            val max = (p.args.optInt("max", 1)).coerceIn(1, 10)
+            val list = com.lynx.react.bridge.JavaOnlyArray()
+            var tooBig = 0
+            for (uri in uris.take(max)) {
+                when (val r = files.copyIn(uri, SB_FILE_LIMIT)) {
+                    is OutgoingFiles.Result.TooBig -> tooBig++
+                    is OutgoingFiles.Result.Failed -> {}
+                    is OutgoingFiles.Result.Ok -> {
+                        val id = java.util.UUID.randomUUID().toString()
+                        picked[id] = r.file
+                        val image = r.file.extension.lowercase() in PICTURES
+                        val m = JavaOnlyMap()
+                        m.putString("id", id)
+                        m.putString("filename", r.file.name)
+                        m.putDouble("size", r.size.toDouble())
+                        m.putBoolean("image", image)
+                        list.pushMap(m)
+                        if (image) backend.send(JSONObject().put("type", "sb_file_preview").put("key", "f:$id").put("path", r.file.absolutePath).toString())
+                    }
+                }
+            }
+            val out = Json.reply(list.size > 0, "tooBig" to tooBig.toDouble(), "extra" to (uris.size - max).coerceAtLeast(0).toDouble())
+            out.putArray("files", list)
+            p.callback(out)
+        }
+    }
+
+    /** Send picked files as one message (the UI names them by id). */
+    private fun sendSbFiles(a: JSONObject): Boolean {
+        val channel = a.opt("channel_id") as? String ?: return false
+        val list = a.opt("files") as? org.json.JSONArray ?: return false
+        if (!DIGITS_20.matches(channel) || list.length() !in 1..10) return false
+        val out = org.json.JSONArray()
+        val ids = ArrayList<String>()
+        for (i in 0 until list.length()) {
+            val f = list.optJSONObject(i) ?: return false
+            val id = f.optString("id")
+            val file = picked[id] ?: return false
+            ids.add(id)
+            out.put(JSONObject().put("path", file.absolutePath).put("spoiler", f.opt("spoiler") == true))
+        }
+        val cmd = JSONObject().put("type", "sb_send_files").put("channel_id", channel).put("files", out).put("body", ((a.opt("body") as? String) ?: "").take(4000))
+        (a.opt("client_id") as? String)?.let { cmd.put("client_id", it) }
+        (a.opt("reply_to") as? String)?.let { if (DIGITS_20.matches(it)) cmd.put("reply_to", it) }
+        val ok = backend.send(cmd.toString())
+        // The copies stay on disk while the backend uploads them; cleanOld removes them later.
+        if (ok) ids.forEach { picked.remove(it) }
+        return ok
+    }
+
     private fun finishPick(p: Pick, uri: Uri) {
         val limit = when (p.kind) {
             Pick.Kind.AVATAR -> AVATAR_LIMIT
-            Pick.Kind.SB_FILE -> SB_FILE_LIMIT
+            Pick.Kind.SB_FILES, Pick.Kind.SB_PICTURE -> SB_FILE_LIMIT
             Pick.Kind.XMPP_FILE -> XMPP_FILE_LIMIT
         }
         val copied = when (val r = files.copyIn(uri, limit)) {
@@ -608,14 +697,16 @@ class ArktaHost(private val app: Context) {
                 p.callback(Json.reply(backend.send(cmd.toString())))
                 return
             }
-            Pick.Kind.SB_FILE -> {
-                cmd.put("type", "sb_send_file")
-                    .put("channel_id", str("channel_id"))
-                    .put("path", copied.file.absolutePath)
-                    .put("body", (str("body") ?: "").take(4000))
-                str("client_id")?.let { cmd.put("client_id", it) }
-                val reply = str("reply_to")
-                if (reply != null && DIGITS_20.matches(reply)) cmd.put("reply_to", reply)
+            // Answered by onPickedMany.
+            Pick.Kind.SB_FILES -> return
+            Pick.Kind.SB_PICTURE -> {
+                val what = str("what")
+                cmd.put("type", "sb_set_picture").put("what", what).put("path", copied.file.absolutePath)
+                if (what != "avatar" && what != "banner") cmd.put("guild_id", str("guild_id"))
+                if (what == "emoji") {
+                    val name = copied.file.nameWithoutExtension.replace(Regex("[^A-Za-z0-9_]+"), "_").trim('_').take(32)
+                    cmd.put("name", if (name.length >= 2) name else "emoji")
+                }
             }
             Pick.Kind.XMPP_FILE -> {
                 cmd.put("type", "send_file")

@@ -102,7 +102,8 @@ describe('Pings', () => {
       ['@Mods', 'role', true],
       [' ', '', false],
       ['@everyone', 'all', true],
-      [' :lynx:', '', false],
+      [' ', '', false],
+      [':lynx:', 'emoji', false],
     ]);
     expect(readable('a <@2> b', s)).toBe('a @Ana b');
     expect(readableParts('plain', s)).toEqual([{ text: 'plain' }]);

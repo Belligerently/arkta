@@ -98,6 +98,10 @@ pub fn data_root() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("ARKTA_DATA_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
         return Some(dir);
     }
+    if cfg!(windows) {
+        // Not the roaming folder: history and device keys belong to this computer.
+        return std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).map(|d| d.join("Arkta"));
+    }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     let base = if cfg!(target_os = "macos") {
         home.join("Library").join("Application Support").join("Arkta")

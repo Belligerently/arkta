@@ -6,7 +6,7 @@
 
 import placeholder from '@assets/placeholder.png?inline';
 import type { BackendEvent, Command, SbChannel, SbGuild, SbListEntry, SbMember, SbRole, SbUser } from './xmpp';
-import { HOME, mentionsYou, sbInitial, toWire, type SbMsg, type SbState } from './sbmodel';
+import { HOME, mentionsYou, NOTIFY_DEFAULT, notifyOf, sbInitial, toWire, type SbMsg, type SbState } from './sbmodel';
 
 const MIN = 60000;
 
@@ -177,6 +177,16 @@ export function previewSbState(which: string): SbState {
   general.push(...mdMsgs);
   // sbicons: channel icons on the Info category and its channels.
   if (which.includes('sbicons')) guilds[0].channels = guilds[0].channels!.map((c) => (['20', '21', '22'].includes(c.id) ? { ...c, icon: `h${c.id}` } : c));
+  // sb04: inline emoji, a covered picture, a blocked person's messages, slow mode, muted channels.
+  if (which.includes('sb04')) {
+    general.push(
+      m(theo, 'Ship it <:lynx:800> and wave <:blobwave:802> at the **night <:lynx:800> shift**', 3),
+      m(spam, 'BUY NOW', 3),
+      m(spam, 'LAST CHANCE', 3),
+      m(ana, 'The ending, careful:', 2, { attachments: [{ id: 'a9', filename: 'SPOILER_ending.png', size: 90_000, url: 'https://cdn.chat.example/attachments/31/9/SPOILER_ending.png', content_type: 'image/png', width: 800, height: 500 }] })
+    );
+    guilds[0].channels = guilds[0].channels!.map((c) => (c.id === '31' ? { ...c, slowmode: 30 } : c));
+  }
   const friends = which.includes('sbfriends');
   const home = which.includes('sbhome') || friends;
   const active = friends ? null : home ? '70' : which.includes('sbrules') ? '22' : which.includes('sbthread') ? '35' : '31';
@@ -227,6 +237,9 @@ export function previewSbState(which: string): SbState {
     images: {
       'u:102': placeholder,
       'm:a:a1': placeholder,
+      'm:a:a9': placeholder,
+      'f:p1': placeholder,
+      'f:p2': placeholder,
       'e:800': placeholder,
       'e:801': SLIDING_GIF,
       'e:802': placeholder,
@@ -253,6 +266,7 @@ export function previewSbState(which: string): SbState {
     typing: which.includes('sbtyping') ? { '31': { '102': now + 600_000 } } : {},
     profile: which.includes('sbprofile') ? (({ id }) => ({ userId: id, guildId: '7', data: { ...previewProfile(id), ...(which.includes('sblongbio') ? { bio: LONG_BIO } : {}) } }))({ id: which.includes('sbprofilereq') ? '103' : '102' }) : null,
     invite: which.includes('sbinvite') ? { channelId: '31', code: 'lynx-7Kq2Wd' } : null,
+    notify: which.includes('sb04') ? { '7': { guild_id: '7', ...NOTIFY_DEFAULT, channels: [{ id: '32', muted: true, until: null, level: 3 }] } } : {},
     pins: which.includes('sbpins') ? { channel: '31', messages: null, version: 1 } : null,
   };
 }
@@ -320,6 +334,68 @@ function previewProfile(id: string) {
 /** Canned answers to Spacebar commands in the design preview. */
 export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendEvent[] | null {
   switch (c.type) {
+    case 'sb_notify_guild':
+    case 'sb_notify_channel': {
+      const old = notifyOf(s, c.guild_id);
+      const until = c.minutes ? Date.now() + c.minutes * 60000 : null;
+      if (c.type === 'sb_notify_channel') {
+        const own = { id: c.channel_id, muted: c.muted, until: c.until ?? until, level: c.level };
+        return { type: 'sb_notify', settings: { ...old, channels: [...old.channels.filter((x) => x.id !== c.channel_id), own] } };
+      }
+      const { type: _t, minutes: _m, guild_id: _g, ...set } = c;
+      return { type: 'sb_notify', settings: { ...old, ...set, ...(c.muted === undefined ? {} : { until }) } };
+    }
+    case 'sb_edit_profile':
+      return c.password === 'wrong'
+        ? { type: 'error', code: 'sb_profile_edit', message: "That password isn't right." }
+        : [{ type: 'sb_user_updated', user: { ...s.me!, username: c.username ?? s.me!.username } }, { type: 'sb_done', op: 'sb_profile_edit' }];
+    case 'sb_set_nick': {
+      const m = s.members[c.guild_id]?.[c.user_id];
+      return m ? { type: 'sb_member', member: { ...m, nick: c.nick || null } } : null;
+    }
+    case 'sb_timeout': {
+      const m = s.members[c.guild_id]?.[c.user_id];
+      return m ? [{ type: 'sb_member', member: { ...m, timed_out_until: c.minutes ? Date.now() + c.minutes * 60000 : null } }, { type: 'sb_done', op: 'sb_timeout' }] : null;
+    }
+    case 'sb_get_note':
+      return { type: 'sb_note', user_id: c.user_id, note: c.user_id === '101' ? 'Met at the harbour meetup. Ask about the tide charts.' : '' };
+    case 'sb_set_note':
+      return { type: 'sb_note', user_id: c.user_id, note: c.note };
+    case 'sb_gifs':
+      return {
+        type: 'sb_gifs',
+        query: c.query,
+        gifs: c.query === 'zzz' ? [] : [[200, 112], [160, 200], [220, 220], [200, 150], [200, 90], [180, 210], [200, 130]].map(([width, height], i) => ({ id: `${i}`, title: `GIF ${i + 1}`, url: `https://gifs.example/${i}`, src: 'https://gifs.example/x.gif', width, height })),
+      };
+    case 'sb_media':
+      return c.key.startsWith('m:g:') ? { type: 'sb_avatar', key: c.key, data: Number(c.key.slice(4)) % 3 ? placeholder : SLIDING_GIF } : null;
+    case 'sb_reactors':
+      return { type: 'sb_reactors', message_id: c.message_id, emoji: c.emoji, users: ['101', '102', '103'].map((id) => s.users[id]).filter(Boolean) };
+    case 'sb_bans':
+      return { type: 'sb_bans', guild_id: c.guild_id, bans: [{ user: { id: '108', username: 'deals4u', discriminator: '6666' }, reason: 'Posting the same advert in every channel, three days in a row' }, { user: { id: '109', username: 'loud', discriminator: '0101' } }] };
+    case 'sb_unban':
+      return { type: 'sb_bans', guild_id: c.guild_id, bans: (s.bans[c.guild_id]?.list ?? []).filter((b) => b.user.id !== c.user_id) };
+    case 'sb_invites':
+      return { type: 'sb_invites', guild_id: c.guild_id, invites: [{ code: 'lynx-7Kq2Wd', channel_id: '31', inviter: s.users['101'], expires: Date.now() + 86400000 }, { code: 'harbour', channel_id: '31', inviter: s.me }] };
+    case 'sb_delete_invite':
+      return { type: 'sb_invites', guild_id: c.guild_id, invites: (s.invites[c.guild_id]?.list ?? []).filter((i) => i.code !== c.code) };
+    case 'sb_rename_emoji':
+    case 'sb_delete_emoji': {
+      const list = s.guilds.find((g) => g.id === c.guild_id)?.emojis ?? [];
+      const emojis = c.type === 'sb_delete_emoji' ? list.filter((e) => e.id !== c.emoji_id) : list.map((e) => (e.id === c.emoji_id ? { ...e, name: c.name } : e));
+      return [{ type: 'sb_emojis', guild_id: c.guild_id, emojis }, { type: 'sb_done', op: 'sb_emoji' }];
+    }
+    case 'sb_sessions':
+      return {
+        type: 'sb_sessions',
+        sessions: [
+          { id: 'a', client: 'Arkta', os: 'macos', current: true },
+          { id: 'b', client: 'Arkta', os: 'android', last_used: Date.now() - 3600000, location: 'Lisbon, PT', current: false },
+          { id: 'c', client: 'Firefox', os: 'linux', last_used: Date.now() - 9 * 86400000, current: false },
+        ],
+      };
+    case 'sb_end_session':
+      return { type: 'sb_sessions', sessions: (s.sessions?.list ?? []).filter((d) => d.id !== c.id) };
     case 'sb_friend_request':
       return { type: 'sb_relationship', relationship: { id: '199', kind: 4, user: { id: '199', username: c.username, discriminator: c.discriminator } } };
     case 'sb_set_relationship': {
@@ -342,7 +418,7 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
       return { type: 'sb_channel', channel: { id: String(Date.now()), guild_id: c.guild_id, kind: c.kind, name: c.name, parent_id: c.parent_id ?? null, position: 99, recipients: [] } };
     case 'sb_update_channel': {
       const ch = s.guilds.flatMap((g) => g.channels ?? []).find((x) => x.id === c.channel_id);
-      return ch ? { type: 'sb_channel', channel: { ...ch, name: c.name ?? ch.name, topic: c.topic ?? ch.topic } } : null;
+      return ch ? { type: 'sb_channel', channel: { ...ch, name: c.name ?? ch.name, topic: c.topic ?? ch.topic, slowmode: c.slowmode ?? ch.slowmode, nsfw: c.nsfw ?? ch.nsfw } } : null;
     }
     case 'sb_create_role':
       return { type: 'sb_role', guild_id: c.guild_id, role: { id: String(Date.now()), name: c.name, color: 0, position: 1, hoist: false, permissions: '0' } };

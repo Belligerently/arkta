@@ -174,7 +174,14 @@ Social and editing features (the full list of shapes is in `app/src/app/xmpp.ts`
 | Command | What the backend calls |
 |---|---|
 | `sb_send {…, reply_to?}` | `POST channels/:c/messages` with `message_reference` |
-| `sb_send_file` (**host only**, never from the UI) | multipart `POST channels/:c/messages` (file + `payload_json`), ≤ 25 MiB. The UI asks the host (`app:pickSbFile`); the host shows the open dialog and hands the chosen path to the backend, so the UI never names a path |
+| `sb_send_files` (**host only**, never from the UI) | multipart `POST channels/:c/messages` (up to 10 files + `payload_json`), ≤ 25 MiB each. The UI asks the host (`app:pickSbFiles`), which shows the dialog, keeps the paths and returns only an id, name and size per file; `app:sendSbFiles` names those ids. Spoilers are renamed `SPOILER_…` |
+| `sb_set_picture`, `sb_file_preview` (**host only**) | the picked picture, scaled down, as a data URI in `PATCH users/@me`, `users/@me/profile`, `guilds/:g` or `POST guilds/:g/emojis`; a small preview of a file waiting to be sent |
+| `sb_notify_guild`, `sb_notify_channel` | `PATCH users/@me/guilds/:g/settings`; answers `sb_notify` (also sent for each guild in `sb_ready.notify`) |
+| `sb_edit_profile`, `sb_set_nick`, `sb_get_note`, `sb_set_note` | `PATCH users/@me` and `users/@me/profile`, `PATCH guilds/:g/members/:u`, `GET/PUT users/@me/notes/:u` |
+| `sb_gifs`, `sb_send_poll`, `sb_reactors` | `GET gifs/search` or `gifs/trending-gifs`, `POST channels/:c/messages {poll}`, `GET …/reactions/:emoji` |
+| `sb_timeout`, `sb_bans`, `sb_unban`, `sb_invites`, `sb_delete_invite` | `communication_disabled_until` on the member, `guilds/:g/bans`, `guilds/:g/invites`, `DELETE invites/:code` |
+| `sb_rename_emoji`, `sb_delete_emoji` | `PATCH/DELETE guilds/:g/emojis/:e` |
+| `sb_sessions`, `sb_end_session` | the account's sessions; `GET auth/sessions` and `POST auth/sessions/logout`; the UI gets the instance's hashes, never the session ids themselves |
 | `sb_edit`, `sb_delete` | `PATCH` / `DELETE channels/:c/messages/:m` |
 | `sb_react {emoji, add}` | `PUT` / `DELETE …/reactions/:emoji/@me` (emoji percent-encoded) |
 | `sb_typing` | `POST channels/:c/typing` |

@@ -32,6 +32,14 @@ export default defineConfig({
           { from: './output/bundle/lynx/', to: '.' },
         ],
       },
+      tools: {
+        rspack: {
+          // Keep `import.meta.url` as it is. By default it's replaced with the source file's path
+          // on the machine that built it: Windows refuses a path from a Mac, so the app stopped
+          // before opening its window, and the path ended up in every copy.
+          module: { parser: { javascript: { importMeta: false } } },
+        },
+      },
       dev: {
         writeToDisk: true,
       },

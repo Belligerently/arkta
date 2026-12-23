@@ -11,6 +11,7 @@
 mod actions;
 pub mod api;
 mod gateway;
+mod manage;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -48,6 +49,8 @@ pub enum SbCmd {
     },
     CreateInvite {
         channel_id: String,
+        max_age: Option<u32>,
+        max_uses: Option<u32>,
     },
     LeaveGuild {
         guild_id: String,
@@ -126,6 +129,8 @@ pub(crate) struct Ctx {
     fetches: Arc<Semaphore>,
     /// The status chosen with `sb_set_status`; identify sends it after a reconnect.
     pub status: Arc<Mutex<String>>,
+    /// SHA-256 of this connection's gateway session id, to tell it apart in the device list.
+    pub session: Arc<Mutex<Option<String>>>,
 }
 
 impl Ctx {
@@ -137,6 +142,7 @@ impl Ctx {
             sent: Arc::new(Mutex::new(HashMap::new())),
             fetches: Arc::new(Semaphore::new(4)),
             status: Arc::new(Mutex::new("online".into())),
+            session: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -249,13 +255,13 @@ impl Ctx {
                     }
                 });
             }
-            SbCmd::CreateInvite { channel_id } => {
+            SbCmd::CreateInvite { channel_id, max_age, max_uses } => {
                 if !api::is_snowflake(&channel_id) {
                     return Next::Continue;
                 }
                 let ctx = self.clone();
                 tokio::spawn(async move {
-                    let body = json!({ "max_age": 86400, "max_uses": 0, "temporary": false, "unique": true });
+                    let body = json!({ "max_age": max_age.unwrap_or(86400).min(604_800 * 5), "max_uses": max_uses.unwrap_or(0).min(100), "temporary": false, "unique": true });
                     match ctx.rest.post(&format!("channels/{channel_id}/invites"), &body).await {
                         Ok(v) => match v.get("code").and_then(Value::as_str).filter(|c| c.len() <= 64 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
                             Some(code) => ctx.emit(Event::SbInvite {
@@ -413,7 +419,7 @@ impl Ctx {
 }
 
 async fn keychain<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err("The Keychain request failed.".into()))
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err(format!("The {} request failed.", crate::keychain::VAULT)))
 }
 
 /// Extra attempts a saved sign-in makes before it reports a network error.
@@ -501,7 +507,7 @@ async fn run(origin: Origin, login: String, p: Params, mut rx: mpsc::Receiver<Sb
     let rest = Rest::new(http, ep, instance.clone());
 
     let token = if let Some(t) = saved_token {
-        progress("Using the sign-in saved in your Keychain".into());
+        progress(format!("Using the sign-in saved in your {}", crate::keychain::VAULT));
         t
     } else {
         progress(format!("Signing in as {login}"));

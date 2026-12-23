@@ -32,9 +32,11 @@ class Prefs(private val dir: File, private val preview: () -> Boolean) {
             "history" to listOf("keep", "off"),
             // Which platform's screens are showing (both can be signed in).
             "platform" to listOf("xmpp", "spacebar"),
+            "previews" to listOf("any", "instance"),
+            "updates" to listOf("auto", "manual"),
         )
 
-        private val COLLAPSED_ID = Regex("^[ct]:[0-9]{1,25}$")
+        private val COLLAPSED_ID = Regex("^[ctm]:[0-9]{1,25}$")
         private val COLLAPSED_XMPP = Regex("^x:(rooms|people)$")
         /** JavaScript's `\s`, spelled out (Android's regex engine has no (?U) flag). */
         const val JS_SPACE = "\\t\\n\\u000B\\f\\r \\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"

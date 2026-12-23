@@ -133,11 +133,27 @@ export const MOTION = { fast: 140, base: 280, slow: 340 };
 export const IS_MOBILE = typeof SystemInfo !== 'undefined' && (SystemInfo.platform === 'Android' || SystemInfo.platform === 'iOS');
 
 /** Where saved passwords and sign-in tokens are kept, in the words the user sees. */
-export const VAULT = IS_MOBILE ? 'Android Keystore' : 'macOS Keychain';
+export let VAULT = IS_MOBILE ? 'Android Keystore' : 'macOS Keychain';
 /** The same, briefly. */
-export const VAULT_SHORT = IS_MOBILE ? 'Keystore' : 'Keychain';
+export let VAULT_SHORT = IS_MOBILE ? 'Keystore' : 'Keychain';
 /** This device, in the words the user sees. */
-export const DEVICE = IS_MOBILE ? 'this phone' : 'this Mac';
+export let DEVICE = IS_MOBILE ? 'this phone' : 'this Mac';
+/** The desktop system, as the host names it (`process.platform`). */
+export let DESKTOP: 'darwin' | 'win32' | 'linux' = 'darwin';
+/** Code's typeface. */
+export let MONO = { fontFamily: IS_MOBILE ? 'monospace' : 'Menlo' };
+/** Set once, from the host's first answer, before anything that shows these words matters. */
+export function setDesktop(os: string | undefined) {
+  if (IS_MOBILE || (os !== 'win32' && os !== 'linux')) return;
+  DESKTOP = os;
+  const win = os === 'win32';
+  VAULT = win ? 'Windows Credential Manager' : 'system keyring';
+  VAULT_SHORT = win ? 'Credential Manager' : 'system keyring';
+  DEVICE = 'this computer';
+  MONO = { fontFamily: win ? 'Consolas' : 'DejaVu Sans Mono' };
+}
+/** The window has the system's own title bar, so no room is left for macOS's window buttons. */
+export const framed = () => IS_MOBILE || DESKTOP !== 'darwin';
 
 let touchMode = IS_MOBILE;
 /** Touch screens: long-press a message for its actions in a bottom sheet (the phone design preview sets it too). */

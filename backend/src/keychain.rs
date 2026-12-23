@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
-//! The account password in the macOS Keychain, kept only when the user ticks
+//! The account password in the system's own store (the macOS Keychain, Windows Credential
+//! Manager, or the Linux desktop's Secret Service), kept only when the user ticks
 //! "Remember password" on the sign-in page.
 //!
 //! This is the one place a password is ever stored. It goes into the user's
@@ -23,6 +24,15 @@ pub const SB_SERVICE: &str = "Arkta Spacebar";
 /// and signing out removes both.
 const LEGACY_SERVICE: &str = "Rel\u{61}y XMPP";
 const LEGACY_SB_SERVICE: &str = "Rel\u{61}y Spacebar";
+
+/// The store's name, in the words the user sees.
+pub const VAULT: &str = if cfg!(windows) {
+    "Credential Manager"
+} else if cfg!(target_os = "linux") {
+    "system keyring"
+} else {
+    "Keychain"
+};
 
 fn load_moving(service: &str, legacy: &str, account: &str) -> Result<Option<String>, String> {
     if let Some(found) = imp::load(service, account)? {
@@ -153,9 +163,49 @@ pub mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(any(windows, target_os = "linux"))]
 mod imp {
-    const UNSUPPORTED: &str = "Saving the password is only supported on macOS and Android in this prototype.";
+    use super::VAULT;
+    use keyring::{Entry, Error};
+
+    /// What went wrong, without the crate's details (some of its errors carry the secret).
+    fn why(e: &Error) -> &'static str {
+        match e {
+            Error::NoStorageAccess(_) if cfg!(target_os = "linux") => "is a keyring such as GNOME Keyring or KWallet running and unlocked?",
+            Error::NoStorageAccess(_) => "access was refused",
+            Error::PlatformFailure(_) if cfg!(target_os = "linux") => "no keyring answered; install GNOME Keyring or KWallet",
+            Error::TooLong(..) => "it is too long",
+            _ => "the system refused",
+        }
+    }
+
+    fn entry(service: &str, account: &str) -> Result<Entry, String> {
+        Entry::new(service, account).map_err(|e| format!("Could not open the {VAULT} ({}).", why(&e)))
+    }
+
+    pub fn store(service: &str, account: &str, password: &str) -> Result<(), String> {
+        entry(service, account)?.set_password(password).map_err(|e| format!("Could not save the password in the {VAULT} ({}).", why(&e)))
+    }
+
+    pub fn load(service: &str, account: &str) -> Result<Option<String>, String> {
+        match entry(service, account)?.get_password() {
+            Ok(p) => Ok(Some(p)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(e) => Err(format!("Could not read the saved password from the {VAULT} ({}).", why(&e))),
+        }
+    }
+
+    pub fn forget(service: &str, account: &str) -> Result<(), String> {
+        match entry(service, account)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!("Could not remove the saved password from the {VAULT} ({}).", why(&e))),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux", windows)))]
+mod imp {
+    const UNSUPPORTED: &str = "Saving the password is not supported on this system.";
     pub fn store(_: &str, _: &str, _: &str) -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
@@ -288,7 +338,7 @@ mod tests {
     /// `cargo test --release keychain -- --ignored`
     #[test]
     #[ignore]
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn live_round_trip() {
         let svc = "Arkta XMPP test";
         let acct = "roundtrip@arkta.example";

@@ -16,17 +16,17 @@ use crate::ipc::{Command, Event};
 /// Largest file Arkta uploads.
 pub const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
 
-fn bad(code: &'static str, m: &str) -> SbError {
+pub(super) fn bad(code: &'static str, m: &str) -> SbError {
     SbError::new(code, m)
 }
 
-fn chars(t: &str) -> usize {
+pub(super) fn chars(t: &str) -> usize {
     t.chars().count()
 }
 
 impl Ctx {
     /// Run `f` in the background; report a failure with `code`.
-    fn task<F, Fut>(&self, code: &'static str, f: F)
+    pub(super) fn task<F, Fut>(&self, code: &'static str, f: F)
     where
         F: FnOnce(Ctx) -> Fut + Send + 'static,
         Fut: Future<Output = Result<(), SbError>> + Send + 'static,
@@ -40,33 +40,17 @@ impl Ctx {
     }
 
     /// Report bad input right away.
-    fn reject(&self, code: &'static str, m: &str) -> Next {
+    pub(super) fn reject(&self, code: &'static str, m: &str) -> Next {
         self.fail(code, bad(code, m), None);
         Next::Continue
     }
 
-    fn send_failed(&self, message: String, client_id: Option<String>, channel_id: String) {
+    pub(super) fn send_failed(&self, message: String, client_id: Option<String>, channel_id: String) {
         self.emit(Event::Error { code: "sb_send_failed", message, client_id, room: Some(channel_id), condition: None });
     }
 
     pub(crate) fn ui(&self, cmd: Command) -> Next {
         match cmd {
-            Command::SbSendFile { channel_id, path, body, client_id, reply_to } => {
-                if !is_snowflake(&channel_id) || reply_to.as_deref().is_some_and(|r| !is_snowflake(r)) {
-                    self.send_failed("Unknown channel.".into(), client_id, channel_id);
-                    return Next::Continue;
-                }
-                let ctx = self.clone();
-                tokio::spawn(async move {
-                    match upload(&ctx, &channel_id, &path, body.trim_end(), reply_to.as_deref()).await {
-                        Ok(v) => match api::message_from(&v, ctx.me().as_deref()) {
-                            Some(message) => ctx.emit(Event::SbMessage { message, client_id }),
-                            None => ctx.send_failed("The instance didn't confirm the message.".into(), client_id, channel_id),
-                        },
-                        Err(e) => ctx.send_failed(e.message, client_id, channel_id),
-                    }
-                });
-            }
             Command::SbEdit { channel_id, message_id, body } => {
                 if !is_snowflake(&channel_id) || !is_snowflake(&message_id) {
                     return Next::Continue;
@@ -185,17 +169,28 @@ impl Ctx {
                     Ok(())
                 });
             }
-            Command::SbSearch { guild_id, query, channel_id, offset } => {
+            Command::SbSearch { guild_id, query, channel_id, offset, author_id, mentions, after, before, oldest } => {
                 let query = query.trim().to_string();
-                if !is_snowflake(&guild_id) || query.is_empty() || chars(&query) > 200 || channel_id.as_deref().is_some_and(|c| !is_snowflake(c)) {
+                let bad_id = |x: &Option<String>| x.as_deref().is_some_and(|c| !is_snowflake(c));
+                let filtered = author_id.is_some() || mentions.is_some() || after.is_some() || before.is_some();
+                if !is_snowflake(&guild_id) || query.is_empty() && !filtered || chars(&query) > 200 || bad_id(&channel_id) || bad_id(&author_id) || bad_id(&mentions) {
                     return Next::Continue;
                 }
                 let offset = offset.min(5000);
                 let ctx = self.clone();
                 tokio::spawn(async move {
-                    let mut q = vec![("content", query.clone()), ("limit", "25".to_string()), ("offset", offset.to_string())];
-                    if let Some(c) = channel_id {
-                        q.push(("channel_id", c));
+                    let mut q = vec![("limit", "25".to_string()), ("offset", offset.to_string())];
+                    if !query.is_empty() {
+                        q.push(("content", query.clone()));
+                    }
+                    let times = [("min_id", after), ("max_id", before)].map(|(k, t)| (k, t.map(api::snowflake_at)));
+                    for (k, v) in [("channel_id", channel_id), ("author_id", author_id), ("mentions", mentions)].into_iter().chain(times) {
+                        if let Some(v) = v {
+                            q.push((k, v));
+                        }
+                    }
+                    if oldest {
+                        q.push(("sort_order", "asc".into()));
                     }
                     let path = format!("guilds/{guild_id}/messages/search");
                     let (total, messages, error) = match ctx.rest.get(&path, &q).await {
@@ -387,7 +382,7 @@ impl Ctx {
                     Ok(())
                 });
             }
-            Command::SbUpdateChannel { channel_id, name, topic } => {
+            Command::SbUpdateChannel { channel_id, name, topic, slowmode, nsfw } => {
                 if !is_snowflake(&channel_id) {
                     return Next::Continue;
                 }
@@ -403,6 +398,12 @@ impl Ctx {
                         return self.reject("sb_channel", "A topic can be at most 1024 characters.");
                     }
                     body.insert("topic".into(), json!(t.trim()));
+                }
+                if let Some(s) = slowmode {
+                    body.insert("rate_limit_per_user".into(), json!(s.min(21_600)));
+                }
+                if let Some(n) = nsfw {
+                    body.insert("nsfw".into(), json!(n));
                 }
                 if body.is_empty() {
                     return Next::Continue;
@@ -563,7 +564,7 @@ impl Ctx {
                     Ok(())
                 });
             }
-            _ => {}
+            other => return self.manage(other),
         }
         Next::Continue
     }
@@ -623,48 +624,4 @@ impl Ctx {
             ctx.emit(Event::SbAvatar { key, data });
         });
     }
-}
-
-/// Read the picked file and post it with the message text.
-async fn upload(ctx: &Ctx, channel_id: &str, path: &str, body: &str, reply_to: Option<&str>) -> Result<Value, SbError> {
-    let p = std::path::Path::new(path);
-    if !p.is_absolute() {
-        return Err(bad("sb_send_failed", "Arkta couldn't read that file."));
-    }
-    let meta = tokio::fs::metadata(p).await.map_err(|_| bad("sb_send_failed", "Arkta couldn't read that file."))?;
-    if !meta.is_file() {
-        return Err(bad("sb_send_failed", "Pick a file, not a folder."));
-    }
-    if meta.len() == 0 {
-        return Err(bad("sb_send_failed", "That file is empty."));
-    }
-    if meta.len() > MAX_UPLOAD {
-        return Err(bad("sb_send_failed", "Arkta can send files up to 25 MB."));
-    }
-    // Sent straight from disk as the upload goes (never the whole file in memory).
-    let size = meta.len();
-    let data = api::file_body(p, size).await.map_err(|_| bad("sb_send_failed", "Arkta couldn't read that file."))?;
-    let name: String = p
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".into())
-        .chars()
-        .filter(|c| !c.is_control() && *c != '"' && *c != '/' && *c != '\\')
-        .take(200)
-        .collect();
-    let name = if name.trim().is_empty() { "file".to_string() } else { name };
-    let mut payload = json!({
-        "content": body,
-        "tts": false,
-        "attachments": [{ "id": "0", "filename": name }],
-    });
-    if let Some(r) = reply_to {
-        payload["message_reference"] = json!({ "message_id": r, "channel_id": channel_id });
-    }
-    let part = reqwest::multipart::Part::stream_with_length(data, size)
-        .file_name(name.clone())
-        .mime_str(api::content_type_for(&name))
-        .map_err(|_| bad("sb_send_failed", "Arkta couldn't read that file."))?;
-    let form = reqwest::multipart::Form::new().text("payload_json", payload.to_string()).part("files[0]", part);
-    ctx.rest.post_multipart(&format!("channels/{channel_id}/messages"), form).await
 }

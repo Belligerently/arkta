@@ -89,6 +89,19 @@ Search
 - [ ] **Delete a server** you own (make a throwaway one first): Server settings → Delete
       server, type its name, confirm. It disappears for you and for members.
 
+### 0.4.0
+
+- [ ] **Mute** a channel for 15 minutes: its row dims and stops showing unread; a message naming
+      you still shows a number. Another client shows the same mute. Mute a DM: silent here only.
+- [ ] **Profile:** change picture, bio, pronouns and colour; another account sees them. Change
+      your username with a wrong password (refused), then the right one.
+- [ ] **Files:** pick three (one a picture), remove one, mark one as a spoiler, send with text.
+- [ ] **GIF, poll, emoji:** each arrives on another client; `:name:` becomes the server's emoji.
+- [ ] **Search** by person and by date; **Who reacted** lists the right people.
+- [ ] **Server you run:** time someone out and end it, unban, revoke an invite, add, rename and
+      delete an emoji, change the icon, set slow mode.
+- [ ] **Signed-in devices:** sign another client out; this one stays signed in.
+
 If something fails, the app's log is the quickest clue: run the app from a terminal with
 `npm start` in `app/` and copy the lines around the error. Logs never contain passwords or
 tokens.

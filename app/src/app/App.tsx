@@ -13,7 +13,7 @@ import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, type SbMsg } from './
 import { SbShell, type SbCreds } from './Spacebar';
 import { sbNotice, xmppNotice } from './notifications';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
-import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, DEVICE, isTouch } from './ui';
+import { Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -68,6 +68,8 @@ export function App() {
       return next;
     });
   }, []);
+  // Conversations muted on this device are kept in the same list, as `m:<id>`.
+  useEffect(() => sbDispatch({ t: 'mutedDms', ids: collapsed.filter((k) => k.startsWith('m:')).map((k) => k.slice(2)) }), [collapsed]);
   // The last account that signed in here (address, server, password saved?).
   const [saved, setSavedState] = useState<SavedAccount | null>(null);
   const savedRef = useRef<SavedAccount | null>(null);
@@ -78,6 +80,8 @@ export function App() {
     setSavedState(a);
     if (a && persist && !previewMode) saveAccount(a);
   };
+  // Only so that screens drawn before the host answered are drawn again with its system's words.
+  const [, setOs] = useState<string | undefined>();
   const [systemTheme, setSystemTheme] = useState<Mode>('light');
   const [settingsOpen, setSettingsOpen] = useState<SettingsPage | null>(null);
   const lastSettingsPage = useRef<SettingsPage>('appearance');
@@ -268,6 +272,10 @@ export function App() {
     });
     const offAp = onGlobal('app:appearance', (d) => d?.appearance && setSystemTheme(d.appearance));
     snapshot().then((snap) => {
+      // `linux` / `win32` in the design preview show those systems' layout and words.
+      const os = snap.preview?.split(',').find((f) => f === 'linux' || f === 'win32') ?? snap.os;
+      setDesktop(os);
+      setOs(os);
       if (snap.appearance) setSystemTheme(snap.appearance);
       if (snap.settings) setSettings({ ...DEFAULT_SETTINGS, ...snap.settings });
       // Before any sign-in below, so saved history is there when it finishes.
