@@ -146,6 +146,8 @@ export interface SbState {
   relationships: Record<string, SbRelationship>;
   /** channel id → user id → when their typing indicator expires (ms). */
   typing: Record<string, Record<string, number>>;
+  /** Mentions per channel from READY's read state, for channels that arrive after it. */
+  pings: Record<string, number>;
   /** The Spacebar screens aren't showing: messages in the open channel still count as unread. */
   hidden: boolean;
   /** A guild just joined or created: switch to it when it arrives. */
@@ -202,6 +204,7 @@ export const sbInitial: SbState = {
   conn: 'disconnected',
   signedIn: false,
   cached: false,
+  pings: {},
   busy: false,
   loginError: '',
   loginSteps: [],
@@ -350,6 +353,26 @@ function readNow(c: SbChan): SbChan {
     after = i > 0 ? c.messages[i - 1].id ?? null : null;
   }
   return { ...c, unread: 0, mentions: 0, newAfter: after };
+}
+
+/** When a message (or anything with an id) was made. */
+const idTime = (id: string) => Math.floor(Number(id) / 4194304) + 1420070400000;
+
+/**
+ * Mark (in `chans`) the channels whose newest message you haven't read. The instance only keeps a
+ * read state for channels you opened, wrote in or were named in. A server's other text channels
+ * count as unread when something was written since you joined; threads and DMs without one don't.
+ */
+function markBehind(chans: Record<string, SbChan>, pings: Record<string, number>, list: SbChannel[], joined?: string | null) {
+  const since = joined ? Date.parse(joined) : NaN;
+  for (const ch of list) {
+    const last = ch.last_message_id;
+    if (!last) continue;
+    const c = chans[ch.id] ?? emptyChan();
+    const known = !!c.lastRead || ch.id in pings;
+    const behind = known ? !c.lastRead || idCmp(last, c.lastRead) > 0 : (ch.kind === 0 || ch.kind === 5) && idTime(last) > since;
+    if (behind) chans[ch.id] = { ...c, unread: Math.max(c.unread, 1), mentions: Math.max(c.mentions ?? 0, pings[ch.id] ?? 0) };
+  }
 }
 
 const newer = (a: string | null | undefined, b: string | null | undefined) => (!a ? b ?? null : !b ? a : idCmp(a, b) >= 0 ? a : b);
@@ -604,26 +627,22 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
         chans[id] = c.loaded ? { ...c, loaded: false, loading: false } : c;
       }
       // Read state from the instance: where you left off in each channel, here or on another device.
-      const lastMsg: Record<string, string | null | undefined> = {};
-      for (const g of ev.guilds) for (const c of g.channels ?? []) lastMsg[c.id] = c.last_message_id;
-      for (const d of ev.dms) lastMsg[d.id] = d.last_message_id;
+      const pings: Record<string, number> = {};
       for (const r of ev.read_states ?? []) {
         const c = chans[r.channel_id] ?? emptyChan();
-        const lastRead = newer(c.lastRead, r.last_read);
-        const last = lastMsg[r.channel_id];
-        const behind = !!last && (!lastRead || idCmp(last, lastRead) > 0);
-        chans[r.channel_id] = {
-          ...c,
-          lastRead,
-          unread: behind ? Math.max(c.unread, 1) : c.unread,
-          mentions: behind ? Math.max(c.mentions ?? 0, r.mentions) : c.mentions,
-        };
+        chans[r.channel_id] = { ...c, lastRead: newer(c.lastRead, r.last_read) };
+        pings[r.channel_id] = r.mentions;
       }
+      for (const g of ev.guilds) {
+        const mine = (ev.members ?? []).find((m) => m.guild_id === g.id && m.user.id === ev.user.id) ?? s.members[g.id]?.[ev.user.id];
+        markBehind(chans, pings, g.channels ?? [], mine?.joined_at);
+      }
+      markBehind(chans, pings, ev.dms);
       const notify: Record<string, SbNotify> = {};
       for (const x of ev.notify ?? []) notify[x.guild_id] = x;
       // Shown from the last session's copy: the app opens signed in while it still connects.
       const early = ev.cached ? { signedIn: true, busy: false, loginError: '' } : {};
-      let n: SbState = { ...s, ...early, cached: !!ev.cached, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, relationships, chans, notify };
+      let n: SbState = { ...s, ...early, cached: !!ev.cached, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, relationships, chans, pings, notify };
       for (const m of ev.members ?? []) n = putMember(n, m);
       return withUsers(n, [ev.user, ...ev.dms.flatMap((d) => d.recipients), ...(ev.relationships ?? []).map((r) => r.user)]);
     }
@@ -699,7 +718,13 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
         const old = guilds[i];
         guilds[i] = { ...ev.guild, channels: ev.guild.channels ?? old.channels, roles: ev.guild.roles ?? old.roles, emojis: ev.guild.emojis ?? old.emojis };
       } else guilds.push(ev.guild);
-      return s.goGuild === ev.guild.id ? switchGuild({ ...s, guilds }, ev.guild.id) : { ...s, guilds };
+      // Channels that weren't in READY (listed on their own, or the server was away): what is unread there?
+      const had = new Set((i >= 0 ? s.guilds[i].channels ?? [] : []).map((c) => c.id));
+      const late = (ev.guild.channels ?? []).filter((c) => !had.has(c.id));
+      const chans = { ...s.chans };
+      if (late.length) markBehind(chans, s.pings, late, s.me ? s.members[ev.guild.id]?.[s.me.id]?.joined_at : null);
+      const n: SbState = { ...s, guilds, chans };
+      return s.goGuild === ev.guild.id ? switchGuild(n, ev.guild.id) : n;
     }
     case 'sb_member':
       return putMember(s, ev.member);

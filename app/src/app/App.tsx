@@ -1008,8 +1008,9 @@ export function App() {
   const onLogin = platform === 'spacebar' ? !sb.signedIn : !s.signedIn;
   const barColor = (inChat || onLogin ? CANVAS : CHROME)[theme];
   useEffect(() => {
-    if (IS_MOBILE) setSystemBars(mode === 'dark', barColor);
-  }, [mode, barColor]);
+    // Not before the settings are here: until then the window keeps the colour the host picked from them.
+    if (IS_MOBILE && loaded) setSystemBars(mode === 'dark', barColor);
+  }, [mode, barColor, loaded]);
   // The app draws behind the bars (Android sends their sizes, and the keyboard's): a strip in the
   // list's colour under each bar, and over it the chat's colour, which slides with the chat.
   const [insets, setInsets] = useState<Insets>(NO_INSETS);
@@ -1144,7 +1145,7 @@ export function App() {
   let body;
   if (!loaded || (boot && platform === 'spacebar' && !sb.signedIn && !sb.loginError)) {
     // Nothing to show for a moment: settings, or what is kept of the account, are being read.
-    body = <view className="Terms" />;
+    body = <view style={{ flex: 1 }} />;
   } else if (settings.terms !== TERMS_VERSION) {
     body = (
       <TermsScreen
@@ -1556,8 +1557,14 @@ export function App() {
     );
   }
 
-  const root = (
+  // Until the settings arrive nothing is painted, so the window's own colour shows (the host sets it
+  // from the saved settings). The new key makes the themed root a fresh element: it starts in its
+  // colours instead of fading over from the light ones.
+  const root = !loaded ? (
+    <view key="boot" style={{ width: '100%', height: '100%' }} bindlayoutchange={layout} />
+  ) : (
     <view
+      key="root"
       className={`Root ${mode} ${settings.look === 'm3' ? `m3-${mode}` : ''}`}
       style={phoneFrame ? { width: '392px' } : undefined}
       bindlayoutchange={layout}

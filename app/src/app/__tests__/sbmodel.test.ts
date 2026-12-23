@@ -718,3 +718,58 @@ test('a GIF link shows as its picture alone; other links and text stay', () => {
   expect(linkShownAsImage('https://tenor.com/view/dog-gif-2', [gif])).toBe(false);
   expect(linkShownAsImage('https://tenor.com/view/cat-gif-1', [])).toBe(false);
 });
+
+describe('channels without a read state', () => {
+  // The instance keeps one only for channels you opened, wrote in or were named in.
+  const at = (iso: string) => String(BigInt(Date.parse(iso) - 1420070400000) << 22n);
+  const old = at('2025-01-01T00:00:00Z');
+  const recent = at('2026-06-01T00:00:00Z');
+  const mine = member([], { joined_at: '2026-03-01T00:00:00Z' });
+  const g = permGuild();
+  const club: SbGuild = {
+    ...g,
+    channels: [
+      { ...g.channels![0], last_message_id: recent },
+      { ...g.channels![1], last_message_id: old },
+      { ...g.channels![2], last_message_id: recent },
+      { id: '20', guild_id: '7', kind: 0, name: 'empty', position: 6, recipients: [], overwrites: [] },
+      { id: '21', guild_id: '7', kind: 11, name: 'a thread', position: 0, parent_id: '10', recipients: [], overwrites: [], last_message_id: recent },
+    ],
+  };
+  const start = (guilds: SbGuild[], read_states: { channel_id: string; last_read?: string | null; mentions: number }[] = [], members = [mine]) =>
+    ev(sbReduce(sbInitial, { t: 'signin' }), { type: 'sb_ready', user: me, guilds, dms: [], members, read_states });
+
+  it('are unread when something was written since you joined', () => {
+    const s = start([club]);
+    expect(s.chans['10']?.unread).toBe(1);
+    // Older than your joining, empty, or a thread you never opened: nothing.
+    for (const id of ['11', '20', '21']) expect(s.chans[id]?.unread ?? 0).toBe(0);
+    // The server shows its dot, without the channel you can't see.
+    expect(unreadIn(s, '7')).toBe(1);
+    expect(mentionsIn(s, '7')).toBe(0);
+  });
+
+  it('stay quiet when it is not known when you joined', () => {
+    expect(unreadIn(start([club], [], [member([])]), '7')).toBe(0);
+  });
+
+  it('are read once acknowledged, also after a reconnect', () => {
+    let s = ev(start([club]), { type: 'sb_ack', channel_id: '10', message_id: recent });
+    expect(unreadIn(s, '7')).toBe(0);
+    s = ev(s, { type: 'sb_ready', user: me, guilds: [club], dms: [], members: [mine], read_states: [] });
+    expect(unreadIn(s, '7')).toBe(0);
+  });
+
+  it('are compared when the channel list arrives after READY', () => {
+    const rs = [{ channel_id: '11', last_read: '100', mentions: 2 }];
+    let s = start([{ ...g, channels: null }], rs);
+    expect(unreadIn(s, '7')).toBe(0);
+    s = ev(s, { type: 'sb_guild', guild: club });
+    expect(unreadIn(s, '7')).toBe(2);
+    expect(mentionsIn(s, '7')).toBe(2);
+    // The same list again after reading them brings nothing back.
+    for (const id of ['10', '11']) s = ev(s, { type: 'sb_ack', channel_id: id, message_id: recent });
+    s = ev(s, { type: 'sb_guild', guild: club });
+    expect(unreadIn(s, '7')).toBe(0);
+  });
+});

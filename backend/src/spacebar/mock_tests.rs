@@ -166,6 +166,13 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
         ("GET", "/api/v9/users/@me/mentions?limit=25") => {
             respond(&mut s, "200 OK", &json!([msg("320", "2", "<@1> look"), {"bad": true}])).await
         }
+        // `serve_mock`: the lobby's newest message was deleted, so the page ends before `last_message_id`.
+        ("GET", "/api/v9/channels/30/messages?limit=50") => {
+            let mut m = msg(&id_at(JUNE_2026), "2", "anyone here?");
+            (m["channel_id"], m["guild_id"]) = (json!("30"), json!("8"));
+            respond(&mut s, "200 OK", &json!([m])).await
+        }
+        ("POST", p) if p.ends_with("/ack") => respond(&mut s, "200 OK", &json!({"token": null})).await,
         ("POST", "/api/v9/read-states/ack-bulk") => respond(&mut s, "204 No Content", &Value::Null).await,
         ("GET", "/api/v9/users/2/profile?with_mutual_guilds=true") => {
             respond(&mut s, "200 OK", &json!({"user": {"id": "2", "username": "ana"}, "user_profile": {"bio": "hi"}, "mutual_guilds": [{"id": "8", "nick": null}]})).await
@@ -251,6 +258,36 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
     }
 }
 
+/// The first message id of a moment.
+fn id_at(ms: u64) -> String {
+    ((ms - 1_420_070_400_000) << 22).to_string()
+}
+const JUNE_2026: u64 = 1_780_000_000_000;
+const YEAR_2025: u64 = 1_735_700_000_000;
+
+/// For `serve_mock`: a second server, joined in January 2026. Its lobby was never opened (no read
+/// state) and its newest message has been deleted; the archive went quiet before you joined; what
+/// you acknowledge is remembered for the next connection.
+fn add_unread_guild(d: &mut Value, log: &Log) {
+    let chan = |id: &str, name: &str, last: String| json!({"id": id, "type": 0, "name": name, "position": 1, "guild_id": "8", "permission_overwrites": [], "last_message_id": last});
+    d["guilds"].as_array_mut().unwrap().push(json!({"id": "8", "name": "Town", "owner_id": "2",
+        "roles": [{"id": "8", "name": "@everyone", "color": 0, "position": 0, "hoist": false, "permissions": "68608"}],
+        "channels": [chan("30", "lobby", id_at(JUNE_2026 + 60_000)), chan("31", "archive", id_at(YEAR_2025))]}));
+    d["merged_members"].as_array_mut().unwrap().push(json!([{"roles": [], "joined_at": "2026-01-02T03:04:05.000Z", "guild": {"id": "8"}}]));
+    let acks: Vec<_> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(_, p, _)| {
+            let (channel, rest) = p.strip_prefix("/api/v9/channels/")?.split_once("/messages/")?;
+            Some(json!({"id": channel, "last_message_id": rest.strip_suffix("/ack")?, "mention_count": 0}))
+        })
+        .collect();
+    // The last one of a channel counts.
+    let last: std::collections::BTreeMap<String, Value> = acks.into_iter().map(|a| (a["id"].to_string(), a)).collect();
+    d["read_state"] = json!({"entries": last.into_values().collect::<Vec<_>>()});
+}
+
 async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
     let Ok(mut ws) = tokio_tungstenite::accept_async(s).await else { return };
     let send = |v: Value| Message::Text(v.to_string().into());
@@ -290,6 +327,10 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>) {
             {"channel_id": "11", "muted": true, "mute_config": {"end_time": 4102444800000u64, "selected_time_window": -1}, "message_notifications": 3}]}]},
         "private_channels": [{"id": "20", "type": 1, "recipients": [{"id": "2", "username": "ana"}]}]
     }});
+    let mut ready = ready;
+    if log.lock().unwrap().iter().any(|(k, _, _)| k == "SERVE") {
+        add_unread_guild(&mut ready["d"], &log);
+    }
     let _ = ws.send(send(ready)).await;
     let mut live = msg("250", "2", "hello from ana");
     live["guild_id"] = json!("7");
@@ -830,10 +871,20 @@ async fn settings_profile_files_and_server_tools() {
 async fn serve_mock() {
     let m = mock().await;
     let ws = m.ws_port;
+    m.log.lock().unwrap().push(("SERVE".into(), String::new(), String::new()));
     if let Ok(f) = std::env::var("ARKTA_MOCK_PORTS") {
         std::fs::write(f, format!("{} {ws}", m.http_port)).unwrap();
     }
-    tokio::time::sleep(Duration::from_secs(1200)).await;
+    // What was marked read, for whoever runs this (`-- --nocapture`).
+    let mut seen = 0;
+    for _ in 0..1200 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let log = m.log.lock().unwrap();
+        for (_, p, _) in log[seen..].iter().filter(|(_, p, _)| p.ends_with("/ack")) {
+            println!("read: {p}");
+        }
+        seen = log.len();
+    }
 }
 
 /// Settings that didn't load must not come back as "no folders" and wipe the real ones.

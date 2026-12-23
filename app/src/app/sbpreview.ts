@@ -427,6 +427,8 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
           { id: 'c', client: 'Firefox', os: 'linux', last_used: Date.now() - 9 * 86400000, location: 'San Fernando del Valle de Catamarca, Argentina', current: false },
           { id: 'd', client: 'localhost', os: 'windows', last_used: Date.now() - 86400000 * 1.2, location: 'Canada', current: false },
           { id: 'e', client: 'Unknown client', os: null, current: false },
+          // Enough to fill a phone's screen: the sheet's header must not give way.
+          ...[1, 2, 3, 4, 5, 6].map((i) => ({ id: `f${i}`, client: 'Arkta', os: 'android', last_used: Date.now() - (9 + i) * 86400000, location: 'Lisbon, PT', current: false })),
         ],
       };
     case 'sb_end_session':

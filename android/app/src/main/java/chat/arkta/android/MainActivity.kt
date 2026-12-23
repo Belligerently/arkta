@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         applySystemBars()
+        applySplashTheme()
 
         val builder = LynxViewBuilder()
         builder.setTemplateProvider(AssetTemplateProvider(this))
@@ -128,8 +129,19 @@ class MainActivity : ComponentActivity() {
     /** Status/navigation bar icon contrast and the window colour: the UI's choice, else the theme's. */
     fun applySystemBars() {
         val (dark, color) = host.systemBars ?: run {
-            val dark = host.appearanceOf(resources.configuration) == "dark"
-            dark to ContextCompat.getColor(this, R.color.window_bg)
+            // Before the UI has drawn: what it is about to pick, from the saved settings.
+            val s = host.prefs.loadSettings()
+            val dark = when (s.optString("mode")) {
+                "dark" -> true
+                "light" -> false
+                else -> host.appearanceOf(resources.configuration) == "dark"
+            }
+            val m3 = s.optString("look") == "m3"
+            dark to ContextCompat.getColor(
+                this,
+                if (m3) (if (dark) R.color.window_m3_dark else R.color.window_m3_light)
+                else (if (dark) R.color.window_dark else R.color.window_light),
+            )
         }
         // The bars are see-through (the UI paints under them); the colour is the window's,
         // seen only before the UI's first frame.
@@ -142,6 +154,20 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
         }
+    }
+
+    /** The system's start-up screen in the UI's colours; Android remembers it for the next start. */
+    fun applySplashTheme() {
+        if (Build.VERSION.SDK_INT < 31 || host.preview.isNotEmpty()) return
+        val s = host.prefs.loadSettings()
+        val m3 = s.optString("look") == "m3"
+        splashScreen.setSplashScreenTheme(
+            when (s.optString("mode")) {
+                "light" -> if (m3) R.style.Theme_Arkta_M3Light else R.style.Theme_Arkta_Light
+                "dark" -> if (m3) R.style.Theme_Arkta_M3Dark else R.style.Theme_Arkta_Dark
+                else -> if (m3) R.style.Theme_Arkta_M3 else R.style.Theme_Arkta
+            }
+        )
     }
 
     /**

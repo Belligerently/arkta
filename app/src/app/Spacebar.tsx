@@ -718,7 +718,8 @@ interface MsgCtx {
   editing: string | null;
   render: (t: string) => string;
   /** Message text with mentions highlighted (tap a person to see their profile). */
-  rich: (t: string) => any;
+  /** `size`: the text's size class when it isn't a message's own (a heading). */
+  rich: (t: string, size?: string) => any;
   /** Open a link; `masked` when its text hides where it goes, which is asked first. */
   onLink: (url: string, masked: boolean) => void;
   /** Whether a message mentions you (its group is highlighted). */
@@ -1086,19 +1087,18 @@ function Reactions({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
 }
 
 /** Text pieces as inline text: mentions get their own colour; tapping a person opens them. */
-function richNodes(parts: TextPart[], onUser?: (id: string) => void, emoji?: (id: string, name: string, key: number) => any): any {
+function richNodes(parts: TextPart[], onUser?: (id: string) => void, emoji?: (id: string, name: string, key: number) => any, size = ''): any {
   if (!parts.some((x) => x.kind)) return parts.map((x) => x.text).join('');
   return parts.map((x, i) =>
     x.kind === 'emoji' ? (
       emoji ? emoji(x.id!, x.text.slice(1, -1), i) : x.text
-    ) : x.kind && x.kind !== 'chan' ? (
-      <text key={i} className={`SbMentionTag`} bindtap={x.kind === 'user' && onUser ? () => onUser(x.id!) : undefined}>
-        {x.text}
-      </text>
-    ) : x.kind === 'chan' ? (
-      <text key={i} className="SbMentionTag SbMentionTag-chan">
-        {x.text}
-      </text>
+    ) : x.kind ? (
+      // A view in the line: Lynx draws a piece of text's own background with square corners.
+      <view key={i} className={`SbPill ${size} ${IS_MOBILE ? "" : "SbPill-desk"}`} bindtap={x.kind === 'user' && onUser ? () => onUser(x.id!) : undefined}>
+        <text className={`SbPillText ${size}`} text-maxline="1">
+          {x.text}
+        </text>
+      </view>
     ) : (
       x.text
     )
@@ -1119,10 +1119,10 @@ function Spoiler({ plain, children }: { plain: string; children: any }) {
 }
 
 /** Inline markdown as nested text; plain runs go through `leaf` (mentions, emoji). */
-function inlineNodes(kids: Inline[], ctx: MsgCtx, k = ''): any[] {
+function inlineNodes(kids: Inline[], ctx: MsgCtx, k = '', size?: string): any[] {
   return kids.map((n, i) => {
     const key = `${k}${i}`;
-    if (n.t === 'text') return ctx.rich(n.text);
+    if (n.t === 'text') return ctx.rich(n.text, size);
     if (n.t === 'code')
       return (
         <text key={key} className="SbCode" style={MONO}>
@@ -1134,19 +1134,19 @@ function inlineNodes(kids: Inline[], ctx: MsgCtx, k = ''): any[] {
       const masked = shown.trim().replace(/\/$/, '') !== n.url.replace(/\/$/, '');
       return (
         <text key={key} className="SbLink" bindtap={() => ctx.onLink(n.url, masked)}>
-          {inlineNodes(n.kids, ctx, `${key}.`)}
+          {inlineNodes(n.kids, ctx, `${key}.`, size)}
         </text>
       );
     }
     if (n.t === 'spoiler')
       return (
         <Spoiler key={key} plain={ctx.render(inlinePlain(n.kids))}>
-          {inlineNodes(n.kids, ctx, `${key}.`)}
+          {inlineNodes(n.kids, ctx, `${key}.`, size)}
         </Spoiler>
       );
     return (
       <text key={key} className={`SbMd-${n.t}`}>
-        {inlineNodes(n.kids, ctx, `${key}.`)}
+        {inlineNodes(n.kids, ctx, `${key}.`, size)}
       </text>
     );
   });
@@ -1173,8 +1173,8 @@ function MdBlocks({ blocks, ctx, cls }: { blocks: Block[]; ctx: MsgCtx; cls: str
     <>
       {blocks.map((b, i) => {
         if (b.t === 'p') return <text key={i} className={cls}>{inlineNodes(b.kids, ctx)}</text>;
-        if (b.t === 'h') return <text key={i} className={`${cls} SbH SbH${b.level}`}>{inlineNodes(b.kids, ctx)}</text>;
-        if (b.t === 'sub') return <text key={i} className={`${cls} SbSub`}>{inlineNodes(b.kids, ctx)}</text>;
+        if (b.t === 'h') return <text key={i} className={`${cls} SbH SbH${b.level}`}>{inlineNodes(b.kids, ctx, '', `SbPill-h${b.level}`)}</text>;
+        if (b.t === 'sub') return <text key={i} className={`${cls} SbSub`}>{inlineNodes(b.kids, ctx, '', 'SbPill-sub')}</text>;
         if (b.t === 'code')
           return (
             <view key={i} className="SbCodeBlock">
@@ -1689,7 +1689,7 @@ function SbConvo({
   const items = useMemo(() => sbTimeline(win.start ? msgs.slice(win.start) : msgs, Date.now(), ch?.newAfter ?? null, ping), [msgs, win.start, ch?.newAfter, s.me?.id, myRoles]);
   const authors = useMemo(() => msgs.map((m) => m.author), [msgs]);
   const render = (t: string) => readable(t, s, authors);
-  const rich = (t: string) => richNodes(readableParts(t, s, authors, guild?.id), onProfile, (eid, name, key) => <InlineEmoji key={key} s={s} media={(k, url) => command({ type: 'sb_media', key: k, url })} id={eid} name={name} />);
+  const rich = (t: string, size?: string) => richNodes(readableParts(t, s, authors, guild?.id), onProfile, (eid, name, key) => <InlineEmoji key={key} s={s} media={(k, url) => command({ type: 'sb_media', key: k, url })} id={eid} name={name} />, size);
   const onLink = (url: string, masked: boolean) => (masked ? onAskLink(url) : openUrl(url));
   const dm = info.kind === 1 || info.kind === 3;
   const thread = isThread(info.kind);
@@ -1858,7 +1858,11 @@ function SbConvo({
     };
 
   // Mark the channel read on the instance (so other devices agree) a moment after new messages show.
-  const newestId = useMemo(() => msgs.reduce<string | null>((a, m) => (m.id && (!a || idCmp(m.id, a) > 0) ? m.id : a), null), [msgs]);
+  // Up to the channel's own last message, too: when that one was deleted, the instance still counts from it.
+  const newestId = useMemo(() => {
+    if (!ch?.loaded || ch.error) return null;
+    return ackTarget(s, id, self ?? dmChan);
+  }, [msgs, ch?.loaded, ch?.error, id]);
   const behind = !!newestId && (!ch?.lastRead || idCmp(newestId, ch.lastRead) > 0);
   useEffect(() => {
     if (standby || !behind || !newestId || s.hidden || ch?.jumped || s.conn !== 'online') return;
@@ -2309,7 +2313,7 @@ function SbConvo({
         <view
           key={shownPanel.current ?? ''}
           className={`SbPanel ${shownPanel.current === 'plus' ? 'SbPanel-left' : ''} ${mo(panelP.state === 'exit' ? 'exit-panel' : 'enter-panel')}`}
-          style={{ bottom: `${footH + 22}px`, maxHeight: `${Math.max(120, viewH - 8)}px` }}
+          style={{ bottom: `${footH}px`, maxHeight: `${Math.max(120, viewH + 10)}px` }}
         >
           {shownPanel.current === 'plus' ? (
             <view className="SbPlus">

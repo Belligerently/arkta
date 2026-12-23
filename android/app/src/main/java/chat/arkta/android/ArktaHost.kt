@@ -483,7 +483,10 @@ class ArktaHost(private val app: Context) {
                     }
                 }
             }
-            "app:saveSettings" -> reply(Json.reply(prefs.saveSettings(args)))
+            "app:saveSettings" -> {
+                reply(Json.reply(prefs.saveSettings(args)))
+                main.post { activity?.applySplashTheme() }
+            }
             "app:saveCollapsed" -> reply(Json.reply(prefs.saveCollapsed(args)))
             "app:saveAccount" -> reply(Json.reply(prefs.saveAccount(args)))
             "app:saveSbAccount" -> reply(Json.reply(prefs.saveSbAccount(args)))

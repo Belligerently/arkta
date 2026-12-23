@@ -273,9 +273,9 @@ export function Backdrop({ layer }: { layer?: string }) {
 }
 
 /** Holds a centred sheet over the backdrop. A tap outside the sheet closes it. */
-export function Scrim({ exiting, onClose, children }: { exiting: boolean; onClose: () => void; children: any }) {
+export function Scrim({ exiting, onClose, children, full }: { exiting: boolean; onClose: () => void; children: any; /** It fills the screen: dimming what's behind would only flash dark as it fades in and out. */ full?: boolean }) {
   const layer = useContext(ScrimLayer);
-  const id = useScrimOn(layer, !exiting);
+  const id = useScrimOn(layer, !exiting && !full);
   const mine = useScrims().filter((x) => x.layer === layer);
   const over = mine.findIndex((x) => x.id === id) > 0;
   const own = usePresence(over);

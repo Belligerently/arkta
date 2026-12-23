@@ -290,7 +290,7 @@ export function SettingsSheet({
   const hits = findSettings(query);
 
   return (
-    <Scrim exiting={exiting} onClose={onClose}>
+    <Scrim exiting={exiting} onClose={onClose} full={compact}>
       <view className={`Settings ${compact ? 'Settings-full' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
         {compact && !navShown ? null : (
         <view className={`SetNav ${compact ? 'SetNav-full' : ''}`}>

@@ -8,7 +8,7 @@
 
 import { app, clipboard, dialog, LynxWindow, lynxBridge, Notification, shell } from '@lynx-js/lynxtron';
 import { LYNX_BUNDLE_PATH } from './vendorPaths';
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs';
 import os from 'os';
@@ -166,11 +166,29 @@ const DARK_QUERY: [string, string[], (out: string) => boolean] =
     : process.platform === 'darwin'
       ? ['defaults', ['read', '-g', 'AppleInterfaceStyle'], (o) => o.trim() === 'Dark']
       : ['gsettings', ['get', 'org.gnome.desktop.interface', 'color-scheme'], (o) => o.includes('prefer-dark')];
+// Read once before the window opens, so its first frame is already right.
+function readAppearanceNow() {
+  try {
+    const out = execFileSync(DARK_QUERY[0], DARK_QUERY[1], { windowsHide: true, timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] });
+    appearance = DARK_QUERY[2](String(out)) ? 'dark' : 'light';
+  } catch {
+    appearance = 'light'; // `defaults` fails when the setting is absent, which means light.
+  }
+}
+// The window's own colour, seen until the UI has drawn: the same as CHROME in app/src/app/App.tsx.
+const WINDOW_COLORS: Record<string, string> = { light: '#ebe8e2', dark: '#121110', 'm3-light': '#eaeef2', 'm3-dark': '#1d2023' };
+function windowColor(): string {
+  const s = loadSettings();
+  const flags = (PREVIEW || '').split(',');
+  const picked = s.mode === 'light' || s.mode === 'dark' ? s.mode : flags.includes('dark') ? 'dark' : flags.includes('light') ? 'light' : appearance;
+  return WINDOW_COLORS[(s.look === 'm3' || flags.includes('m3') ? 'm3-' : '') + picked]!;
+}
 function readAppearance(cb?: () => void) {
   execFile(DARK_QUERY[0], DARK_QUERY[1], { windowsHide: true }, (err, out) => {
     const next = !err && DARK_QUERY[2](String(out)) ? 'dark' : 'light';
     if (next !== appearance) {
       appearance = next;
+      win?.setBackgroundColor(windowColor());
       win?.sendGlobalEvent('app:appearance', { appearance });
     }
     cb?.();
@@ -421,7 +439,9 @@ function sendToBackend(cmd: Record<string, unknown>): boolean {
 }
 
 app.whenReady().then(() => {
+  readAppearanceNow();
   win = new LynxWindow({
+    backgroundColor: windowColor(),
     width: 1180,
     height: 760,
     minWidth: 760,
@@ -446,7 +466,11 @@ app.whenReady().then(() => {
   // Lets a freshly loaded UI catch up with the current connection state.
   lynxBridge.handle('xmpp:snapshot', () => ({ os: process.platform, backend: !!child, state: lastState, appearance, preview: PREVIEW, settings: loadSettings(), account: loadAccount(), sbState: lastSbState, sbAccount: loadSbAccount(), collapsed: loadCollapsed() }));
 
-  lynxBridge.handle('app:saveSettings', (_event, args) => ({ ok: saveSettings(args) }));
+  lynxBridge.handle('app:saveSettings', (_event, args) => {
+    const ok = saveSettings(args);
+    win?.setBackgroundColor(windowColor());
+    return { ok };
+  });
   lynxBridge.handle('app:saveCollapsed', (_event, args) => ({ ok: saveCollapsed(args) }));
 
   // Desktop notifications (only while the window isn't focused) and the dock badge.

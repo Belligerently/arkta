@@ -2,4 +2,10 @@
 <resources>
     <!-- The UI chrome colour (app/src/app/App.css .light / .dark), so there is no white flash. -->
     <color name="window_bg">#EBE8E2</color>
+    <color name="window_bg_m3">#EAEEF2</color>
+    <!-- The same for people who picked light or dark themselves (Settings › Appearance). -->
+    <color name="window_light">#EBE8E2</color>
+    <color name="window_dark">#121110</color>
+    <color name="window_m3_light">#EAEEF2</color>
+    <color name="window_m3_dark">#1D2023</color>
 </resources>
