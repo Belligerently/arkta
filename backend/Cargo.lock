@@ -5188,6 +5188,7 @@ dependencies = [
  "keyring",
  "libsignal-protocol",
  "neteq",
+ "png",
  "qrcode",
  "rand 0.9.5",
  "reqwest",

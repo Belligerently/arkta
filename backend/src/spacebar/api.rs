@@ -417,7 +417,7 @@ pub fn content_type_for(name: &str) -> &'static str {
 }
 
 fn is_hash(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    !s.is_empty() && s.len() <= 80 && !s.starts_with('.') && !s.contains("..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 pub enum LoginResult {
@@ -736,15 +736,19 @@ impl Rest {
     }
 }
 
-/// A picture's bytes, up to `cap`. A GIF that is longer, or that stops arriving part-way, is
-/// cut off instead of refused: its first frame is at the front, and that is enough to show it.
+/// More of a moving picture than this isn't fetched: only its first frame is shown.
+const MOVING_CAP: usize = 8 * 1024 * 1024;
+
+/// A picture's bytes, up to `cap`. A moving one that is longer than `MOVING_CAP` or `cap`, or that
+/// stops arriving part-way, is cut off instead of refused: its first frame is at the front, and
+/// that is enough to show it.
 async fn picture_body(resp: Result<reqwest::Response, &'static str>, cap: usize) -> Result<Vec<u8>, &'static str> {
     let mut resp = resp?;
     if !resp.status().is_success() {
         return Err(if resp.status().is_server_error() || resp.status().as_u16() == 429 { "server trouble" } else { "not there" });
     }
     let long = resp.content_length().is_some_and(|n| n as usize > cap);
-    let gif = |b: &[u8]| b.starts_with(b"GIF8");
+    let moves = crate::avatar::moves;
     let mut out: Vec<u8> = Vec::new();
     loop {
         match resp.chunk().await {
@@ -752,15 +756,16 @@ async fn picture_body(resp: Result<reqwest::Response, &'static str>, cap: usize)
                 let room = cap - out.len();
                 let over = chunk.len() > room;
                 out.extend_from_slice(&chunk[..chunk.len().min(room)]);
-                if (over || long) && out.len() >= 4 && !gif(&out) {
+                // (Whether it moves is said near the front.)
+                if (over || long && out.len() >= 64 * 1024) && !moves(&out) {
                     return Err("too large");
                 }
-                if over {
+                if over || out.len() >= MOVING_CAP && moves(&out) {
                     return Ok(out);
                 }
             }
             Ok(None) => return Ok(out),
-            Err(_) if gif(&out) && out.len() > 64 * 1024 => return Ok(out),
+            Err(_) if out.len() > 64 * 1024 && moves(&out) => return Ok(out),
             Err(_) => return Err("cut short"),
         }
     }
@@ -1845,8 +1850,10 @@ mod tests {
     fn channel_icon_is_a_hash() {
         let c = channel_from(&json!({"id": "8", "type": 0, "icon": "abc123"}), Some("1")).unwrap();
         assert_eq!(c.icon.as_deref(), Some("abc123"));
-        let c = channel_from(&json!({"id": "8", "type": 0, "icon": "https://x/y.png"}), Some("1")).unwrap();
-        assert_eq!(c.icon, None);
+        for (icon, ok) in [("a_9f-1.png", true), ("https://x/y.png", false), ("../../users", false), (".hidden", false), ("a..b", false)] {
+            let c = channel_from(&json!({"id": "8", "type": 0, "icon": icon}), Some("1")).unwrap();
+            assert_eq!(c.icon.is_some(), ok, "{icon}");
+        }
     }
 
     #[test]

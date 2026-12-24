@@ -4,8 +4,8 @@
 // Settings > Open source licences: every library in this build, with its licence text. The list and
 // the texts are in the backend (backend/src/notices.rs), which sends them when asked.
 
-import { useEffect, useMemo, useState } from '@lynx-js/react';
-import { Btn, Field, Icon, Spinner, mo, useBackClose, useHover, usePalette } from './ui';
+import { useEffect, useMemo, useRef, useState } from '@lynx-js/react';
+import { PAGE_OUT, isCompact, usePresence, Btn, Field, Icon, Spinner, mo, useBackClose, useHover, usePalette } from './ui';
 import { openUrl, sendCommand, subscribe, type LicenseGroup, type LicenseLib } from './xmpp';
 
 /** Rows drawn at a time; more come as you scroll. */
@@ -54,13 +54,13 @@ function Row({ lib, onTap }: { lib: LicenseLib; onTap: () => void }) {
 }
 
 /** One library: where it comes from and its licence texts, over the list so the list keeps its place. */
-function LicensePage({ lib: open, texts, onBack }: { lib: LicenseLib; texts: Record<number, string[]>; onBack: () => void }) {
+function LicensePage({ lib: open, leaving, texts, onBack }: { lib: LicenseLib; leaving: boolean; texts: Record<number, string[]>; onBack: () => void }) {
   const [shown, setShown] = useState(PAGE);
   const ready = open[4].every((id) => texts[id]);
   // One list of paragraphs, with a rule between texts.
   const lines = ready ? open[4].flatMap((id, i) => (i ? [null, ...texts[id]] : texts[id])) : [];
   return (
-    <scroll-view key={open[0] + open[1]} className={`LicPage ${mo('enter-tab-right')}`} scroll-orientation="vertical" lower-threshold={400} bindscrolltolower={() => lines.length > shown && setShown(shown + PAGE)}>
+    <scroll-view key={open[0] + open[1]} className={`LicPage ${mo(isCompact() ? (leaving ? 'exit-page' : 'enter-page') : leaving ? 'exit-fade' : 'enter-tab-right')}`} scroll-orientation="vertical" lower-threshold={400} bindscrolltolower={() => lines.length > shown && setShown(shown + PAGE)}>
       <view className="SetPage">
         <view className="LicBack" bindtap={onBack} accessibility-element accessibility-label="All libraries">
           <BackIcon />
@@ -110,6 +110,10 @@ export function Licenses() {
   );
   useEffect(() => void sendCommand({ type: 'get_licenses' }), []);
   useBackClose(!!open, () => setOpen(null));
+  // The text stays until its page has left.
+  const last = useRef(open);
+  if (open) last.current = open;
+  const openP = usePresence(!!open, isCompact() ? PAGE_OUT : undefined);
   const show = (l: LicenseLib) => {
     setOpen(l);
     for (const id of l[4]) if (!texts[id]) void sendCommand({ type: 'get_license_text', id });
@@ -119,7 +123,7 @@ export function Licenses() {
 
   let left = shown;
   return (
-    <view className="LicAll">
+    <view className={`LicAll ${isCompact() ? '' : mo('enter-swap')}`}>
     <scroll-view className="SetScroll" scroll-orientation="vertical" lower-threshold={400} bindscrolltolower={() => left <= 0 && setShown(shown + PAGE)}>
       <view className="SetPage">
         <text className="LicHint">{groups ? `Arkta is made with ${count} open source libraries. Tap one to read its licence.` : 'Arkta is made with open source libraries.'}</text>
@@ -145,7 +149,7 @@ export function Licenses() {
         {groups && !found.length ? <text className="LicHint">No library matches.</text> : null}
       </view>
     </scroll-view>
-    {open ? <LicensePage lib={open} texts={texts} onBack={() => setOpen(null)} /> : null}
+    {openP.mounted && last.current ? <LicensePage lib={last.current} leaving={openP.state === 'exit'} texts={texts} onBack={() => setOpen(null)} /> : null}
     </view>
   );
 }

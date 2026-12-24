@@ -300,7 +300,7 @@ impl Ctx {
                     return self.reject("sb_friend", "Enter their username.");
                 }
                 if discriminator.is_empty() || discriminator.len() > 4 || !discriminator.bytes().all(|b| b.is_ascii_digit()) {
-                    return self.reject("sb_friend", "Spacebar needs the four digits after the # too, like name#1234.");
+                    return self.reject("sb_friend", "Add the four digits after the # too, like name#1234.");
                 }
                 self.task("sb_friend", move |ctx| async move {
                     ctx.rest

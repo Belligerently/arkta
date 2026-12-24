@@ -69,6 +69,9 @@ class MainActivity : ComponentActivity() {
         builder.addBehaviors(ArktaApp.xelementBehaviors())
         val view = builder.build(this)
         lynxView = view
+        // With a keyboard attached Android would shade the whole page as "focused" after a key press.
+        view.defaultFocusHighlightEnabled = false
+        window.decorView.defaultFocusHighlightEnabled = false
         setContentView(view)
         ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())

@@ -138,7 +138,7 @@ export function FriendsPage({
     const t = parseTag(tag.current);
     if (!t) {
       setSent('');
-      return setErr(`Type their name and number, like ${mine.includes('#') ? mine : 'name#1234'}. Spacebar needs both.`);
+      return setErr(`Type their name and number, like ${mine.includes('#') ? mine : 'name#1234'}. Both are needed.`);
     }
     setErr('');
     setSent(`${t.username}#${t.discriminator}`);

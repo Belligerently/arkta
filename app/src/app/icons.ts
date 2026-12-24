@@ -34,6 +34,7 @@ const P: Record<string, string> = {
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   alert: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5"/><path d="M12 16.2v.3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8.5-8.5"/><path d="M16.5 6.5l2.5 2.5"/>',
+  music: '<path d="M9 17.5V6.4l10-2.3v11.2"/><circle cx="6.6" cy="17.5" r="2.4"/><circle cx="16.6" cy="15.3" r="2.4"/>',
   at: '<circle cx="12" cy="12" r="3.8"/><path d="M15.8 8.5v4.8a2.4 2.4 0 0 0 4.7.6 8.5 8.5 0 1 0-3.4 5.3"/>',
   door: '<path d="M14 3.5H6.5v17H14"/><path d="M14 3.5l5 1.5v14l-5 1.5z"/><path d="M11 12h.5"/>',
   wifiOff: '<path d="M3 3l18 18"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.5a10 10 0 0 1 4.2-2.4"/><path d="M14.8 10.1A10 10 0 0 1 19 12.5"/><circle cx="12" cy="20" r="0.3"/>',

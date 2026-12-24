@@ -4,7 +4,9 @@
 import { useEffect, useRef, useState } from '@lynx-js/react';
 import { Scrim, Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, Tabs, mo, useHover, usePalette, VAULT_SHORT } from './ui';
 import type { IconName } from './icons';
-import type { AddressInfo, ConnState, DirectoryItem, MyShow } from './xmpp';
+import { SIDE_NAME } from './accounts';
+import { SIDE_ICON, otherSides } from './Sides';
+import type { AddressInfo, ConnState, DirectoryItem, MyShow, Platform } from './xmpp';
 import { normalizeAddress, type Notice } from './model';
 
 let reqSeq = 0;
@@ -370,8 +372,8 @@ export function AccountMenu({
   show?: MyShow;
   status?: string | null;
   onPresence?: (show: MyShow, status: string | null) => void;
-  /** Show the Spacebar screens instead. */
-  onSwitch: () => void;
+  /** Show another platform's screens instead. */
+  onSwitch: (p: Platform) => void;
   onSettings: () => void;
   onPhoto: () => void;
   onOffline: () => void;
@@ -438,7 +440,9 @@ export function AccountMenu({
           <MenuItem icon="wifiOff" label="Go offline" onTap={onOffline} />
         )}
         <MenuItem icon="settings" label="Settings…" onTap={onSettings} />
-        <MenuItem icon="hash" label="Switch to Spacebar" onTap={onSwitch} />
+        {otherSides('xmpp').map((x) => (
+          <MenuItem key={x} icon={SIDE_ICON[x]} label={`Switch to ${SIDE_NAME[x]}`} onTap={() => onSwitch(x)} />
+        ))}
         <view className="MenuSep" />
         <MenuItem icon="logout" label="Sign out" danger onTap={onSignOut} />
       </view>
@@ -496,11 +500,11 @@ const TITLES: Record<string, string> = {
   sb_forbidden: 'Not allowed here',
   sb_rate_limited: 'Slow down',
   sb_network: 'Network problem',
-  sb_auth: 'Signed out of Spacebar',
+  sb_auth: 'Signed out',
   get sb_keychain() {
     return VAULT_SHORT;
   },
-  sb_not_connected: 'Not signed in to Spacebar',
+  sb_not_connected: 'Not signed in',
   sb_not_found: 'Not found',
   sb_remote: 'Instance reported an error',
   sb_protocol: 'Protocol error',

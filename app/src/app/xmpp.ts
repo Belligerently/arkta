@@ -136,7 +136,8 @@ export interface DirectoryItem {
 }
 
 // ---- Spacebar (Discord-compatible) ----
-export type Platform = 'xmpp' | 'spacebar';
+/** The sides of the app. Harmony uses the Spacebar code with its own sign-in and accounts (accounts.ts). */
+export type Platform = 'xmpp' | 'spacebar' | 'harmony';
 
 export interface SbUser {
   id: string;

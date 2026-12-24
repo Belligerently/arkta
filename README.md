@@ -2,8 +2,8 @@
 
 # Arkta
 
-A chat app for **XMPP** and **Spacebar** (the open-source, Discord-compatible chat server), on
-macOS and Android. The interface is drawn by [Lynx](https://lynxjs.org); everything else is
+A chat app for **XMPP**, **Spacebar** (the open-source, Discord-compatible chat server) and
+**Harmony**, on macOS and Android. The interface is drawn by [Lynx](https://lynxjs.org); everything else is
 a Rust program beside it. No Electron, no web view.
 
 **Arkta is an experimental alpha.** Things break, and much of it hasn't been tried on real

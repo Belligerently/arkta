@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from '@lynx-js/react';
 import { Avatar, Btn, Icon, IconBtn, IS_MOBILE, isTouch, mo, usePalette, usePresence } from './ui';
 import { SheetFrame } from './SbSheets';
+import { sideName } from './accounts';
 import { AudioPicks, CallStrip, CallTime, voiceCtl, type AudioChoice } from './SbVoice';
 import { displayName, X_CALL_LABEL, type Action, type State } from './model';
 import { dmAvatar, dmTitle, tapDeafen, tapMic, troubleText, userName, waitingFor, type SbAction, type SbState } from './sbmodel';
@@ -38,7 +39,7 @@ export function incoming(s: State, sb: SbState): Incoming | null {
     const who = sb.users[sb.ring.userId];
     const a = dmAvatar(sb, c);
     const group = c.recipients.length > 1;
-    return { platform: 'spacebar', target: c.id, name: dmTitle(c), avatarId: a.id, src: a.src, note: group && who ? `${userName(who)} started a call` : 'Spacebar call' };
+    return { platform: 'spacebar', target: c.id, name: dmTitle(c), avatarId: a.id, src: a.src, note: group && who ? `${userName(who)} started a call` : `${sideName(sb.instance)} call` };
   }
   return null;
 }

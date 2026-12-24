@@ -6,8 +6,9 @@
 // backend for that one change and isn't kept.
 
 import { useEffect, useRef, useState } from '@lynx-js/react';
-import { Avatar, Btn, DEVICE, Field, Icon, Spinner, VAULT, VAULT_SHORT, mo, usePalette } from './ui';
+import { Avatar, Btn, DEVICE, Field, Icon, IconBtn, Spinner, VAULT, VAULT_SHORT, mo, usePalette } from './ui';
 import type { IconName } from './icons';
+import { sideOf } from './accounts';
 import { useAnswer } from './SbExtras';
 import { copyText, type Command, type SavedSbAccount } from './xmpp';
 import { userName, userTag, type SbAction, type SbState } from './sbmodel';
@@ -285,7 +286,7 @@ export function SbAccountPage({ s, command, act, saved, onForget, onSignOut, onU
             <text className="AccAction AccAction-now">In use</text>
           </view>
         </view>
-        {(saved?.others ?? []).map((o) => (
+        {(saved?.others ?? []).filter((o) => sideOf(o.instance) === sideOf(s.instance)).map((o) => (
           <OtherRow key={`${o.instance} ${o.login}`} a={o} at={accountPlace(o)} onUse={() => onUse(o)} onRemove={() => onRemove(o)} />
         ))}
         <Row icon="plus" label="Add an account" onTap={onAdd} />
@@ -371,16 +372,31 @@ function KeyRow({ name, onRemove }: { name: string; onRemove: () => void }) {
 }
 
 function OtherRow({ a, at, onUse, onRemove }: { a: Omit<SavedSbAccount, 'others'>; at: string; onUse: () => void; onRemove: () => void }) {
-  const [open, setOpen] = useState(false);
+  const p = usePalette();
+  const [sure, setSure] = useState(false);
   return (
-    <Row icon="user" label={a.name ?? a.login} value={at} action={open ? 'Cancel' : 'Switch'} onTap={() => setOpen((v) => !v)}>
-      {open ? (
-        <view className="Inline AccInline">
-          <Btn label="Switch to it" onTap={onUse} />
-          <view className="FootGap" />
-          <Btn label={`Remove from ${DEVICE}`} kind="danger" onTap={onRemove} />
+    <view className="AccRow">
+      <view className="AccRowTop" bindtap={onUse} accessibility-element accessibility-label={`Switch to ${a.name ?? a.login}, ${at}`}>
+        <Icon name="user" color={p.text2} size={16} />
+        <view className="AccCopy">
+          <text className="AccLabel">{a.name ?? a.login}</text>
+          <text className="AccValue">{at}</text>
+        </view>
+        <view className="AccSwitch">
+          <text className="AccAction">Switch</text>
+          <view catchtap={() => {}}>
+            <IconBtn icon={sure ? 'x' : 'trash'} title={sure ? 'Cancel' : `Remove from ${DEVICE}`} onTap={() => setSure((v) => !v)} />
+          </view>
+        </view>
+      </view>
+      {sure ? (
+        <view className={`AccForm ${mo('enter-rise')}`}>
+          <text className="SetHint">Removes its saved sign-in from {DEVICE}. You need its password to add it again.</text>
+          <view className="SetRow">
+            <Btn label="Remove" kind="danger" onTap={onRemove} />
+          </view>
         </view>
       ) : null}
-    </Row>
+    </view>
   );
 }

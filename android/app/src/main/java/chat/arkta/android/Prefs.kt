@@ -31,7 +31,7 @@ class Prefs(private val dir: File, private val preview: () -> Boolean) {
             "notify" to listOf("off", "names", "text"),
             "history" to listOf("keep", "off"),
             // Which platform's screens are showing (both can be signed in).
-            "platform" to listOf("xmpp", "spacebar"),
+            "platform" to listOf("xmpp", "spacebar", "harmony"),
             "previews" to listOf("any", "instance"),
             "updates" to listOf("auto", "manual"),
             "cache" to listOf("keep", "off"),

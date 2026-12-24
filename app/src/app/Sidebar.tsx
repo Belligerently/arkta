@@ -3,7 +3,8 @@
 
 import { steady } from './steady';
 import { Avatar, Collapse, Field, Icon, IconBtn, Spinner, mo, useHover, usePalette, DragBar } from './ui';
-import type { ConnState } from './xmpp';
+import { SideButton, type SideLink } from './Sides';
+import type { ConnState, Platform } from './xmpp';
 import type { ContactRequest, Invite, Row } from './model';
 
 const SHOW_LABEL: Record<string, string> = { online: 'Online', away: 'Away', xa: 'Away for a while', dnd: 'Do not disturb' };
@@ -246,7 +247,7 @@ function SidebarView({
   onAccount,
   accountOpen,
   onSwitch,
-  switchUnread,
+  side,
   callBar,
 }: {
   /** The call you're in, above your account. */
@@ -277,14 +278,13 @@ function SidebarView({
   myStatus?: string | null;
   onAccount: () => void;
   accountOpen: boolean;
-  /** Switch to the Spacebar screens (the mirror of the rail's XMPP button there). */
-  onSwitch: () => void;
-  /** Mentions and DMs waiting on Spacebar. */
-  switchUnread: number;
+  /** Switch to the screens of Spacebar or Harmony (the mirror of the rail's XMPP button there). */
+  onSwitch: (p: Platform) => void;
+  /** Which of the two the button goes to. */
+  side: SideLink;
 }) {
   const p = usePalette();
   const acct = useHover();
-  const sw = useHover();
   const dot = conn !== 'online' ? (conn === 'disconnected' ? p.text3 : p.away) : myShow === 'dnd' ? p.danger : myShow === 'online' ? p.ok : p.away;
   const stateText = conn === 'online' ? myStatus || SHOW_LABEL[myShow] || 'Online' : STATE_LABEL[conn];
   const searching = query.trim().length > 0;
@@ -339,17 +339,7 @@ function SidebarView({
       </scroll-view>
       {callBar ?? null}
       <view className="SideFoot">
-      <view
-        {...sw.bind}
-        className={`RailSwitch SideSwitch ${sw.hover ? 'RailSwitch-hover' : ''} ${sw.pressed ? 'Pressed-icon' : ''}`}
-        bindtap={onSwitch}
-        accessibility-element
-        accessibility-label={switchUnread ? 'Switch to Spacebar, new mentions' : 'Switch to Spacebar'}
-      >
-        <Icon name="hash" color={sw.hover ? p.text : p.text2} size={15} />
-        <text className="RailSwitchText">SPACEBAR</text>
-        {switchUnread ? <view className={`SideSwitchDot ${mo('enter-badge')}`} /> : null}
-      </view>
+      <SideButton to={side} className="SideSwitch" onGo={onSwitch} />
       <view
         {...acct.bind}
         className={`Account SideFootAccount ${acct.hover || accountOpen ? 'Account-hover' : ''} ${acct.pressed ? 'Pressed-row' : ''}`}

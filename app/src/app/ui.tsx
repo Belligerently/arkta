@@ -128,6 +128,8 @@ export const usePalette = (): Palette => useContext(ThemeCtx);
  *   slow  340 ms  panels
  */
 export const MOTION = { fast: 140, base: 280, slow: 340 };
+/** How long a phone's page takes to slide away (`exit-page`). */
+export const PAGE_OUT = 200;
 
 /** Running on a phone (the Android or iOS Lynx host), not Lynxtron on a desktop. */
 export const IS_MOBILE = typeof SystemInfo !== 'undefined' && (SystemInfo.platform === 'Android' || SystemInfo.platform === 'iOS');
@@ -910,7 +912,7 @@ export function Btn({
       bindtap={off ? undefined : onTap}
     >
       {busy ? <Spinner size={12} color={fg} /> : icon ? <Icon name={icon} color={fg} size={14} /> : null}
-      <text className={`BtnText ${icon || busy ? 'BtnText-icon' : ''}`} style={{ color: fg }}>
+      <text className={`BtnText L1 ${icon || busy ? 'BtnText-icon' : ''}`} text-maxline="1" style={{ color: fg }}>
         {label}
       </text>
     </view>
@@ -1161,7 +1163,7 @@ export function Tabs<T extends string>({
   className,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; /** A small mark: something is there already. */ dot?: boolean }[];
   onChange: (v: T) => void;
   /** Extra class for the strip (e.g. a fixed width). */
   className?: string;
@@ -1186,6 +1188,7 @@ export function Tabs<T extends string>({
           }}
         >
           <text className={`TabText L1 ${value === o.value ? 'TabText-on' : ''}`} text-maxline="1">{o.label}</text>
+          {o.dot ? <view className="TabDot" /> : null}
         </view>
       ))}
     </view>

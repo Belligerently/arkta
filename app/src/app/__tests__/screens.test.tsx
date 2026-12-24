@@ -69,7 +69,7 @@ describe('screens stay up to date', () => {
   const Sb = ({ s }: { s: SbState }) => (
     <SbShell
       s={s} width={1180} audio={{ input: '', output: '', volumes: {} } as any} onAudio={none} onVolume={none} endOther={none} otherBar={() => null} preview="" menu={false} menuExiting={false}
-      act={none} command={none} onView={none} onOpen={none} onSend={none} onOlder={none} onMenu={none} onCloseMenu={none} onSettings={none} onSwitch={none} xmppUnread={0} onSignOut={none}
+      act={none} command={none} onView={none} onOpen={none} onSend={none} onOlder={none} onMenu={none} onCloseMenu={none} onSettings={none} onSwitch={none} sides={[{ id: 'xmpp', unread: false }]} onSignOut={none}
       onE2eeInfo={none} onDismiss={none} onUpdate={none} collapsed={[]} onToggleCollapsed={none}
     />
   );
@@ -129,7 +129,7 @@ describe('screens stay up to date', () => {
         <Sidebar
           width={240} rooms={buildRows(s, 'room', '')} people={buildRows(s, 'dm', '')} invites={s.invites} requests={s.requests} onAnswerRequest={none} collapsed={[]} onToggleCollapsed={none}
           active={id} avatars={s.avatars} query="" onSearch={none} onOpen={none} onNewMessage={none} onJoinRoom={none} onInviteJoin={none} onInviteDismiss={none} me="mara@arkta.example" conn={s.conn}
-          myShow={s.myShow} myStatus={s.myStatus} onAccount={none} accountOpen={false} onSwitch={none} switchUnread={0} callBar={null}
+          myShow={s.myShow} myStatus={s.myStatus} onAccount={none} accountOpen={false} onSwitch={none} side={{ id: 'spacebar', unread: false }} callBar={null}
         />
         <Conversation
           {...({

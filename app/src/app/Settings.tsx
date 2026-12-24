@@ -3,9 +3,9 @@
 
 import { AudioPicks, type AudioChoice } from './SbVoice';
 import type { SbState } from './sbmodel';
-import { useEffect, useState, type ReactNode } from '@lynx-js/react';
+import { useEffect, useRef, useState, type ReactNode } from '@lynx-js/react';
 import type { IconName } from './icons';
-import { Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, Tick, mo, themeKey, useHover, usePalette, type Look, type Mode, type Palette, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
+import { PAGE_OUT, useBackClose, usePresence, Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, Tick, mo, themeKey, useHover, usePalette, type Look, type Mode, type Palette, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
 import { hideKeyboard } from './gestures';
 import { SbAccountPage, type SbAccountProps } from './SbAccount';
 import { Licenses } from './Licenses';
@@ -34,7 +34,7 @@ const INDEX: { label: string; words: string; page: SettingsPage }[] = [
   { label: 'Motion', words: 'animation reduced accessibility', page: 'appearance' },
   { label: 'Notifications', words: 'alerts sound mute pings', page: 'appearance' },
   { label: 'XMPP history', words: 'messages saved delete keep storage', page: 'appearance' },
-  { label: 'Spacebar on this device', words: 'cache storage offline clear space keep', page: 'appearance' },
+  { label: 'Servers and messages kept here', words: 'spacebar harmony cache storage offline clear space keep', page: 'appearance' },
   { label: 'XMPP picture', words: 'avatar photo profile pfp', page: 'account' },
   { label: 'Saved password', words: 'forget keychain remember xmpp', page: 'account' },
   { label: 'Username and tag', words: 'name discriminator rename spacebar', page: 'account' },
@@ -258,6 +258,7 @@ export function SettingsSheet({
   passwordSaved,
   onForgetPassword,
   sb,
+  sbName,
   xmppSignedIn,
   onClearHistory,
   cacheBytes,
@@ -294,12 +295,14 @@ export function SettingsSheet({
   onForgetPassword: () => void;
   /** The Spacebar session, when signed in. */
   sb: SbAccountProps | null;
+  /** What the Spacebar side is called now: "Spacebar" or "Harmony". */
+  sbName: string;
   /** What is kept of Spacebar here, in bytes (null: not known yet), and deleting it. */
   cacheBytes: number | null;
   onCache: (clear: boolean) => void;
   xmppSignedIn: boolean;
-  /** Phones: whether the list of pages shows. */
-  onList: (list: boolean) => void;
+  /** Phones: whether the list of pages shows, and whether the page slides to get there. */
+  onList: (list: boolean, slide: boolean) => void;
 }) {
   const p = usePalette();
   const [page, setPage] = useState<SettingsPage>(initialPage);
@@ -310,7 +313,18 @@ export function SettingsSheet({
   const index = PAGES.findIndex((x) => x.id === page);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...settings, [k]: v });
   useEffect(() => onCache(false), []);
-  useEffect(() => onList(navShown), [navShown]);
+  // The page slides over the list and off it again; one opened directly is simply there.
+  const slides = useRef(false);
+  const pageP = usePresence(!navShown, PAGE_OUT);
+  const showList = (list: boolean) => {
+    if (!compact) return;
+    if (!list) hideKeyboard('set-search');
+    slides.current = true;
+    setNavShown(list);
+    onList(list, true);
+  };
+  useEffect(() => onList(navShown, false), []);
+  useBackClose(compact && !navShown && !exiting, () => showList(true));
   useEffect(() => {
     if (page === 'calls') onDevices();
   }, [page]);
@@ -323,7 +337,6 @@ export function SettingsSheet({
   return (
     <Scrim exiting={exiting} onClose={onClose} full={compact}>
       <view className={`Settings ${compact ? 'Settings-full' : ''} ${exiting ? mo('exit-pop') : mo('enter-pop')}`} catchtap={() => {}}>
-        {compact && !navShown ? null : (
         <view className={`SetNav ${compact ? 'SetNav-full' : ''}`}>
           {compact ? (
             <view className="SetTop SetTop-nav">
@@ -334,12 +347,12 @@ export function SettingsSheet({
             <text className="SetNavTitle">Settings</text>
           )}
           <view className="SetSearch">
-            <Field id="set-search" icon="search" quiet placeholder="Search settings" onInput={setQuery} onConfirm={() => hits[0] && (setPage(hits[0].page), setNavShown(false))} />
+            <Field id="set-search" icon="search" quiet placeholder="Search settings" onInput={setQuery} onConfirm={() => hits[0] && (setPage(hits[0].page), showList(false))} />
           </view>
           {query.trim() ? (
             <scroll-view className="SetHits" scroll-orientation="vertical">
               {hits.map((h) => (
-                <view key={h.label} className="SetHit" bindtap={() => (hideKeyboard('set-search'), setPage(h.page), setNavShown(false))}>
+                <view key={h.label} className="SetHit" bindtap={() => (hideKeyboard('set-search'), setPage(h.page), showList(false))}>
                   <text className="SetHitText">{h.label}</text>
                   <text className="SetHitPage">{PAGES.find((x) => x.id === h.page)!.label}</text>
                 </view>
@@ -357,19 +370,18 @@ export function SettingsSheet({
                 on={!compact && x.id === page}
                 onTap={() => {
                   setPage(x.id);
-                  setNavShown(false);
+                  showList(false);
                 }}
               />
             ))}
           </view>
           )}
         </view>
-        )}
 
-        {compact && navShown ? null : (
-        <view className="SetBody">
+        {compact && !pageP.mounted ? null : (
+        <view className={`SetBody ${compact ? `SetBody-full ${pageP.state === 'exit' ? mo('exit-page') : slides.current ? mo('enter-page') : ''}` : ''}`}>
           <view className="SetTop">
-            {compact ? <IconBtn icon="back" onTap={() => setNavShown(true)} size={36} title="Back" /> : null}
+            {compact ? <IconBtn icon="back" onTap={() => showList(true)} size={36} title="Back" /> : null}
             <text className="SetTitle">{PAGES[index].label}</text>
             <IconBtn icon="x" onTap={onClose} size={compact ? 36 : 28} title="Close" />
           </view>
@@ -377,7 +389,7 @@ export function SettingsSheet({
             <Licenses />
           ) : (
           <scroll-view className="SetScroll" scroll-orientation="vertical">
-            <view key={page} className={`SetPage ${mo('enter-swap')}`}>
+            <view key={page} className={`SetPage ${compact ? '' : mo('enter-swap')}`}>
               {page === 'plugins' ? <Plugins settings={settings} mode={chosenMode} onSkin={(v) => set('skin', v)} /> : null}
               {page === 'appearance' ? (
                 <>
@@ -460,7 +472,7 @@ export function SettingsSheet({
                     </view>
                   ) : null}
 
-                  <text className="SetLabel">Spacebar on {DEVICE}</text>
+                  <text className="SetLabel">{sbName} on {DEVICE}</text>
                   <Tabs
                     value={settings.cache ?? 'keep'}
                     onChange={(v) => set('cache', v)}
@@ -550,11 +562,11 @@ export function SettingsSheet({
                     <text className="SetHint">Not signed in. Switch to XMPP from the profile menu to sign in.</text>
                   )}
 
-                  <text className="SetLabel">Spacebar</text>
+                  <text className="SetLabel">{sbName}</text>
                   {sb ? (
                     <SbAccountPage {...sb} />
                   ) : (
-                    <text className="SetHint">Not signed in. Switch to Spacebar from the profile menu to sign in.</text>
+                    <text className="SetHint">Not signed in. Switch to {sbName} from the profile menu to sign in.</text>
                   )}
                 </>
               ) : null}
@@ -576,17 +588,17 @@ export function SettingsSheet({
                     <Fact label="ROOMS" value={`room passwords only if you tick Save when joining, in the ${VAULT_SHORT}; never in bookmarks`} />
                     <Fact label="HISTORY" value={`encrypted on ${DEVICE} (AES-256-GCM), key in the ${VAULT_SHORT}`} />
                   </view>
-                  <text className="SetLabel">Spacebar</text>
+                  <text className="SetLabel">{sbName}</text>
                   <view className="SetFacts">
                     <Fact label="LINK" value="HTTPS and WSS to the instance, certificate checked" />
-                    <Fact label="E2EE" value="none: Spacebar has no end-to-end encryption" warn />
+                    <Fact label="E2EE" value={`none: ${sbName} has no end-to-end encryption`} warn />
                     <Fact
                       label="SAVED"
                       value={sb?.saved?.remember ? `the instance's sign-in token, in your ${VAULT}; never the password` : 'nothing; the password is used once and dropped'}
                     />
                     <Fact label="KEPT" value={(settings.cache ?? 'keep') === 'keep' ? `servers, newest messages and pictures, encrypted on ${DEVICE} (AES-256-GCM); gone when you sign out` : 'nothing'} />
                   </view>
-                  <text className="SetLabel">Spacebar link previews</text>
+                  <text className="SetLabel">{sbName} link previews</text>
                   <Tabs
                     value={settings.previews ?? 'any'}
                     onChange={(v) => set('previews', v)}
@@ -596,7 +608,7 @@ export function SettingsSheet({
                     ]}
                   />
                   <text className="SetHint">
-                    Pictures in link previews (a video's still, an article's thumbnail) usually come from the site linked, which then sees your IP address, as when you open a page. Arkta fetches them only over HTTPS from public addresses, never from your network. Server only loads them from your Spacebar instance and GIF services; other previews show their text.
+                    Pictures in link previews (a video's still, an article's thumbnail) usually come from the site linked, which then sees your IP address, as when you open a page. Arkta fetches them only over HTTPS from public addresses, never from your network. Server only loads them from {sbName === 'Harmony' ? 'Harmony' : 'your Spacebar instance'} and GIF services; other previews show their text.
                   </text>
                   <text className="SetHint">
                     XMPP: 1:1 chats are end-to-end encrypted with OMEMO when the contact's app publishes OMEMO devices (the
@@ -607,8 +619,8 @@ export function SettingsSheet({
                   </text>
                   <text className="SetHint">
                     Arkta's Application Support folder holds your appearance settings, the last XMPP address you
-                    signed in with (and its server, if you set one), and the last Spacebar instance and email or phone. Never a
-                    password or token: those are only ever in the {VAULT_SHORT}, and only if you asked Arkta to remember them. Saved XMPP history is encrypted with a key that is also kept only in the {VAULT_SHORT}; what is kept of Spacebar is encrypted with one made from its sign-in token.
+                    signed in with (and its server, if you set one), and the instance and email or phone of your {sbName} accounts. Never a
+                    password or token: those are only ever in the {VAULT_SHORT}, and only if you asked Arkta to remember them. Saved XMPP history is encrypted with a key that is also kept only in the {VAULT_SHORT}; what is kept of {sbName} is encrypted with one made from its sign-in token.
                   </text>
                 </>
               ) : null}

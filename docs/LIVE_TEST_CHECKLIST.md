@@ -13,11 +13,18 @@ You need:
 
 After each backend rebuild macOS asks for Keychain access once: choose **Always Allow**.
 
+## New in 0.6.4
+
+- [ ] Spacebar Official: INFO, announcements and readme.txt show their icon.
+- [ ] Signed in to both Spacebar and Harmony: the button under the servers goes to the other one
+      without a password, and back. Same from the profile menu.
+- [ ] Harmony's Settings › Account lists only Harmony accounts, and Spacebar's only Spacebar ones.
+
 ## New in 0.6.3
 
 - [ ] **Discover** (compass under your servers): spacebar.chat's public servers are listed, search
       narrows them, Join adds one and opens it, and one you're in says Open.
-- [ ] **Harmony:** sign in with a Harmony account (tap Harmony under Instance); servers, messages
+- [ ] **Harmony:** sign in with a Harmony account (its own tab on the sign-in page); servers, messages
       and sending work.
 - [ ] **#bridge** in Spacebar Official: GIFs and stickers show their pictures.
 - [ ] Channel icons that were missing (announcements, readme.txt, the INFO category) show.

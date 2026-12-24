@@ -508,6 +508,7 @@
 .TabThumb-still { transition: none; }
 .TabText { color: var(--text-2); font-size: 12px; line-height: 16px; font-weight: 500; text-align: center; transition: color 220ms cubic-bezier(0.2, 0, 0, 1); }
 .TabText-on { color: var(--text); font-weight: 600; }
+.TabDot { width: 6px; height: 6px; border-radius: 3px; margin-left: 6px; flex-shrink: 0; background-color: var(--ok); }
 
 /* Chips */
 .Chips { display: flex; flex-direction: row; flex-wrap: wrap; margin-top: 10px; }
@@ -532,7 +533,6 @@
 .LoginWordText { color: var(--text); font-size: 15px; font-weight: 700; letter-spacing: -0.4px; margin-left: 7px; }
 .LoginHead { color: var(--text); font-size: var(--fs-login); font-weight: 700; letter-spacing: -1px; }
 .LoginSub { color: var(--text-2); font-size: 13px; line-height: 19px; margin-top: 6px; margin-bottom: 10px; }
-.LoginPicks { display: flex; flex-direction: row; flex-wrap: wrap; margin-top: 8px; margin-bottom: -6px; }
 .LoginLabel { color: var(--text); font-size: 12px; font-weight: 600; margin: 16px 0px 6px 0px; }
 .LoginStep { color: var(--text-2); font-size: 11px; font-family: Menlo; margin-top: 12px; }
 .LoginError { color: var(--danger); font-size: 12px; line-height: 17px; margin-top: 12px; }
@@ -962,6 +962,11 @@
    Spacebar: guild rail + channel list + flat message view.
    Same tokens as the XMPP screens; different layout.
    ============================================================ */
+/* While a saved account signs in. */
+.Opening { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.OpeningRow { display: flex; flex-direction: row; align-items: center; }
+.OpeningText { color: var(--text-2); font-size: 14px; margin-left: 10px; }
+.enter-late { animation: kf-fade-in 260ms linear 500ms backwards; }
 .LoginPlatforms { display: flex; flex-direction: column; margin: -18px 0px 26px 0px; }
 
 .SbRail { display: flex; flex-direction: column; align-items: center; width: 72px; flex-shrink: 0; height: 100%; }
@@ -1003,7 +1008,7 @@
 .RailLetters { color: var(--text); font-size: 14px; font-weight: 700; letter-spacing: -0.3px; }
 .RailLetters-active { color: var(--on-signal); }
 .RailBadge { position: absolute; right: 9px; bottom: 3px; display: flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0px 5px; border-radius: 9px; background-color: var(--signal); border-width: 2px; border-style: solid; border-color: var(--chrome); }
-.RailSwitch { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 52px; height: 48px; margin-bottom: 10px; border-radius: var(--r-card); cursor: pointer; transition: background-color 160ms cubic-bezier(0.2, 0, 0, 1), transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.RailSwitch { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 60px; height: 48px; margin-bottom: 10px; border-radius: var(--r-card); cursor: pointer; transition: background-color 160ms cubic-bezier(0.2, 0, 0, 1), transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
 .RailSwitch-hover { background-color: var(--hover); }
 .RailSwitchText { color: var(--text-2); font-size: 9.5px; font-family: Menlo; letter-spacing: 0.5px; margin-top: 3px; }
 
@@ -1410,6 +1415,8 @@
 .SbFriendsTabsRow .Tab { flex: 1 0 auto; }
 .Settings-full { width: 100%; height: 100%; border-radius: 0px; border-width: 0px; box-shadow: none; }
 .SetNav-full { width: 100%; }
+/* Over the list, so it can slide in and off. */
+.SetBody-full { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; background-color: var(--canvas); }
 .LoginPane-compact { padding: 28px 22px 18px 22px; }
 .SbFriendsTabsRow { height: 48px; padding: 8px 12px 4px 12px; flex-shrink: 0; }
 .SetNav-full { padding: 0px 10px; }
@@ -1780,6 +1787,8 @@
 .AccWait { display: flex; flex-direction: row; align-items: center; margin-top: 14px; }
 .AccWaitText { color: var(--text-2); font-size: 12.5px; margin-left: 8px; }
 .AccInline { margin-top: 0px; }
+.AccSwitch { display: flex; flex-direction: row; align-items: center; flex-shrink: 0; margin-right: -6px; }
+.AccSwitch .AccAction { margin-right: 6px; }
 .AccActions { flex-wrap: wrap; }
 .DiscBody { display: flex; flex-direction: column; height: 400px; }
 .DiscFind { display: flex; flex-direction: column; padding: 14px 22px 8px 22px; }
@@ -1793,7 +1802,7 @@
 .DiscInvite { color: var(--text-3); font-size: 11.5px; }
 .LicHint { color: var(--text-2); font-size: 12px; line-height: 17px; margin-bottom: 10px; }
 .LicRow { display: flex; flex-direction: row; align-items: center; padding: 9px 0px; border-radius: var(--r-row); cursor: pointer; }
-.LicAll { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0px; }
+.LicAll { position: relative; overflow: hidden; display: flex; flex-direction: column; flex: 1; min-height: 0px; }
 .LicPage { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; background-color: var(--canvas); }
 .LicRow-hover { background-color: var(--hover); }
 .LicCopy { display: flex; flex-direction: column; flex: 1; margin-right: 10px; }

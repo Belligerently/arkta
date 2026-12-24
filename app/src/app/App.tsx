@@ -10,17 +10,18 @@ import './App.css';
 import './xmpp-extra.css';
 import { linkHost } from './Md';
 import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, openUrl, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, updateCall, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
-import { dropAccount, patchAccount, sameAccount, withAccount } from './accounts';
+import { nowUsing, dropAccount, patchAccount, sameAccount, withAccount, HARMONY_HOST, SIDE_NAME, accountsOn, sideName, sideOf, type SbSide } from './accounts';
 import { TERMS_VERSION, TermsScreen } from './Terms';
 import { HOME, isSbEvent, mentionsIn, readVolumes, sbInitial, sbReduce, userName, writeVolumes, type SbMsg } from './sbmodel';
 import { SbShell, type SbCreds } from './Spacebar';
+import type { SideLink } from './Sides';
 import { sbNotice, xmppNotice } from './notifications';
 import { IncomingCall, useCalls, XCallBar, XCallSheet } from './calls';
 import { CallBar } from './SbVoice';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
 import { BASE_VARS } from './themebase';
 import { readSkin, skinMode, themePalette, themeVars } from './themes';
-import { Backdrop, BarSheets, Btn, Dock, MOTION, PALETTE, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch, closeLastBack, useBacks } from './ui';
+import { Backdrop, BarSheets, Btn, Dock, MOTION, PAGE_OUT, PALETTE, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch, closeLastBack, useBacks } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -52,6 +53,7 @@ type SheetReq = { tab: 'address' | 'browse'; text?: string };
 type ConfirmReq = { title: string; body: string; action: string; icon?: 'trash' | 'ban' | 'door' | 'x'; /** Nothing is lost by it: an ordinary button. */ safe?: boolean; run: () => void };
 
 const noBar = () => null;
+const NO_STEPS: string[] = [];
 
 export function App() {
   const [s, dispatch] = useReducer(reduce, initialState);
@@ -82,11 +84,11 @@ export function App() {
   const savedRef = useRef<SavedAccount | null>(null);
   // Signing in to one more Spacebar account.
   const [adding, setAdding] = useState(false);
-  // A saved Spacebar sign-in is on its way at launch: for a moment show nothing, not the sign-in page.
+  // A saved sign-in is on its way (at launch, or going to another account): say so, not the sign-in page.
   const [boot, setBoot] = useState(false);
   useEffect(() => {
     if (!boot) return;
-    const t = setTimeout(() => setBoot(false), 1500);
+    const t = setTimeout(() => setBoot(false), 8000);
     return () => clearTimeout(t);
   }, [boot]);
   // What waits until the terms are accepted (signing in with what is saved).
@@ -141,7 +143,12 @@ export function App() {
   const accountP = usePresence(account);
   const settingsP = usePresence(!!settingsOpen);
   // Phones: Settings show their list of pages (not a page).
-  const [settingsList, setSettingsList] = useState(true);
+  // Phones: whether Settings shows its list or a page (which may slide in), for the strips behind the bars.
+  const [settingsAt, setSettingsAt] = useState({ list: true, slide: false });
+  const settingsPageP = usePresence(!settingsAt.list, PAGE_OUT);
+  useEffect(() => {
+    if (!settingsP.mounted) setSettingsAt({ list: true, slide: false });
+  }, [settingsP.mounted]);
   // Keep the last details panel around while it slides out.
   // `room` unset: a person's details.
   const lastMembers = useRef<{ id: string; room?: import('./model').Room } | null>(null);
@@ -252,7 +259,7 @@ export function App() {
     if (was.sb) {
       const acct = sbSavedRef.current;
       if (acct?.remember) sbSignIn({ instance: acct.instance, login: acct.login, password: '', remember: true, useSaved: true });
-      else sbDispatch({ t: 'notice', code: 'sb_resume', message: 'Arkta restarted its connection service. Sign in to Spacebar again.' });
+      else sbDispatch({ t: 'notice', code: 'sb_resume', message: `Arkta restarted its connection service. Sign in to ${acct ? sideName(acct.instance) : 'Spacebar'} again.` });
     }
   };
 
@@ -314,7 +321,12 @@ export function App() {
       setDesktop(os);
       setOs(os);
       if (snap.appearance) setSystemTheme(snap.appearance);
-      if (snap.settings) setSettings({ ...DEFAULT_SETTINGS, ...snap.settings });
+      if (snap.settings) {
+        const kept = { ...DEFAULT_SETTINGS, ...snap.settings };
+        // The account it opens with says which of the two it is (Harmony had no side of its own before 0.6.4).
+        if (kept.platform !== 'xmpp' && snap.sbAccount?.remember) kept.platform = sideOf(snap.sbAccount.instance);
+        setSettings(kept);
+      }
       // Before any sign-in below, so saved history is there when it finishes.
       if (!snap.preview && snap.backend) sendCommand({ type: 'history_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.history ?? DEFAULT_SETTINGS.history) === 'keep' });
       if (!snap.preview && snap.backend) sendCommand({ type: 'media_settings', any_site: ((snap.settings as Partial<Settings> | undefined)?.previews ?? 'any') === 'any' });
@@ -327,7 +339,7 @@ export function App() {
           updateCall('app:checkUpdate').then((a) => {
             if (!a.ok || !a.available) return;
             const n = { t: 'notice' as const, code: 'update', message: `Arkta ${a.version} is available. Tap to update.` };
-            if (settingsRef.current.platform === 'spacebar') sbDispatch(n);
+            if (settingsRef.current.platform !== 'xmpp') sbDispatch(n);
             else dispatch(n);
           });
         }, 4000);
@@ -365,10 +377,10 @@ export function App() {
           look: pv.includes('m3') ? 'm3' : 'arkta',
           mode: pv.includes('dark') ? 'dark' : pv.includes('light') ? 'light' : 'system',
           motion: pv.includes('reduced') ? 'reduced' : 'full',
-          platform: sbPv ? 'spacebar' : 'xmpp',
+          platform: pv.includes('harmony') ? 'harmony' : sbPv ? 'spacebar' : 'xmpp',
           ...(pv.includes('terms') ? {} : { terms: TERMS_VERSION }),
         });
-        if (pv.includes('accounts')) setSbSaved({ instance: 'chat.example', login: 'mara@arkta.example', name: 'Mara', remember: true, others: [{ instance: 'harbour.example', login: 'mara@work.example', name: 'Mara (work)', remember: true }] }, false);
+        if (pv.includes('accounts')) setSbSaved({ instance: 'chat.example', login: 'mara@arkta.example', name: 'Mara', remember: true, others: [{ instance: 'harbour.example', login: 'mara@work.example', name: 'Mara (work)', remember: true }, { instance: HARMONY_HOST, login: 'mara@arkta.example', name: 'Mara', remember: true }] }, false);
         if (sbPv) sbDispatch({ t: 'replace', state: previewSbState(pv) });
         if (pv.includes('sbmenu')) setSbMenu(true);
         if (pv.includes('updnotice')) setTimeout(() => (sbPv ? sbDispatch : dispatch)({ t: 'notice', code: 'update', message: 'Arkta 0.4.0-alpha is available. Tap to update.' }), 3000);
@@ -437,10 +449,8 @@ export function App() {
     if (sb.conn !== 'online' || !sbCreds || previewMode) return;
     const c = sbCreds;
     const cur = sbSavedRef.current;
-    const same = !!cur && sameAccount(cur, c);
-    const remember = c.remember && same && cur!.remember;
-    const name = sb.me ? userName(sb.me) : undefined;
-    if (!same || cur!.remember !== remember || cur!.instance !== c.instance || cur!.name !== name) setSbSaved(withAccount(cur, { instance: c.instance, login: c.login, remember, name }));
+    const next = nowUsing(cur, c, sb.me ? userName(sb.me) : undefined);
+    if (next !== cur) setSbSaved(next);
     setAdding(false);
     // Nothing else needs the password now.
     sbCreds = { ...c, password: '' };
@@ -481,6 +491,7 @@ export function App() {
     setSbMenu(false);
     setSettingsOpen(null);
     setAdding(true);
+    updateSettings({ ...settingsRef.current, platform: sideOf(sbRef.current.instance) });
     sbDispatch({ t: 'signout' });
   }, []);
 
@@ -621,6 +632,8 @@ export function App() {
   );
 
   const platform: Platform = settings.platform;
+  // Spacebar and Harmony share one connection: which of the two is signed in now.
+  const sbSide: SbSide | null = sb.signedIn ? sideOf(sb.instance) : null;
   // The event subscription is set up once; these keep it reading current state.
   const sRef = useRef(s);
   sRef.current = s;
@@ -640,15 +653,47 @@ export function App() {
   useEffect(() => {
     dispatch({ t: 'visible', on: xmppShowing });
   }, [xmppShowing]);
-  const sbShowing = platform === 'spacebar' && sb.signedIn;
+  const sbShowing = platform !== 'xmpp' && sbSide === platform;
   useEffect(() => {
     sbDispatch({ t: 'visible', on: sbShowing });
   }, [sbShowing]);
+  // The page an attempt to sign in was made from: its progress and errors show only there.
+  const loginFrom = useRef<Platform | null>(null);
   const setPlatform = (p: Platform) => {
     setAccount(false);
     setSbMenu(false);
-    updateSettings({ ...settings, platform: p });
+    const show = () => {
+      setAdding(false);
+      updateSettings({ ...settingsRef.current, platform: p });
+    };
+    const at = sb.signedIn ? sb.instance : sb.busy ? sbCreds?.instance : null;
+    if (p === 'xmpp' || (at && sideOf(at) === p)) return show();
+    // Another connection: sign in with the account used last there, if it can without a password.
+    const acct = accountsOn(sbSavedRef.current, p).find((a) => a.remember);
+    if (!acct) return show();
+    const go = () => {
+      show();
+      loginFrom.current = p;
+      if (previewMode) sbDispatch({ t: 'replace', state: previewSbState(p) });
+      else sbUse(acct);
+    };
+    if (sb.call) setConfirm({ title: `Switch to ${SIDE_NAME[p]}?`, body: `You're in a call on ${sideName(sb.instance)}. Switching ends it.`, action: 'Switch', safe: true, run: go });
+    else go();
   };
+  // Signed in from the page of the other side (Harmony's address typed as a Spacebar instance): go where the account is.
+  useEffect(() => {
+    if (!sbSide) return;
+    if (loginFrom.current && loginFrom.current === platform && sbSide !== platform) updateSettings({ ...settingsRef.current, platform: sbSide });
+    loginFrom.current = null;
+  }, [sbSide]);
+  const sbReady = (['spacebar', 'harmony'] as const).filter((p) => sbSide === p || accountsOn(sbSaved, p).some((a) => a.remember));
+  const xmppReady = s.signedIn || !!saved?.remember;
+  // The rail's buttons: where you have an account, and XMPP when there is nothing else.
+  const railIds = (['xmpp', 'spacebar', 'harmony'] as const).filter((p) => p !== platform && (p === 'xmpp' ? xmppReady || !sbReady.some((x) => x !== platform) : sbReady.includes(p))).join(' ');
+  const railSides = useMemo<SideLink[]>(() => (railIds ? railIds.split(' ') : []).map((p) => ({ id: p as Platform, unread: p === 'xmpp' && xmppUnread > 0 })), [railIds, xmppUnread > 0]);
+  const lastSb: SbSide = sbSide ?? (sbSaved ? sideOf(sbSaved.instance) : 'spacebar');
+  const sideLink = useMemo<SideLink>(() => ({ id: lastSb, unread: sbPings > 0 }), [lastSb, sbPings > 0]);
+  const sbName = SIDE_NAME[platform === 'xmpp' ? lastSb : platform];
 
   const signOut = useCallback(() => {
     send({ type: 'disconnect' });
@@ -679,8 +724,8 @@ export function App() {
   const noticeClick = useRef<(platform: 'xmpp' | 'spacebar', target: string) => void>(() => {});
   noticeClick.current = (where, target) => {
     if (where === 'spacebar') {
-      if (!sb.signedIn) return;
-      if (platform !== 'spacebar') setPlatform('spacebar');
+      if (!sbSide) return;
+      if (platform !== sbSide) setPlatform(sbSide);
       sbOpen(target);
     } else {
       if (!s.signedIn) return;
@@ -716,7 +761,7 @@ export function App() {
   showCall.current = () => calls.setOpen(true);
   const xBar = (strip: boolean) => <XCallBar s={s} ctl={calls.ctl} onOpen={() => calls.setOpen(true)} strip={strip} />;
   // The bar of a Spacebar call, seen from the XMPP side: a tap goes to where the call is.
-  const sbBar = (strip: boolean) => (sb.signedIn ? <CallBar s={sb} ctl={calls.sbCtl} strip={strip} onOpen={() => setPlatform('spacebar')} /> : null);
+  const sbBar = (strip: boolean) => (sb.signedIn ? <CallBar s={sb} ctl={calls.sbCtl} strip={strip} onOpen={() => sbSide && setPlatform(sbSide)} /> : null);
 
   const join = useCallback((room: string, nick: string, password?: string, remember = false, savePassword = false) => {
     // Offline (not reconnecting), a join could only fail: say so instead of spinning.
@@ -1027,7 +1072,7 @@ export function App() {
   const sbBack = useRef<{ can: boolean; go: () => void }>({ can: false, go: () => {} });
   const [sbCanBack, setSbCanBack] = useState(false);
   const [sbInChat, setSbInChat] = useState(false);
-  const xmppScreen = platform !== 'spacebar' && s.signedIn;
+  const xmppScreen = platform === 'xmpp' && s.signedIn;
   const menuOpen = useBacks();
   const canGoBack =
     menuOpen ||
@@ -1039,7 +1084,7 @@ export function App() {
     !!sheet ||
     account ||
     sbMenu ||
-    (xmppScreen ? compact && !!s.active : platform === 'spacebar' && sb.signedIn && sbCanBack);
+    (xmppScreen ? compact && !!s.active : sbShowing && sbCanBack);
   const goBack = useRef<() => void>(() => {});
   goBack.current = () => {
     if (closeLastBack()) return;
@@ -1063,8 +1108,8 @@ export function App() {
 
   // Phones: status and navigation bars match the screen behind them (the
   // canvas in a chat, the chrome on the lists).
-  const inChat = compact && (platform === 'spacebar' ? sb.signedIn && sbInChat : s.signedIn && !!s.active);
-  const onLogin = platform === 'spacebar' ? !sb.signedIn : !s.signedIn;
+  const inChat = compact && (platform !== 'xmpp' ? sbShowing && sbInChat : s.signedIn && !!s.active);
+  const onLogin = platform !== 'xmpp' ? !sbShowing : !s.signedIn;
   const barColor = inChat || onLogin ? palette.canvas : palette.ring;
   useEffect(() => {
     // Not before the settings are here: until then the window keeps the colour the host picked from them.
@@ -1105,7 +1150,11 @@ export function App() {
         ) : null}
         <Backdrop />
         {/* Settings fill a phone's screen: the bars go with the page, not with the dimmed app behind it. */}
-        {compact && settingsP.mounted ? <view className={`SysBarFill ${mo(settingsP.state === 'exit' ? 'exit-fade' : 'enter-fade')}`} style={{ backgroundColor: settingsList ? palette.ring : palette.canvas }} /> : null}
+        {compact && settingsP.mounted ? (
+          <view className={`SysBarFill ${mo(settingsP.state === 'exit' ? 'exit-fade' : 'enter-fade')}`} style={{ backgroundColor: palette.ring }}>
+            {settingsPageP.mounted ? <view className={`SysBarFill ${settingsPageP.state === 'exit' ? mo('exit-page') : settingsAt.slide ? mo('enter-page') : ''}`} style={{ backgroundColor: palette.canvas }} /> : null}
+          </view>
+        ) : null}
         {ref === bottomFill ? <BarSheets /> : null}
       </view>
     ) : null;
@@ -1119,11 +1168,12 @@ export function App() {
   };
 
   const callSheet = callP.mounted ? <XCallSheet s={s} sb={sb} ctl={calls.ctl} audio={audio} exiting={callP.state === 'exit'} onAudio={setAudio} onClose={() => calls.setOpen(false)} command={xCommand} sbCommand={sbCommand} /> : null;
+  const onSettingsList = (list: boolean, slide: boolean) => setSettingsAt({ list, slide });
   const settingsSheet = settingsP.mounted ? (
     <SettingsSheet
       exiting={settingsP.state === 'exit'}
       initialPage={lastSettingsPage.current}
-      onList={setSettingsList}
+      onList={onSettingsList}
       settings={settings}
       mode={mode}
           chosenMode={chosenMode}
@@ -1146,6 +1196,7 @@ export function App() {
         setSaved({ ...acct, remember: false });
         if (sessionCreds) sessionCreds = { ...sessionCreds, remember: false };
       }}
+      sbName={sbName}
       sb={
         sb.signedIn
           ? {
@@ -1195,7 +1246,7 @@ export function App() {
   // Signing out is one tap away from other things in the profile menu, so it asks first.
   const askSignOut = (from: string, body: string, run: () => void) => setConfirm({ title: `Sign out of ${from}?`, body, action: 'Sign out', icon: 'door', run });
   const askXmppOut = () => askSignOut('XMPP', `Your saved password is removed from ${DEVICE}, so you type it the next time you sign in.`, signOut);
-  const askSbOut = () => askSignOut('Spacebar', `This ends your session on ${sb.instance || 'the instance'} and removes what Arkta kept of it on ${DEVICE}. You need your password to sign in again.`, sbSignOut);
+  const askSbOut = () => askSignOut(sideName(sb.instance), `This ends your session on ${sb.instance || 'the instance'} and removes what Arkta kept of it on ${DEVICE}. You need your password to sign in again.`, sbSignOut);
   const confirmSheet =
     confirmP.mounted && lastConfirm.current ? (
       <ConfirmSheet
@@ -1214,9 +1265,19 @@ export function App() {
     ) : null;
 
   let body;
-  if (!loaded || (boot && platform === 'spacebar' && !sb.signedIn && !sb.loginError)) {
-    // Nothing to show for a moment: settings, or what is kept of the account, are being read.
+  if (!loaded) {
+    // Nothing to show for a moment: the settings are being read.
     body = <view style={{ flex: 1 }} />;
+  } else if (boot && platform !== 'xmpp' && sb.busy && !sb.signedIn && !sb.loginError) {
+    // Usually over before the words fade in: what is kept of the account shows at once.
+    body = (
+      <view className="Opening">
+        <view className={`OpeningRow ${mo('enter-late')}`}>
+          <Spinner size={16} />
+          <text className="OpeningText">Opening {sbName}…</text>
+        </view>
+      </view>
+    );
   } else if (settings.terms !== TERMS_VERSION) {
     body = (
       <TermsScreen
@@ -1228,7 +1289,7 @@ export function App() {
         }}
       />
     );
-  } else if (platform === 'spacebar' && sb.signedIn) {
+  } else if (sbShowing) {
     body = (
       <view className="Shell">
         <SbShell
@@ -1260,14 +1321,14 @@ export function App() {
             setSbMenu(false);
             setSettingsOpen('appearance');
           }}
-          onSwitch={() => setPlatform('xmpp')}
-          xmppUnread={xmppUnread}
+          onSwitch={setPlatform}
+          sides={railSides}
           onSignOut={askSbOut}
           onE2eeInfo={() =>
             sbDispatch({
               t: 'notice',
               code: 'info',
-              message: `TLS protects the link between Arkta and ${sb.instance}. The instance can read these messages: Spacebar has no end-to-end encryption.`,
+              message: `TLS protects the link between Arkta and ${sb.instance}. ${sbName === 'Harmony' ? 'Harmony' : 'The instance'} can read these messages: ${sbName} has no end-to-end encryption.`,
             })
           }
           onDismiss={closeSbNotice}
@@ -1281,17 +1342,24 @@ export function App() {
         {callSheet}
       </view>
     );
-  } else if (platform === 'spacebar' || !s.signedIn) {
+  } else if (platform !== 'xmpp' || !s.signedIn) {
+    const mine = platform === 'xmpp' ? [] : accountsOn(sbSaved, platform);
+    const here = !sb.signedIn && (!loginFrom.current || loginFrom.current === platform);
     const sbLogin = {
-      busy: sb.busy,
-      error: sb.loginError,
-      steps: sb.loginSteps,
-      mfa: sb.mfa,
-      saved: adding ? null : sbSaved,
-      accounts: [...(sbSaved ? [sbSaved] : []), ...(sbSaved?.others ?? [])].filter((a) => a.remember),
+      busy: here && sb.busy,
+      error: here || loginFrom.current === platform ? sb.loginError : '',
+      steps: here ? sb.loginSteps : NO_STEPS,
+      mfa: here && sb.mfa,
+      saved: adding ? null : mine[0] ?? null,
+      accounts: mine.filter((a) => a.remember),
       onUse: sbUse,
-      signedIn: sb.signedIn,
-      onSubmit: sbSignIn,
+      ready: sbReady as Platform[],
+      onSubmit: (c: SbCreds) => {
+        // The other side's account was still connected: this one takes its place.
+        if (sb.signedIn) sbDispatch({ t: 'signout' });
+        loginFrom.current = platform;
+        sbSignIn(c);
+      },
       onMfa: (code: string) => {
         sbDispatch({ t: 'mfaSent' });
         send({ type: 'sb_mfa', code });
@@ -1300,7 +1368,10 @@ export function App() {
         send({ type: 'sb_disconnect' });
         sbDispatch({ t: 'signout' });
       },
-      onError: (m: string) => sbDispatch({ t: 'loginError', message: m }),
+      onError: (m: string) => {
+        loginFrom.current = platform;
+        sbDispatch({ t: 'loginError', message: m });
+      },
     };
     body = (
       <Login
@@ -1411,8 +1482,8 @@ export function App() {
           myStatus={s.myStatus}
           onAccount={() => setAccount((v) => !v)}
           accountOpen={account}
-          onSwitch={() => setPlatform('spacebar')}
-          switchUnread={sbPings}
+          onSwitch={setPlatform}
+          side={sideLink}
           callBar={
             s.call || sb.call ? (
               <>
@@ -1574,7 +1645,7 @@ export function App() {
         {accountP.mounted ? (
           <AccountMenu
             width={Math.max(240, (compact ? width : sidebarW) - 16)}
-            onSwitch={() => setPlatform('spacebar')}
+            onSwitch={setPlatform}
             me={me}
             avatar={s.avatars[me]}
             conn={s.conn}

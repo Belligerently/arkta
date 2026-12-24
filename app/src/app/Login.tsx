@@ -7,19 +7,22 @@ import { MARK_SVG } from './brand';
 import { Btn, Checkbox, Field, IconBtn, Tabs, mo, usePalette, DragBar, isCompact, VAULT, VAULT_SHORT, IS_MOBILE } from './ui';
 import type { IconName } from './icons';
 import type { ConnState, Platform, SavedAccount, SavedSbAccount } from './xmpp';
+import { SIDE_NAME } from './accounts';
 import { SbLoginForm, type SbCreds } from './Spacebar';
 
-/** Everything the Spacebar half of the page needs. */
+/** Everything the Spacebar and Harmony parts of the page need. */
 export interface SbLoginProps {
   busy: boolean;
   error: string;
   steps: string[];
   mfa: boolean;
-  saved: SavedSbAccount | null;
-  /** Accounts that can sign in without a password. */
+  /** The account of the side showing that was used last. */
+  saved: Omit<SavedSbAccount, 'others'> | null;
+  /** Accounts of that side that can sign in without a password. */
   accounts: Omit<SavedSbAccount, 'others'>[];
   onUse: (a: Omit<SavedSbAccount, 'others'>) => void;
-  signedIn: boolean;
+  /** Sides with an account that is signed in, or can be without a password. */
+  ready: Platform[];
   onSubmit: (c: SbCreds) => void;
   onMfa: (code: string) => void;
   onCancelMfa: () => void;
@@ -84,10 +87,10 @@ export function Login({
   platform: Platform;
   onPlatform: (p: Platform) => void;
   sb: SbLoginProps;
-  /** XMPP is signed in (this page is showing for Spacebar). */
+  /** XMPP is signed in (this page is showing for another platform). */
   xmppSignedIn: boolean;
 }) {
-  const isSb = platform === 'spacebar';
+  const isSb = platform !== 'xmpp';
   // The log and status line follow whichever platform is showing.
   const cur = isSb ? { busy: sb.busy, error: sb.error, steps: sb.steps } : { busy, error, steps };
   const p = usePalette();
@@ -149,23 +152,19 @@ export function Login({
       <view className="LoginPlatforms">
         <Tabs<Platform>
           value={platform}
-          options={[
-            {
-              value: 'xmpp',
-              label: xmppSignedIn ? 'XMPP · signed in' : 'XMPP',
-            },
-            {
-              value: 'spacebar',
-              label: sb.signedIn ? 'Spacebar · signed in' : 'Spacebar',
-            },
-          ]}
+          options={(['xmpp', 'spacebar', 'harmony'] as const).map((value) => ({
+            value,
+            label: SIDE_NAME[value],
+            dot: value === 'xmpp' ? xmppSignedIn : sb.ready.includes(value),
+          }))}
           onChange={onPlatform}
         />
       </view>
 
       {isSb ? (
-        <view key="sb" className={`Col ${mo('enter-swap')}`}>
+        <view key={platform} className={`Col ${mo('enter-swap')}`}>
           <SbLoginForm
+            side={platform}
             busy={sb.busy}
             error={sb.error}
             steps={sb.steps}

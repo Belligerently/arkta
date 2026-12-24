@@ -4,6 +4,7 @@
 // DEV-ONLY design harness: the Spacebar fixtures (see preview.ts).
 // The fixtures use the reserved `.example` domain.
 
+import { HARMONY_HOST } from './accounts';
 import placeholder from '@assets/placeholder.png?inline';
 import type { BackendEvent, Command, SbChannel, SbGuild, SbListEntry, SbMember, SbRole, SbUser } from './xmpp';
 import { HOME, mentionsYou, NOTIFY_DEFAULT, notifyOf, sbInitial, toWire, type SbMsg, type SbState } from './sbmodel';
@@ -212,7 +213,7 @@ export function previewSbState(which: string): SbState {
     ...sbInitial,
     conn: 'online',
     signedIn: true,
-    instance: 'chat.example',
+    instance: which.includes('harmony') ? HARMONY_HOST : 'chat.example',
     me,
     guilds,
     dms,

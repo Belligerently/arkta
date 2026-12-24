@@ -56,6 +56,69 @@ pub fn decode_limited(bytes: &[u8]) -> Result<DynamicImage, String> {
         .map_err(|e| format!("could not decode image: {e}"))
 }
 
+/// A picture somebody else uploaded. What a browser would still show, Arkta shows too: a PNG with
+/// a wrong checksum or a missing end, and one larger than usual (read one at a time, since it
+/// needs more memory).
+fn decode_incoming(bytes: &[u8]) -> Result<DynamicImage, String> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let first = match decode_limited(bytes) {
+        Ok(img) => return Ok(img),
+        Err(e) => e,
+    };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| first.clone())?;
+    match reader.format() {
+        Some(ImageFormat::Png) => return decode_png_leniently(bytes).ok_or(first),
+        Some(ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP) => {}
+        _ => return Err(first),
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(BIG_SIDE);
+    limits.max_image_height = Some(BIG_SIDE);
+    limits.max_alloc = Some(BIG_ALLOC as u64);
+    reader.limits(limits);
+    reader.decode().map_err(|_| first)
+}
+
+const BIG_SIDE: u32 = 12_000;
+const BIG_ALLOC: usize = 160 * 1024 * 1024;
+
+/// The PNG's picture (the first one, if it moves), as far as it can be read.
+fn decode_png_leniently(bytes: &[u8]) -> Option<DynamicImage> {
+    let mut dec = png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: BIG_ALLOC });
+    dec.ignore_checksums(true);
+    dec.set_ignore_text_chunk(true);
+    dec.set_ignore_iccp_chunk(true);
+    dec.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = dec.read_info().ok()?;
+    let (w, h) = reader.info().size();
+    let size = reader.output_buffer_size().filter(|n| *n <= BIG_ALLOC)?;
+    if w == 0 || h == 0 || w > BIG_SIDE || h > BIG_SIDE {
+        return None;
+    }
+    let color = reader.output_color_type().0;
+    let mut buf = vec![0u8; size];
+    // Stopping early leaves the rest empty; nothing at all is no picture.
+    if reader.next_frame(&mut buf).is_err() && buf.iter().all(|b| *b == 0) {
+        return None;
+    }
+    Some(match color {
+        png::ColorType::Grayscale => DynamicImage::ImageLuma8(image::GrayImage::from_raw(w, h, buf)?),
+        png::ColorType::GrayscaleAlpha => DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_raw(w, h, buf)?),
+        png::ColorType::Rgb => DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, buf)?),
+        png::ColorType::Rgba => DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, h, buf)?),
+        png::ColorType::Indexed => return None,
+    })
+}
+
+/// Whether these first bytes are a moving picture (GIF, APNG or animated WebP): its first frame
+/// comes first, so the start of the file is enough to show it.
+pub fn moves(start: &[u8]) -> bool {
+    let head = &start[..start.len().min(64 * 1024)];
+    let has = |mark: &[u8]| head.windows(mark.len()).any(|w| w == mark);
+    head.starts_with(b"GIF8") || head.starts_with(b"\x89PNG") && has(b"acTL") || head.starts_with(b"RIFF") && has(b"WEBPVP8X") && has(b"ANIM")
+}
+
 /// Center-crop to a square and resize to `size`×`size` RGBA, encoded as PNG.
 pub fn square_png(img: &DynamicImage, size: u32) -> Result<Vec<u8>, String> {
     let (w, h) = img.dimensions();
@@ -81,7 +144,7 @@ pub fn data_uri(png: &[u8]) -> String {
 
 /// Largest Spacebar avatar or server icon we fetch: its CDN ignores the size
 /// asked for and sends the file as it was uploaded (animated GIFs can be several MB).
-pub const MAX_SB_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_SB_IMAGE_BYTES: usize = 24 * 1024 * 1024;
 
 /// Untrusted network avatar → UI data URI.
 pub fn incoming_to_data_uri(bytes: &[u8]) -> Result<String, String> {
@@ -96,7 +159,7 @@ pub fn incoming_to_data_uri_up_to(bytes: &[u8], cap: usize) -> Result<String, St
     if bytes.len() > cap {
         return Err("avatar too large".into());
     }
-    let img = decode_limited(bytes)?;
+    let img = decode_incoming(bytes)?;
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         return Err("empty image".into());
@@ -133,7 +196,7 @@ pub fn banner_to_data_uri(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > MAX_BANNER_BYTES {
         return Err("banner missing or too large".into());
     }
-    let img = decode_limited(bytes)?;
+    let img = decode_incoming(bytes)?;
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         return Err("empty image".into());
@@ -166,7 +229,7 @@ pub fn media_to_data_uri(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > MAX_MEDIA_BYTES {
         return Err("image missing or too large".into());
     }
-    let img = decode_limited(bytes)?;
+    let img = decode_incoming(bytes)?;
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         return Err("empty image".into());
@@ -429,7 +492,32 @@ mod tests {
     #[test]
     fn rejects_garbage_and_huge_dimensions() {
         assert!(incoming_to_data_uri(b"not an image at all").is_err());
-        assert!(incoming_to_data_uri(&png_of(5000, 10)).is_err());
+        assert!(incoming_to_data_uri(&png_of(13_000, 10)).is_err());
+    }
+
+    #[test]
+    fn what_a_browser_shows_is_shown() {
+        let ok = |b: &[u8]| incoming_to_data_uri(b).is_ok_and(|u| u.starts_with("data:image/"));
+        let png = png_of(200, 300);
+        let n = png.len();
+        assert!(ok(&png[..n - 12]), "no end mark");
+        assert!(ok(&png[..n * 2 / 3]), "cut short");
+        for at in [29, n - 14] {
+            let mut bad = png.clone();
+            bad[at] ^= 1;
+            assert!(ok(&bad), "wrong checksum at {at}");
+        }
+        assert!(ok(&png_of(5000, 10)) && ok(&png_of(10, 9000)), "larger than usual");
+        assert!(!ok(&png[..60]), "nothing of the picture is there");
+        assert!(!ok(b"\x89PNG\r\n\x1a\nrubbish"));
+        // Same picture as when it isn't damaged.
+        assert_eq!(decode_incoming(&png[..n - 12]).unwrap().to_rgba8(), decode_limited(&png).unwrap().to_rgba8());
+    }
+
+    #[test]
+    fn moving_pictures_are_known_by_their_start() {
+        assert!(moves(b"GIF89a") && !moves(&png_of(9, 9)) && !moves(b""));
+        assert!(moves(b"\x89PNG\r\n\x1a\n....IHDR....acTL") && moves(b"RIFF....WEBPVP8X....ANIM") && !moves(b"RIFF....WEBPVP8 "));
     }
 
     #[test]

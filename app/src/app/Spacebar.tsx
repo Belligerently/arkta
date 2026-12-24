@@ -5,6 +5,8 @@
 // Same theme and motion as the XMPP screens, laid out the way Spacebar
 // (Discord-style) communities are organised: guilds → categories → channels.
 
+import { HARMONY_HOST, SIDE_NAME, sideName, sideOf, type SbSide } from './accounts';
+import { SIDE_ICON, SideButton, otherSides, type SideLink } from './Sides';
 import { steady } from './steady';
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { Backdrop, Collapse, Scrim, ScrimLayer, heldTitle, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction } from './ui';
@@ -24,6 +26,7 @@ import {
   timeLabel,
   type Command,
   type ConnState,
+  type Platform,
   type SavedSbAccount,
   type SbAttachment,
   type SbChannel,
@@ -121,7 +124,7 @@ import {
   type SearchFilters,
 } from './sbmodel';
 import { ChannelSheet, ConfirmSheet, JoinSheet, NameSheet, RoleEditor, RolePicker, SheetFrame } from './SbSheets';
-import { Pick, BansTab, DevicesSheet, EmojiTab, FileTray, GifPicker, GuildPictures, InviteOptions, InvitesTab, NoteBox, NotifySheet, PollSheet, ProfileEditor, ReactorsSheet, TimeoutSheet, slowLabel, type Draft } from './SbExtras';
+import { BansTab, DevicesSheet, EmojiTab, FileTray, GifPicker, GuildPictures, InviteOptions, InvitesTab, NoteBox, NotifySheet, PollSheet, ProfileEditor, ReactorsSheet, TimeoutSheet, slowLabel, type Draft } from './SbExtras';
 import { FriendsPage } from './SbFriends';
 import { ArrangeSheet, FolderTile, folderColor, folderId, folderName, saveServers, type ArrangePage } from './SbServers';
 import { atRest, backAtRest, markAtRest, boxAtRest, useRailDrag, type RailDrag } from './raildrag';
@@ -300,9 +303,8 @@ function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, on
 }
 
 const Rail = steady(RailView);
-function RailView({ s, onArrange, held, onView, onSwitch, onAdd, onDiscover, xmppUnread, openFolders, onFolder, onHold, lit }: { /** What is held down, as `s:<server>` or `f:<folder>`. */ lit: string | null; s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; onDiscover: () => void; xmppUnread: number; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void; /** Dragged into a new order. */ onArrange: (next: RailEntry[]) => void; held: MainThreadRef<boolean> }) {
+function RailView({ s, onArrange, held, onView, onSwitch, onAdd, onDiscover, sides, openFolders, onFolder, onHold, lit }: { /** What is held down, as `s:<server>` or `f:<folder>`. */ lit: string | null; s: SbState; onView: (id: string) => void; onSwitch: (p: Platform) => void; onAdd: () => void; onDiscover: () => void; /** Buttons to other platforms, below the servers. */ sides: SideLink[]; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void; /** Dragged into a new order. */ onArrange: (next: RailEntry[]) => void; held: MainThreadRef<boolean> }) {
   const p = usePalette();
-  const sw = useHover();
   const add = useHover();
   const find = useHover();
   const entries = railEntries(s.guilds, s.settings?.folders);
@@ -394,11 +396,9 @@ function RailView({ s, onArrange, held, onView, onSwitch, onAdd, onDiscover, xmp
         </view>
       </scroll-view>
       <view className="RailSep" />
-      <view {...sw.bind} className={`RailSwitch ${sw.hover ? 'RailSwitch-hover' : ''} ${sw.pressed ? 'Pressed-icon' : ''}`} bindtap={onSwitch}>
-        <Icon name="at" color={sw.hover ? p.text : p.text2} size={15} />
-        <text className="RailSwitchText">XMPP</text>
-        {xmppUnread ? <view className={`SideSwitchDot ${mo('enter-badge')}`} /> : null}
-      </view>
+      {sides.map((x) => (
+        <SideButton key={x.id} to={x} onGo={onSwitch} />
+      ))}
     </view>
   );
 }
@@ -1660,7 +1660,7 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
         </view>
       </view>
       {!q || q.idle ? (
-        <text className="SbPinsEmpty">Spacebar matches the words anywhere in a message.</text>
+        <text className="SbPinsEmpty">Words match anywhere in a message.</text>
       ) : q.error ? (
         <text className="SbPinsEmpty SbTopText-err">{q.error}</text>
       ) : !list ? (
@@ -2555,7 +2555,7 @@ function SbWelcome({ s }: { s: SbState }) {
         <DragBar className="DragFill" />
       </view>
       <view key={s.view} className={`WelcomeCenter ${mo('enter-swap')}`}>
-        <text className="WelcomeTitle">{guild ? guild.name : 'Spacebar'}</text>
+        <text className="WelcomeTitle">{guild ? guild.name : sideName(s.instance)}</text>
         <text className="WelcomeBody">{guild ? guild.description || 'Pick a channel on the left.' : 'Pick a conversation, or a server from the rail.'}</text>
         <view className="WelcomeFacts">
           <view className="Fact">
@@ -2574,7 +2574,7 @@ function SbWelcome({ s }: { s: SbState }) {
           </view>
           <view className="Fact">
             <text className="FactLabel">E2EE</text>
-            <text className="FactValue FactValue-warn">not available on Spacebar</text>
+            <text className="FactValue FactValue-warn">not available on {sideName(s.instance)}</text>
           </view>
         </view>
       </view>
@@ -3070,7 +3070,7 @@ function SbMenu({
   /** As wide as the bar it opens from. */
   width: number;
   onSettings: () => void;
-  onSwitch: () => void;
+  onSwitch: (p: Platform) => void;
   onSignOut: () => void;
   onProfile: () => void;
   onClose: () => void;
@@ -3129,10 +3129,12 @@ function SbMenu({
         <MenuItem icon="user" label="View my profile" onTap={onProfile} />
         <MenuItem icon="pencil" label="Edit profile" onTap={onEdit} />
         <MenuItem icon="monitor" label="Signed-in devices" onTap={onDevices} />
-        <MenuItem icon="at" label="Switch to XMPP" onTap={onSwitch} />
+        {otherSides(sideOf(s.instance)).map((x) => (
+          <MenuItem key={x} icon={SIDE_ICON[x]} label={`Switch to ${SIDE_NAME[x]}`} onTap={() => onSwitch(x)} />
+        ))}
         <MenuItem icon="settings" label="Settings…" onTap={onSettings} />
         <view className="MenuSep" />
-        <MenuItem icon="logout" label="Sign out of Spacebar" danger onTap={onSignOut} />
+        <MenuItem icon="logout" label={`Sign out of ${sideName(s.instance)}`} danger onTap={onSignOut} />
       </view>
     </view>
   );
@@ -3442,7 +3444,7 @@ function InviteSheet({ s, exiting, onClose, onNew }: { s: SbState; exiting: bool
           </view>
         ) : (
           <>
-            <text className="ExplainText">Share this code. People enter it in their Spacebar app to join, landing in #{chan?.name ?? 'channel'}.</text>
+            <text className="ExplainText">Share this code. People enter it in their {sideName(s.instance)} app to join, landing in #{chan?.name ?? 'channel'}.</text>
             <view className={`SbInviteCode ${mo('enter-pop')}`}>
               <text className="SbInviteCodeText L1" text-maxline="1">
                 {inv.code}
@@ -3497,7 +3499,7 @@ function SbShellView({
   onCloseMenu,
   onSettings,
   onSwitch,
-  xmppUnread,
+  sides,
   onSignOut,
   onE2eeInfo,
   onDismiss,
@@ -3529,8 +3531,8 @@ function SbShellView({
   onChatState?: (shown: boolean) => void;
   s: SbState;
   width: number;
-  /** Unread XMPP conversations: shows a dot on the "XMPP" switch. */
-  xmppUnread: number;
+  /** Buttons to other platforms (a dot: something there mentions you). */
+  sides: SideLink[];
   /** Saved collapsed sidebar sections: `c:<category id>`, `t:<channel id>`. */
   collapsed: string[];
   onToggleCollapsed: (key: string) => void;
@@ -3549,7 +3551,7 @@ function SbShellView({
   onMenu: () => void;
   onCloseMenu: () => void;
   onSettings: () => void;
-  onSwitch: () => void;
+  onSwitch: (p: Platform) => void;
   onSignOut: () => void;
   onE2eeInfo: () => void;
   onDismiss: (id: number) => void;
@@ -4012,7 +4014,7 @@ function SbShellView({
       {(() => {
         const list = (
         <>
-      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin('join')} onDiscover={() => setJoin('find')} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} lit={held?.at === 'server' ? `s:${held.id}` : held?.at === 'folder' ? `f:${held.id}` : null} held={railHeld} onArrange={(next) => saveServers(s, next, act, command)} />
+      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin('join')} onDiscover={() => setJoin('find')} sides={sides} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} lit={held?.at === 'server' ? `s:${held.id}` : held?.at === 'folder' ? `f:${held.id}` : null} held={railHeld} onArrange={(next) => saveServers(s, next, act, command)} />
       <ChannelPane
         s={s}
         ctl={ctl}
@@ -4462,14 +4464,9 @@ export interface SbCreds {
   useSaved?: boolean;
 }
 
-/** Public instances to choose with a tap. Any other is typed in. */
-const INSTANCES = [
-  { name: 'spacebar.chat', host: 'spacebar.chat' },
-  { name: 'Harmony', host: 'harmony.melodychat.org' },
-];
-
-/** The Spacebar half of the sign-in page (fields, facts). */
+/** The Spacebar or Harmony part of the sign-in page (fields, facts). Harmony is one place, so it has no instance to type. */
 export function SbLoginForm({
+  side,
   busy,
   error,
   steps,
@@ -4483,11 +4480,12 @@ export function SbLoginForm({
   onError,
   log,
 }: {
+  side: SbSide;
   busy: boolean;
   error: string;
   steps: string[];
   mfa: boolean;
-  saved: SavedSbAccount | null;
+  saved: Omit<SavedSbAccount, 'others'> | null;
   accounts: Omit<SavedSbAccount, 'others'>[];
   onUse: (a: Omit<SavedSbAccount, 'others'>) => void;
   onSubmit: (c: SbCreds) => void;
@@ -4496,17 +4494,9 @@ export function SbLoginForm({
   onError: (m: string) => void;
   log: (text: string, tone?: 'err' | 'dim') => void;
 }) {
-  const form = useRef({ instance: saved?.instance ?? '', login: saved?.login ?? '', password: '', code: '' });
-  // Which of the known instances is in the box (none typed: the first).
-  const hostOf = (v: string) => v.trim().toLowerCase().replace(/^https:\/\//, '').replace(/\/$/, '') || INSTANCES[0].host;
-  const [host, setHost] = useState(hostOf(form.current.instance));
-  const pickHost = (h: string) => {
-    if (busy) return;
-    form.current.instance = h;
-    setHost(h);
-    setHasSaved(savedFor(h, form.current.login));
-    lynx.createSelectorQuery().select('#sb-instance').invoke({ method: 'setValue', params: { value: h } }).exec();
-  };
+  const harmony = side === 'harmony';
+  const name = SIDE_NAME[side];
+  const form = useRef({ instance: saved?.instance ?? (harmony ? HARMONY_HOST : ''), login: saved?.login ?? '', password: '', code: '' });
   const [remember, setRemember] = useState(true);
   const savedFor = (instance: string, login: string) =>
     !!saved?.remember &&
@@ -4554,7 +4544,7 @@ export function SbLoginForm({
   return (
     <view className="Col">
       <text className="LoginHead">Sign in</text>
-      <text className="LoginSub">Any Spacebar instance: spacebar.chat, Harmony, or one you run yourself.</text>
+      <text className="LoginSub">{harmony ? 'With your Harmony account, from melodychat.org.' : 'Any Spacebar instance: spacebar.chat, or one you run yourself.'}</text>
       {accounts.length && !busy ? (
         <view className="LoginAccounts">
           {accounts.map((a) => (
@@ -4570,34 +4560,33 @@ export function SbLoginForm({
         </view>
       ) : null}
 
-      <text className="LoginLabel">Instance</text>
-      <Field
-        id="sb-instance"
-        placeholder="spacebar.chat"
-        defaultValue={saved?.instance}
-        autoFocus={!saved}
-        next="sb-login"
-        prev="sb-pw"
-        onInput={(v) => {
-          form.current.instance = v;
-          setHost(hostOf(v));
-          setHasSaved(savedFor(v, form.current.login));
-        }}
-        onConfirm={submit}
-      />
-      <view className="LoginPicks">
-        {INSTANCES.map((x) => (
-          <Pick key={x.host} label={x.name} on={host === x.host} onTap={() => pickHost(x.host)} />
-        ))}
-      </view>
+      {harmony ? null : (
+        <>
+          <text className="LoginLabel">Instance</text>
+          <Field
+            id="sb-instance"
+            placeholder="spacebar.chat"
+            defaultValue={saved?.instance}
+            autoFocus={!saved}
+            next="sb-login"
+            prev="sb-pw"
+            onInput={(v) => {
+              form.current.instance = v;
+              setHasSaved(savedFor(v, form.current.login));
+            }}
+            onConfirm={submit}
+          />
+        </>
+      )}
       <text className="LoginLabel">Email or phone</text>
       <Field
         id="sb-login"
         placeholder="you@example.org"
         type="text"
         defaultValue={saved?.login}
+        autoFocus={harmony && !saved}
         next="sb-pw"
-        prev="sb-instance"
+        prev={harmony ? 'sb-pw' : 'sb-instance'}
         onInput={(v) => {
           form.current.login = v;
           setHasSaved(savedFor(form.current.instance || 'spacebar.chat', v));
@@ -4610,7 +4599,7 @@ export function SbLoginForm({
         placeholder={hasSaved ? `Signed in before: saved in your ${VAULT_SHORT}` : 'Password'}
         type="password"
         autoFocus={!!saved && !saved.remember}
-        next="sb-instance"
+        next={harmony ? 'sb-login' : 'sb-instance'}
         prev="sb-login"
         onInput={(v) => (form.current.password = v)}
         onConfirm={submit}
@@ -4620,13 +4609,13 @@ export function SbLoginForm({
         on={remember}
         onChange={setRemember}
         label="Stay signed in"
-        hint={`Keeps the instance's sign-in token in your ${VAULT} (never your password). Signing out removes it.`}
+        hint={`Keeps ${harmony ? "Harmony's" : "the instance's"} sign-in token in your ${VAULT} (never your password). Signing out removes it.`}
       />
 
       {error ? <text className={`LoginError ${mo('enter-fade')}`}>{error}</text> : null}
       {error && looksLikeUsername(form.current.login) ? (
         <text className={`LoginHint ${mo('enter-fade')}`}>
-          Spacebar signs in with the email or phone number on your account, not your username. If your account has no email, add one in the instance's web client first.
+          {name} signs in with the email or phone number on your account, not your username. If your account has no email, add one in {harmony ? "Harmony's" : "the instance's"} web client first.
         </text>
       ) : null}
       {busy && !error && steps.length ? (
@@ -4646,7 +4635,7 @@ export function SbLoginForm({
         </view>
         <view className="Fact">
           <text className="FactLabel">E2EE</text>
-          <text className="FactValue FactValue-warn">not available on Spacebar</text>
+          <text className="FactValue FactValue-warn">not available on {name}</text>
         </view>
         <view className="Fact">
           <text className="FactLabel">SAVED</text>

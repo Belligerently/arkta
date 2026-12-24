@@ -246,7 +246,7 @@ const SETTINGS_SCHEMA: Record<string, readonly string[]> = {
   notify: ['off', 'names', 'text'],
   history: ['keep', 'off'],
   // Which platform's screens are showing (both can be signed in).
-  platform: ['xmpp', 'spacebar'],
+  platform: ['xmpp', 'spacebar', 'harmony'],
   previews: ['any', 'instance'],
   updates: ['auto', 'manual'],
   cache: ['keep', 'off'],
