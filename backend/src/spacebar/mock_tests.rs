@@ -18,7 +18,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use super::voice::{audio, devices, mock_server};
+use super::voice::mock_server;
+use crate::voice::{audio, devices};
 use super::{Params, SbCmd, start};
 use crate::ipc::{Command, ConnState, Event};
 
@@ -204,8 +205,13 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
             respond(&mut s, "500 Internal Server Error", &Value::Null).await
         }
         ("GET", "/api/v9/users/@me/settings") => {
+            // What was saved last, when serving the app.
+            let last = log.lock().unwrap().iter().rev().filter(|(m, p, _)| m == "PATCH" && p == "/api/v9/users/@me/settings").find_map(|(_, _, b)| {
+                serde_json::from_str::<Value>(b).ok()?.get_mut("guild_folders").map(Value::take)
+            });
+            let saved = last.unwrap_or_else(|| json!([{"id": 4, "name": "Fun", "color": 255, "guild_ids": ["7"]}]));
             respond(&mut s, "200 OK", &json!({"status": "online", "custom_status": {"text": "from before", "expires_at": null},
-                "guild_folders": [{"id": 4, "name": "Fun", "color": 255, "guild_ids": ["7"]}]})).await
+                "guild_folders": saved})).await
         }
         ("PATCH", "/api/v9/users/@me/settings") => respond(&mut s, "200 OK", &body).await,
         ("GET", "/api/v9/users/@me") => {
@@ -291,8 +297,30 @@ fn add_unread_guild(d: &mut Value, log: &Log) {
 }
 
 async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>, voice_port: u16) {
-    let Ok(mut ws) = tokio_tungstenite::accept_async(s).await else { return };
-    let send = |v: Value| Message::Text(v.to_string().into());
+    // Compressed when asked, as Spacebar does (unless this instance is one that can't).
+    let mut packs = false;
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+    #[allow(clippy::result_large_err)]
+    let look = |r: &Request, a: Response| {
+        packs = r.uri().query().is_some_and(|q| q.contains("compress=zlib-stream"));
+        Ok(a)
+    };
+    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(s, look).await else { return };
+    log.lock().unwrap().push(("WS".into(), "compress".into(), packs.to_string()));
+    if packs && log.lock().unwrap().iter().any(|(k, _, _)| k == "NOPACK") {
+        let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame { code: 4002.into(), reason: "".into() };
+        let _ = ws.close(Some(frame)).await;
+        return;
+    }
+    let z = Mutex::new(flate2::Compress::new(flate2::Compression::default(), true));
+    let send = |mut v: Value| {
+        // The type comes before the data, as from Spacebar.
+        let text = match v.as_object_mut().and_then(|o| o.remove("t")) {
+            Some(t) => v.to_string().replacen('{', &format!(r#"{{"t":{t},"#), 1),
+            None => v.to_string(),
+        };
+        if packs { Message::Binary(super::gateway::pack(&mut z.lock().unwrap(), text.as_bytes()).into()) } else { Message::Text(text.into()) }
+    };
     let _ = ws.send(send(json!({"op": 10, "d": {"heartbeat_interval": 45000}}))).await;
     let Some(Ok(Message::Text(t))) = ws.next().await else { return };
     let ident: Value = serde_json::from_str(&t).unwrap();
@@ -333,6 +361,10 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>, voice_port: u16)
     let mut ready = ready;
     if log.lock().unwrap().iter().any(|(k, _, _)| k == "SERVE") {
         add_unread_guild(&mut ready["d"], &log);
+        // Posing as a very large account, to measure with.
+        if std::env::var_os("ARKTA_MOCK_BIG").is_some() {
+            ready["d"]["guilds"].as_array_mut().unwrap().extend(super::gateway::frame_tests::big_guilds());
+        }
     }
     let _ = ws.send(send(ready)).await;
     let _ = ws.send(send(json!({"op": 0, "s": 1, "t": "READY_SUPPLEMENTAL", "d": {"guilds": [{"id": "7", "voice_states": [
@@ -369,11 +401,28 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>, voice_port: u16)
             if v["op"] == 3 {
                 log.lock().unwrap().push(("WS".into(), "3 activities".into(), v["d"]["activities"].to_string()));
                 log.lock().unwrap().push(("WS".into(), "3".into(), v["d"]["status"].as_str().unwrap_or("").into()));
+                // `serve_mock`: "Do not disturb" makes ana call you, "Idle" makes her give up.
+                let call = match v["d"]["status"].as_str() {
+                    Some("dnd") => Some(json!("20")),
+                    Some("idle") => Some(Value::Null),
+                    _ => None,
+                };
+                if let Some(to) = call.filter(|_| log.lock().unwrap().iter().any(|(k, _, _)| k == "SERVE")) {
+                    // Time to leave the app first.
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    let _ = ws.send(send(json!({"op": 0, "s": 5, "t": "VOICE_STATE_UPDATE", "d": {"user_id": "2", "guild_id": null, "channel_id": to, "session_id": "other",
+                        "self_mute": false, "self_deaf": false, "mute": false, "deaf": false, "suppress": false, "self_video": false}}))).await;
+                }
             }
             if v["op"] == 4 {
                 let d = &v["d"];
                 log.lock().unwrap().push(("WS".into(), "4".into(), d.to_string()));
                 let to = d["channel_id"].as_str().map(str::to_string);
+                // A direct message: ana picks up.
+                if to.as_deref() == Some("20") && to != in_voice {
+                    let _ = ws.send(send(json!({"op": 0, "s": 5, "t": "VOICE_STATE_UPDATE", "d": {"user_id": "2", "guild_id": null, "channel_id": "20", "session_id": "other",
+                        "self_mute": false, "self_deaf": false, "mute": false, "deaf": false, "suppress": false, "self_video": false}}))).await;
+                }
                 let state = json!({"user_id": "1", "guild_id": d["guild_id"], "channel_id": to, "session_id": "S",
                     "self_mute": d["self_mute"], "self_deaf": d["self_deaf"], "mute": false, "deaf": false, "suppress": false, "self_video": false});
                 // Leaving is told twice.
@@ -382,7 +431,7 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>, voice_port: u16)
                 }
                 if to.is_some() && to != in_voice {
                     let _ = ws.send(send(json!({"op": 0, "s": 6, "t": "VOICE_SERVER_UPDATE", "d": {
-                        "token": mock_server::TOKEN, "guild_id": d["guild_id"], "endpoint": format!("127.0.0.1:{voice_port}")}}))).await;
+                        "token": mock_server::TOKEN, "guild_id": d["guild_id"], "channel_id": if d["guild_id"].is_null() { d["channel_id"].clone() } else { Value::Null }, "endpoint": format!("127.0.0.1:{voice_port}")}}))).await;
                 }
                 in_voice = to;
             }
@@ -469,7 +518,7 @@ impl Events {
             let ev = tokio::time::timeout(Duration::from_secs(10), self.rx.recv())
                 .await
                 .unwrap_or_else(|_| panic!("timed out waiting for {what}; saw {:#?}", self.seen))
-                .expect("event channel closed");
+                .unwrap_or_else(|| panic!("stopped while waiting for {what}; saw {:#?}", self.seen));
             self.seen.push(serde_json::to_string(&ev).unwrap());
             if f(&ev) {
                 return ev;
@@ -1026,6 +1075,17 @@ async fn status_folders_and_account() {
 }
 
 #[tokio::test]
+async fn an_instance_that_cannot_compress_is_asked_plainly() {
+    let m = mock().await;
+    m.log.lock().unwrap().push(("NOPACK".into(), String::new(), String::new()));
+    let (tx, mut ev) = setup();
+    let _h = start(params(m.http_port, PASSWORD), tx).expect("start");
+    ev.until("ready", |e| matches!(e, Event::SbReady { .. })).await;
+    let asked: Vec<String> = m.log.lock().unwrap().iter().filter(|(k, p, _)| k == "WS" && p == "compress").map(|(_, _, b)| b.clone()).collect();
+    assert_eq!(asked, ["true", "false"]);
+}
+
+#[tokio::test]
 async fn wake_checks_the_gateway_and_reconnects_a_dead_one() {
     let m = mock().await;
     let (tx, mut ev) = setup();
@@ -1108,6 +1168,7 @@ async fn a_saved_sign_in_starts_from_what_was_kept() {
 /// get it back, leave. Sound is made up and recorded; the connection is a real one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_voice_call_from_start_to_end() {
+    let _turn = devices::TURN.lock().await;
     let played: Arc<Mutex<Vec<i16>>> = Default::default();
     let p = played.clone();
     *devices::FAKE.lock().unwrap() = Some(Arc::new(move || Box::new(audio::fake::Fake { tone: 440.0, played: p.clone(), rate: 48_000 })));
@@ -1122,7 +1183,7 @@ async fn a_voice_call_from_start_to_end() {
     assert_eq!((states.len(), states[0].user_id.as_str(), states[0].channel_id.as_deref(), states[0].muted), (1, "2", Some("12"), true));
 
     let state = |want: &'static str| move |e: &Event| matches!(e, Event::SbVoice { state, .. } if *state == want);
-    h.tx.send(SbCmd::Ui(Command::SbVoiceJoin { guild_id: Some("7".into()), channel_id: "12".into(), muted: false, deafened: false, input: None, output: None })).await.unwrap();
+    h.tx.send(SbCmd::Ui(Command::SbVoiceJoin { guild_id: Some("7".into()), channel_id: "12".into(), muted: false, deafened: false, input: None, output: None, volumes: Default::default() })).await.unwrap();
     ev.until("joining", state("joining")).await;
     ev.until("my voice state", |e| matches!(e, Event::SbVoiceState { state } if state.user_id == "1" && state.channel_id.as_deref() == Some("12"))).await;
     let c = ev.until("connected", state("connected")).await;
@@ -1153,6 +1214,17 @@ async fn a_voice_call_from_start_to_end() {
     ev.until("connected again", state("connected")).await;
     assert_eq!(m.voice.calls.load(Ordering::SeqCst), 2);
 
+    // Turned all the way down, she still speaks, but not for you.
+    let loud = |p: &Mutex<Vec<i16>>| {
+        let p = p.lock().unwrap();
+        p[p.len() - 9_600..].iter().map(|s| s.unsigned_abs()).max().unwrap()
+    };
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(loud(&played) > 1000);
+    h.tx.send(SbCmd::Ui(Command::SbVoiceVolume { user_id: "2".into(), percent: 0 })).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(loud(&played), 0);
+
     h.tx.send(SbCmd::Ui(Command::SbVoiceLeave)).await.unwrap();
     let end = ev.until("idle", state("idle")).await;
     assert!(matches!(end, Event::SbVoice { error: None, channel_id: None, .. }));
@@ -1165,6 +1237,15 @@ async fn a_voice_call_from_start_to_end() {
     for line in &ev.seen {
         assert!(!line.contains(mock_server::TOKEN) && !line.contains("someone-elses"), "voice token leaked: {line}");
     }
+    // A call in a direct message: no server, and the voice server says when the other one goes.
+    let dm = Command::SbVoiceJoin { guild_id: None, channel_id: "20".into(), muted: false, deafened: false, input: None, output: None, volumes: [("2".to_string(), 50)].into() };
+    m.voice.leaves.store(1, Ordering::SeqCst);
+    h.tx.send(SbCmd::Ui(dm)).await.unwrap();
+    ev.until("ana picked up", |e| matches!(e, Event::SbVoiceState { state } if state.user_id == "2" && state.channel_id.as_deref() == Some("20") && state.guild_id.is_none())).await;
+    let c = ev.until("connected in the conversation", state("connected")).await;
+    assert!(matches!(c, Event::SbVoice { guild_id: None, channel_id: Some(c), .. } if c == "20"));
+    ev.until("ana speaking there", |e| matches!(e, Event::SbSpeaking { user_id, on: true } if user_id == "2")).await;
+    ev.until("ana hung up", |e| matches!(e, Event::SbVoiceState { state } if state.user_id == "2" && state.channel_id.is_none())).await;
     ev.assert_no_secrets();
     *devices::FAKE.lock().unwrap() = None;
 }

@@ -910,7 +910,7 @@
 
 .SbRail { display: flex; flex-direction: column; align-items: center; width: 72px; flex-shrink: 0; height: 100%; }
 .SbRailTop { position: relative; width: 72px; height: 46px; }
-.RailList { flex: 1; width: 72px; }
+.RailList { position: relative; flex: 1; width: 72px; }
 .RailSep { width: 28px; height: 2px; margin: 6px 0px; border-radius: 1px; background-color: var(--line-strong); }
 .RailSlot { position: relative; display: flex; flex-direction: row; align-items: center; justify-content: center; width: 72px; height: 52px; }
 .RailPip {
@@ -1610,6 +1610,7 @@
 /* ============================================================
    Server folders on the rail, and arranging servers
    ============================================================ */
+.RailRow { position: relative; width: 72px; height: 52px; }
 .RailFolder { position: relative; display: flex; flex-direction: column; width: 72px; }
 .RailFolderBg { position: absolute; left: 10px; right: 10px; top: 0px; bottom: 0px; border-radius: 20px; }
 .RailFolderBtn { border-radius: 14px; box-shadow: none; }
@@ -1706,3 +1707,25 @@
 .CallTrouble { display: flex; flex-direction: row; align-items: flex-start; margin-top: 10px; padding: 9px 11px; border-radius: var(--r-row); background-color: var(--warn-tint); }
 .CallTroubleText { flex: 1; min-width: 0px; margin-left: 8px; color: var(--text); font-size: 12.5px; line-height: 17px; }
 .CallNote { margin-top: 14px; }
+.CallStateRow { display: flex; flex-direction: row; align-items: center; min-width: 0px; }
+.CallFaces { display: flex; flex-direction: row; justify-content: center; margin: 18px 0px 14px 0px; }
+.CallFace { display: flex; flex-direction: column; align-items: center; width: 128px; flex-shrink: 0; }
+.CallFaceName { display: flex; flex-direction: row; align-items: center; justify-content: center; margin-top: 8px; max-width: 120px; }
+.CallFaceText { color: var(--text); font-size: 13px; font-weight: 600; margin-left: 4px; min-width: 0px; }
+.VolumeRow { display: flex; flex-direction: row; align-items: center; margin-left: 6px; flex-shrink: 0; }
+.VolumeText { width: 44px; text-align: center; color: var(--text-3); font-size: 12px; }
+.VolumeText-set { color: var(--text); font-weight: 600; }
+.RingWrap { position: absolute; left: 0px; right: 0px; display: flex; flex-direction: column; align-items: center; }
+.RingCard { display: flex; flex-direction: column; width: 348px; max-width: 94%; padding: 14px; border-radius: var(--r-sheet); background-color: var(--canvas); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 18px 48px var(--shadow); }
+.RingWho { display: flex; flex-direction: row; align-items: center; }
+.RingText { display: flex; flex-direction: column; flex: 1; min-width: 0px; margin-left: 12px; }
+.RingName { color: var(--text); font-size: 15.5px; font-weight: 700; }
+.RingNote { color: var(--text-2); font-size: 12.5px; line-height: 17px; margin-top: 2px; }
+.RingActions { display: flex; flex-direction: row; margin-top: 14px; }
+.RingGap { width: 10px; flex-shrink: 0; }
+.RingBtn { display: flex; flex-direction: row; align-items: center; justify-content: center; flex: 1; height: 42px; border-radius: 21px; cursor: pointer; }
+.RingBtn-no { background-color: #c4362b; }
+.RingBtn-yes { background-color: #1d8a4e; }
+.RingBtnText { color: #ffffff; font-size: 14px; font-weight: 600; margin-left: 8px; }
+.XMissed { display: flex; flex-direction: row; align-items: center; }
+.XMissedText { color: var(--text); font-size: 14px; margin-left: 8px; }

@@ -178,6 +178,8 @@ export function previewSbState(which: string): SbState {
     : [];
   general.push(...mdMsgs);
   // sbicons: channel icons on the Info category and its channels.
+  // sbmany: more servers than fit.
+  if (which.includes('sbmany')) for (let i = 0; i < 20; i++) guilds.push({ ...guilds[1], id: `${200 + i}`, name: `${'ABCDEFGHIJKLMNOPQRST'[i]} server`, icon: null, channels: [] });
   if (which.includes('sbicons')) guilds[0].channels = guilds[0].channels!.map((c) => (['20', '21', '22'].includes(c.id) ? { ...c, icon: `h${c.id}` } : c));
   // sb04: inline emoji, a covered picture, a blocked person's messages, slow mode, muted channels.
   if (which.includes('sb04')) {
@@ -271,7 +273,9 @@ export function previewSbState(which: string): SbState {
           ].map((v) => [v.user_id, { ...v, guild_id: '7', channel_id: '34' }])
         )
       : {},
-    call: which.includes('sbcall') ? { state: which.includes('sbcallwait') ? 'connecting' : 'connected', guildId: '7', channelId: '34', trouble: which.includes('sbcalltrouble') ? 'silent_microphone' : null } : null,
+    call: which.includes('sbcall') ? { state: which.includes('sbcallwait') ? 'connecting' : 'connected', guildId: '7', channelId: '34', trouble: which.includes('sbcalltrouble') ? 'silent_microphone' : null, since: now - 154_000 } : null,
+    // sbring: someone calls in a direct message.
+    ring: which.includes('sbring') ? { channelId: '70', userId: '102', at: now } : null,
     speaking: which.includes('sbcall') && !which.includes('sbcallwait') ? { '101': true } : {},
     activity: { '101': 'Shipping 0.4 today', '102': '☕ back in 10', '105': 'Watching main' },
     users: Object.fromEntries([me, theo, priya, jun, ana, bot, rory, sam, spam].map((u) => [u.id, u])),

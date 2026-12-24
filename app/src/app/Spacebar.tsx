@@ -5,6 +5,7 @@
 // Same theme and motion as the XMPP screens, laid out the way Spacebar
 // (Discord-style) communities are organised: guilds → categories → channels.
 
+import { steady } from './steady';
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { Backdrop, Scrim, ScrimLayer, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
@@ -53,6 +54,7 @@ import {
   toWire,
   canSend,
   channelGroups,
+  dmAvatar,
   VOICE,
   channelTitle,
   dmTitle,
@@ -107,10 +109,13 @@ import {
 import { ChannelSheet, ConfirmSheet, JoinSheet, NameSheet, RoleEditor, RolePicker, SheetFrame } from './SbSheets';
 import { BansTab, DevicesSheet, EmojiTab, FileTray, GifPicker, GuildPictures, InviteOptions, InvitesTab, NoteBox, NotifySheet, PollSheet, ProfileEditor, ReactorsSheet, TimeoutSheet, slowLabel, type Draft } from './SbExtras';
 import { FriendsPage } from './SbFriends';
-import { ArrangeSheet, FolderTile, folderColor, folderName, type ArrangePage } from './SbServers';
+import { ArrangeSheet, FolderTile, folderColor, folderName, saveServers, type ArrangePage } from './SbServers';
+import { atRest, backAtRest, boxAtRest, useRailDrag, type RailDrag } from './raildrag';
+import { dropped, railRows } from './railorder';
 import { accountPlace } from './SbAccount';
 import { StatusSheet, atLabel } from './SbStatus';
 import { CallBar, VoiceChannel, VoiceSheet, voiceCtl, type AudioChoice, type VoiceCtl } from './SbVoice';
+import { CallBtn } from './calls';
 import { InboxPanel } from './SbInbox';
 import { inlinePlain, mayHaveMarkdown, parseMd, type Block, type Inline } from './markdown';
 
@@ -158,7 +163,8 @@ function guildOf(s: SbState, channelId: string | null): SbGuild | undefined {
 
 // ---------------------------------------------------------------- rail
 
-function RailItem({
+const RailItem = steady(RailItemView);
+function RailItemView({
   id,
   label,
   src,
@@ -169,6 +175,7 @@ function RailItem({
   index,
   onTap,
   onHold,
+  still,
 }: {
   id: string;
   label: string;
@@ -182,6 +189,8 @@ function RailItem({
   index: number;
   onTap: () => void;
   onHold?: () => void;
+  /** Just dropped here: no entrance. */
+  still?: boolean;
 }) {
   const p = usePalette();
   const { hover, pressed, bind } = useHover();
@@ -194,7 +203,7 @@ function RailItem({
     .join('')
     .toUpperCase();
   return (
-    <view className={`RailSlot ${mo('enter-row')}`} style={{ animationDelay: `${Math.min(index, 10) * 24}ms` }}>
+    <view className={`RailSlot ${still ? '' : mo('enter-row')}`} style={{ animationDelay: `${Math.min(index, 10) * 24}ms` }}>
       <view className={`RailPip ${active ? 'RailPip-on' : unread ? 'RailPip-unread' : hover ? 'RailPip-hover' : ''}`} />
       <view
         {...bind}
@@ -224,7 +233,8 @@ function RailItem({
 }
 
 /** A folder of servers: a tile that opens to show them. */
-function RailFolder({ s, folder, open, index, onToggle, onView, onHold, onHoldGuild }: { s: SbState; folder: Extract<RailEntry, { kind: 'folder' }>; open: boolean; index: number; onToggle: () => void; onView: (id: string) => void; onHold: () => void; onHoldGuild: (id: string) => void }) {
+const RailFolder = steady(RailFolderView);
+function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, onView, onHold, onHoldGuild }: { /** Its row on the bar (railorder.ts). */ at: number; drag: RailDrag; /** Servers dropped somewhere: they do not come in again. */ landed: string[]; s: SbState; folder: Extract<RailEntry, { kind: 'folder' }>; open: boolean; index: number; onToggle: () => void; onView: (id: string) => void; onHold?: () => void; onHoldGuild?: (id: string) => void }) {
   const p = usePalette();
   const { hover, pressed, bind } = useHover();
   const color = folderColor(folder.color, p.accent);
@@ -232,8 +242,9 @@ function RailFolder({ s, folder, open, index, onToggle, onView, onHold, onHoldGu
   const unread = folder.guilds.reduce((n, g) => n + unreadIn(s, g.id), 0);
   const mentions = folder.guilds.reduce((n, g) => n + mentionsIn(s, g.id), 0);
   return (
-    <view className="RailFolder">
-      {open ? <view className={`RailFolderBg ${mo('enter-fade')}`} style={{ backgroundColor: `${color}33` }} /> : null}
+    <view className="RailFolder" style={boxAtRest(drag.turn)}>
+      {open ? <view className={`RailFolderBg ${mo('enter-fade')}`} style={{ backgroundColor: `${color}33`, ...backAtRest(drag.turn) }} /> : null}
+      <view className="RailRow" style={atRest(drag.turn)} {...drag.row(at)}>
       <view className={`RailSlot ${mo('enter-row')}`} style={{ animationDelay: `${Math.min(index, 10) * 24}ms` }}>
         {open ? null : <view className={`RailPip ${inside ? 'RailPip-on' : unread ? 'RailPip-unread' : hover ? 'RailPip-hover' : ''}`} />}
         <view
@@ -253,19 +264,47 @@ function RailFolder({ s, folder, open, index, onToggle, onView, onHold, onHoldGu
           </view>
         ) : null}
       </view>
+      </view>
       {open
         ? folder.guilds.map((g, i) => (
-            <RailItem key={g.id} id={g.id} label={g.name} src={s.images[`g:${g.id}`]} active={s.view === g.id} unread={unreadIn(s, g.id)} mentions={mentionsIn(s, g.id)} index={i} onTap={() => onView(g.id)} onHold={() => onHoldGuild(g.id)} />
+            <view key={g.id} className="RailRow" style={atRest(drag.turn)} {...drag.row(at + 1 + i)}>
+            <RailItem still={landed.includes(g.id)} id={g.id} label={g.name} src={s.images[`g:${g.id}`]} active={s.view === g.id} unread={unreadIn(s, g.id)} mentions={mentionsIn(s, g.id)} index={i} onTap={() => onView(g.id)} onHold={onHoldGuild && (() => onHoldGuild(g.id))} />
+            </view>
           ))
         : null}
     </view>
   );
 }
 
-function Rail({ s, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, onHold }: { s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; xmppUnread: number; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void }) {
+const Rail = steady(RailView);
+function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, onHold }: { s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; xmppUnread: number; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void; /** Dragged into a new order. */ onArrange: (next: RailEntry[]) => void; held: MainThreadRef<boolean> }) {
   const p = usePalette();
   const sw = useHover();
   const add = useHover();
+  const entries = railEntries(s.guilds, s.settings?.folders);
+  const rows = railRows(entries, (id) => openFolders.includes(`f:${id}`));
+  // Kept: one that lost its mark would come in again at the next drop.
+  const [landed, setLanded] = useState<string[]>([]);
+  const holdRow = (i: number) => {
+    const r = rows[i];
+    if (r) onHold(r.folder ? { at: 'folder', id: Number(r.id) } : { at: 'server', id: r.id });
+  };
+  const drag = useRailDrag({
+    // Not before your list has come from the instance: a new one would replace it.
+    on: !!s.settings && rows.length > 1,
+    touch: isTouch(),
+    rows,
+    held,
+    onDrop: (i, to) => {
+      if (to.gap === i && to.home === rows[i].home) return;
+      setLanded((l) => (l.includes(rows[i].id) ? l : [...l, rows[i].id]));
+      onArrange(dropped(entries, rows, i, to));
+    },
+    onHold: holdRow,
+  });
+  // With a finger, the menu opens when it lets go: until then it may turn into a drag.
+  const taps = !(isTouch() && s.settings && rows.length > 1);
+  let row = 0;
   return (
     <view className="SbRail">
       <view className={`SbRailTop ${framed() ? 'SbRailTop-phone' : ''}`}>
@@ -273,23 +312,29 @@ function Rail({ s, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, o
       </view>
       <RailItem id={HOME} label="Direct messages" icon="chat" active={s.view === HOME} unread={unreadIn(s, HOME)} mentions={mentionsIn(s, HOME)} index={0} onTap={() => onView(HOME)} />
       <view className="RailSep" />
-      <scroll-view className="RailList SwipeScroll" scroll-orientation="vertical">
-        {railEntries(s.guilds, s.settings?.folders).map((e, i) =>
-          e.kind === 'folder' ? (
+      <scroll-view className="RailList SwipeScroll" scroll-orientation="vertical" bounces={isTouch()} {...drag.list}>
+        {entries.map((e, i) => {
+          const at = row;
+          row += rows[at].span;
+          return e.kind === 'folder' ? (
             <RailFolder
               key={`f${e.id}`}
               s={s}
               folder={e}
               open={openFolders.includes(`f:${e.id}`)}
               index={i + 1}
+              at={at}
+              drag={drag}
+              landed={landed}
               onToggle={() => onFolder(`f:${e.id}`)}
               onView={onView}
-              onHold={() => onHold({ at: 'folder', id: e.id })}
-              onHoldGuild={(id) => onHold({ at: 'server', id })}
+              onHold={taps ? () => onHold({ at: 'folder', id: e.id }) : undefined}
+              onHoldGuild={taps ? (id) => onHold({ at: 'server', id }) : undefined}
             />
           ) : (
+            <view key={e.guild.id} className="RailRow" style={atRest(drag.turn)} {...drag.row(at)}>
             <RailItem
-              key={e.guild.id}
+              still={landed.includes(e.guild.id)}
               id={e.guild.id}
               label={e.guild.name}
               src={s.images[`g:${e.guild.id}`]}
@@ -298,10 +343,11 @@ function Rail({ s, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, o
               mentions={mentionsIn(s, e.guild.id)}
               index={i + 1}
               onTap={() => onView(e.guild.id)}
-              onHold={() => onHold({ at: 'server', id: e.guild.id })}
+              onHold={taps ? () => onHold({ at: 'server', id: e.guild.id }) : undefined}
             />
-          )
-        )}
+            </view>
+          );
+        })}
         <view className="RailSlot">
           <view className="RailPip" />
           <view {...add.bind} className={`RailBtn RailAdd ${add.hover ? 'RailAdd-on' : ''} ${add.pressed ? 'Pressed-icon' : ''}`} bindtap={onAdd}>
@@ -321,7 +367,8 @@ function Rail({ s, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, o
 
 // ---------------------------------------------------------------- channel list
 
-function ChanRow({
+const ChanRow = steady(ChanRowView, { bags: ['threads'] });
+function ChanRowView({
   label,
   icon,
   avatar,
@@ -415,10 +462,6 @@ function ChanRow({
   );
 }
 
-function dmAvatar(s: SbState, c: SbChannel) {
-  const r = c.recipients[0];
-  return r ? { id: r.id, src: s.images[`u:${r.id}`] } : { id: c.id };
-}
 
 /** Guild name (opens the server menu) with its banner underneath. */
 function GuildHead({ s, guild, open, onTap }: { s: SbState; guild: SbGuild; open: boolean; onTap: () => void }) {
@@ -444,8 +487,10 @@ function GuildHead({ s, guild, open, onTap }: { s: SbState; guild: SbGuild; open
   );
 }
 
-function ChannelPane({
+const ChannelPane = steady(ChannelPaneView, { bags: ['ctl'], raw: ['otherBar'] });
+function ChannelPaneView({
   s,
+  otherBar,
   width,
   menuOpen,
   guildMenuOpen,
@@ -466,6 +511,7 @@ function ChannelPane({
   onCall,
   onPerson,
 }: {
+  otherBar: (strip: boolean) => any;
   ctl: VoiceCtl;
   /** Show the call you're in. */
   onCall: () => void;
@@ -653,6 +699,7 @@ function ChannelPane({
         <view className="ListPad" />
       </scroll-view>
       <CallBar s={s} ctl={ctl} onOpen={onCall} />
+      {otherBar(false)}
       <view {...me.bind} className={`Account ${me.hover || menuOpen ? 'Account-hover' : ''} ${me.pressed ? 'Pressed-row' : ''}`} bindtap={onMenu}>
         <Avatar id={s.me?.id ?? '?'} label={userName(s.me)} src={s.me ? s.images[`u:${s.me.id}`] : null} size={26} />
         <view className="AccountInfo">
@@ -728,14 +775,15 @@ interface MsgCtx {
   /** Add +1 to an existing reaction (needs only Read Message History). */
   canReactExisting: boolean;
   editing: string | null;
-  render: (t: string) => string;
+  /** These three take the state from the one drawing, so it is drawn again when names change. */
+  render: (t: string, s: SbState) => string;
   /** Message text with mentions highlighted (tap a person to see their profile). */
   /** `size`: the text's size class when it isn't a message's own (a heading). */
-  rich: (t: string, size?: string) => any;
+  rich: (t: string, s: SbState, size?: string) => any;
   /** Open a link; `masked` when its text hides where it goes, which is asked first. */
   onLink: (url: string, masked: boolean) => void;
   /** Whether a message mentions you (its group is highlighted). */
-  ping: (m: SbMsg) => boolean;
+  ping: (m: SbMsg, s: SbState) => boolean;
   onReply: (m: SbMsg) => void;
   onEdit: (m: SbMsg) => void;
   onDelete: (m: SbMsg) => void;
@@ -970,7 +1018,7 @@ function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
           ) : null}
           {e.title ? (
             <text className={`SbEmbedTitle ${e.url ? 'SbEmbedTitle-link' : ''}`} bindtap={e.url ? () => openUrl(e.url!) : undefined}>
-              {e.url ? ctx.render(e.title) : inlineNodes(mdLine(e.title), ctx)}
+              {e.url ? ctx.render(e.title, ctx.s) : inlineNodes(mdLine(e.title), ctx)}
             </text>
           ) : null}
           {e.url && !e.title && !e.description ? (
@@ -981,7 +1029,7 @@ function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
           {e.description ? <Md text={e.description} ctx={ctx} cls="SbEmbedText" /> : null}
           {e.fields.map((f, i) => (
             <view key={i} className="SbEmbedField">
-              <text className="SbEmbedFieldName">{ctx.render(f.name)}</text>
+              <text className="SbEmbedFieldName">{ctx.render(f.name, ctx.s)}</text>
               <Md text={f.value} ctx={ctx} cls="SbEmbedText" />
             </view>
           ))}
@@ -1134,7 +1182,7 @@ function Spoiler({ plain, children }: { plain: string; children: any }) {
 function inlineNodes(kids: Inline[], ctx: MsgCtx, k = '', size?: string): any[] {
   return kids.map((n, i) => {
     const key = `${k}${i}`;
-    if (n.t === 'text') return ctx.rich(n.text, size);
+    if (n.t === 'text') return ctx.rich(n.text, ctx.s, size);
     if (n.t === 'code')
       return (
         <text key={key} className="SbCode" style={MONO}>
@@ -1152,7 +1200,7 @@ function inlineNodes(kids: Inline[], ctx: MsgCtx, k = '', size?: string): any[] 
     }
     if (n.t === 'spoiler')
       return (
-        <Spoiler key={key} plain={ctx.render(inlinePlain(n.kids))}>
+        <Spoiler key={key} plain={ctx.render(inlinePlain(n.kids), ctx.s)}>
           {inlineNodes(n.kids, ctx, `${key}.`, size)}
         </Spoiler>
       );
@@ -1225,7 +1273,7 @@ function MdBlocks({ blocks, ctx, cls }: { blocks: Block[]; ctx: MsgCtx; cls: str
 /** Message (or embed) text with Spacebar's markdown. */
 function Md({ text, ctx, cls }: { text: string; ctx: MsgCtx; cls: string }) {
   const blocks = useMemo(() => (mayHaveMarkdown(text) ? parseMd(text) : null), [text]);
-  if (!blocks) return <text className={cls}>{ctx.rich(text)}</text>;
+  if (!blocks) return <text className={cls}>{ctx.rich(text, ctx.s)}</text>;
   if (!blocks.length) return null;
   if (blocks.length === 1 && blocks[0].t === 'p') return <text className={cls}>{inlineNodes(blocks[0].kids, ctx)}</text>;
   return (
@@ -1393,7 +1441,8 @@ function BotTag({ s, u }: { s: SbState; u: SbUser | null | undefined }) {
   );
 }
 
-function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUser; msgs: SbMsg[]; onProfile: (userId: string) => void }) {
+const MsgGroup = steady(MsgGroupView, { bags: ['ctx'] });
+function MsgGroupView({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUser; msgs: SbMsg[]; onProfile: (userId: string) => void }) {
   const p = usePalette();
   const { s, guild } = ctx;
   const name = memberName(s, guild?.id, author);
@@ -1404,7 +1453,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
   const replyName = reply?.author ? memberName(s, guild?.id, reply.author) : null;
   const replyColor = reply?.author && guild ? roleColor(guild, s.members[guild.id]?.[reply.author.id]) : null;
   return (
-    <view {...groupClaimProps(ctx.claim, first.key, ctx.canWrite)} className={`SbGroup ${ctx.ping(first) ? 'SbGroup-ping' : ''}`}>
+    <view {...groupClaimProps(ctx.claim, first.key, ctx.canWrite)} className={`SbGroup ${ctx.ping(first, s) ? 'SbGroup-ping' : ''}`}>
       {reply ? (
         <view className="SbReply" bindtap={reply.id ? () => ctx.onJump(reply.id!) : undefined} accessibility-element accessibility-label="Show the message this replies to">
           <view className="SbReplyHook" />
@@ -1419,7 +1468,7 @@ function MsgGroup({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUse
           <BotTag s={s} u={reply.author} />
           {reply.author ? (
             <text className="SbReplyText L1" text-maxline="1">
-              {reply.content ? ctx.render(reply.content) : 'Click to see attachment'}
+              {reply.content ? ctx.render(reply.content, s) : 'Click to see attachment'}
             </text>
           ) : null}
         </view>
@@ -1479,7 +1528,7 @@ function PinsPanel({ s, ctx, pins, onClose, onJump }: { s: SbState; ctx: MsgCtx;
                 <text className="SbTime">{timeLabel(m.ts)}</text>
               </view>
               <text className="SbPinText" text-maxline="3">
-                {m.content ? ctx.render(m.content) : m.attachments.length ? `📎 ${m.attachments[0].filename}` : 'A message Arkta can\'t show here'}
+                {m.content ? ctx.render(m.content, s) : m.attachments.length ? `📎 ${m.attachments[0].filename}` : 'A message Arkta can\'t show here'}
               </text>
               <view className="SbPinActs">
                 {m.id ? (
@@ -1615,7 +1664,7 @@ function SearchPanel({ s, ctx, guild, channelId, onClose, onSearch, onOpen }: {
                 <text className="SbTime">{dateLabel(m.ts)}</text>
               </view>
               <text className="SbPinText" text-maxline="3">
-                {m.content ? ctx.render(m.content) : m.attachments.length ? `📎 ${m.attachments[0].filename}` : "A message Arkta can't show here"}
+                {m.content ? ctx.render(m.content, s) : m.attachments.length ? `📎 ${m.attachments[0].filename}` : "A message Arkta can't show here"}
               </text>
             </view>
           ))}
@@ -1641,7 +1690,8 @@ const PREVIEW_FILES: Draft[] = [
   { id: 'p3', filename: 'release-notes.pdf', size: 48213, image: false, spoiler: false },
 ];
 
-function SbConvo({
+const SbConvo = steady(SbConvoView);
+function SbConvoView({
   s,
   id,
   membersOpen,
@@ -1661,9 +1711,12 @@ function SbConvo({
   replyHook,
   standby,
   onNotify,
+  onCall,
 }: {
   /** The bell in the header: this channel's notifications. */
   onNotify?: () => void;
+  /** Direct messages: call, or show the call going on here. */
+  onCall?: () => void;
   /** Phones: back to the channel list (shows a back button). */
   onBack?: () => void;
   /** Phones: swipe a message to reply (the swipe itself is handled by the panel around this). */
@@ -1694,14 +1747,14 @@ function SbConvo({
   const ch = s.chans[id];
   const msgs = ch?.messages ?? [];
   const myRoles = guild && s.me ? s.members[guild.id]?.[s.me.id]?.roles : undefined;
-  const ping = (m: SbMsg) => mentionsYou(s, m, guild?.id);
+  const ping = (m: SbMsg, v = s) => mentionsYou(v, m, guild?.id);
   const keys = useMemo(() => msgs.map((m) => m.key), [msgs]);
   const win = useWindow(keys, !!ch?.jumped);
   const settled = useSettled(msgs.length > 0);
   const items = useMemo(() => sbTimeline(win.start ? msgs.slice(win.start) : msgs, Date.now(), ch?.newAfter ?? null, ping), [msgs, win.start, ch?.newAfter, s.me?.id, myRoles]);
   const authors = useMemo(() => msgs.map((m) => m.author), [msgs]);
-  const render = (t: string) => readable(t, s, authors);
-  const rich = (t: string, size?: string) => richNodes(readableParts(t, s, authors, guild?.id), onProfile, (eid, name, key) => <InlineEmoji key={key} s={s} media={(k, url) => command({ type: 'sb_media', key: k, url })} id={eid} name={name} />, size);
+  const render = (t: string, v = s) => readable(t, v, authors);
+  const rich = (t: string, v = s, size?: string) => richNodes(readableParts(t, v, authors, guild?.id), onProfile, (eid, name, key) => <InlineEmoji key={key} s={v} media={(k, url) => command({ type: 'sb_media', key: k, url })} id={eid} name={name} />, size);
   const onLink = (url: string, masked: boolean) => (masked ? onAskLink(url) : openUrl(url));
   const dm = info.kind === 1 || info.kind === 3;
   const thread = isThread(info.kind);
@@ -2119,6 +2172,7 @@ function SbConvo({
             title="Search this server"
           />
         ) : null}
+        {onCall ? <CallBtn on={s.call?.channelId === id} onTap={onCall} /> : null}
         <IconBtn icon="bookmark" active={pinsOpen} onTap={() => (act({ t: 'search', guild: guild?.id ?? '', query: null }), act({ t: 'pins', channel: pinsOpen ? null : id }))} title="Pinned messages" />
         {onNotify && !isCompact() ? <IconBtn icon={isMuted(s, id, guild?.id ?? HOME) ? 'bellOff' : 'bell'} onTap={onNotify} title="Notifications" /> : null}
         {guild ? <IconBtn icon="users" active={membersOpen} onTap={onToggleMembers} title="Members" /> : null}
@@ -2445,7 +2499,8 @@ function SbWelcome({ s }: { s: SbState }) {
 
 const STATUS_LABEL: Record<string, string> = { online: 'Online', idle: 'Idle', dnd: 'Do not disturb', offline: 'Offline' };
 
-function MemberRow({ s, guild, e, index, onTap }: { s: SbState; guild: SbGuild; e: SbListEntry; index: number; onTap: () => void }) {
+const MemberRow = steady(MemberRowView);
+function MemberRowView({ s, guild, e, index, onTap }: { s: SbState; guild: SbGuild; e: SbListEntry; index: number; onTap: () => void }) {
   const p = usePalette();
   const { hover, pressed, bind } = useHover();
   const uid = e.member.user.id;
@@ -2478,7 +2533,8 @@ function MemberRow({ s, guild, e, index, onTap }: { s: SbState; guild: SbGuild; 
   );
 }
 
-function MemberPanel({
+const MemberPanel = steady(MemberPanelView);
+function MemberPanelView({
   s,
   guild,
   className,
@@ -3290,7 +3346,8 @@ function LeaveSheet({ guild, exiting, onClose, onLeave }: { guild: SbGuild; exit
 
 // ---------------------------------------------------------------- shell
 
-export function SbShell({
+export const SbShell = steady(SbShellView, { raw: ['otherBar'] });
+function SbShellView({
   s,
   width,
   preview,
@@ -3318,7 +3375,15 @@ export function SbShell({
   onChatState,
   audio,
   onAudio,
+  onVolume,
+  endOther,
+  otherBar,
 }: {
+  onVolume: (id: string, percent: number) => void;
+  /** Ends the XMPP call before you join one here. */
+  endOther: () => void;
+  /** The bar of an XMPP call that is going on. */
+  otherBar: (strip: boolean) => any;
   /** The microphone and speakers chosen for calls. */
   audio: AudioChoice;
   onAudio: (a: AudioChoice) => void;
@@ -3413,7 +3478,7 @@ export function SbShell({
   // The call you're in.
   const [callOpen, setCallOpen] = useState(preview.includes('sbcallsheet'));
   const callP = usePresence(callOpen);
-  const ctl = voiceCtl(s, act, command, audio);
+  const ctl = voiceCtl(s, act, command, audio, endOther);
   const [customOpen, setCustomOpen] = useState(preview.includes('sbstatus'));
   const customP = usePresence(customOpen);
   const [arrange, setArrange] = useState<ArrangePage | null>(
@@ -3699,7 +3764,9 @@ export function SbShell({
   useEffect(() => {
     if (!mainShown) setSlidIn(false);
   }, [mainShown]);
+  const railHeld = useMainThreadRef(false);
   const listSwipe = useSwipe({
+    held: railHeld,
     on: gestures && !mainShown && !!lastHere,
     width,
     peek: peekRef,
@@ -3762,6 +3829,7 @@ export function SbShell({
     const g = viewGuild;
     const out: SheetAction[] = [];
     const rows = unreadRows(s, g?.id ?? HOME, c.id);
+    if (c.kind === VOICE) out.push({ icon: 'chat', label: 'Open chat', onTap: () => onOpen(c.id) });
     if (rows.length) out.push({ icon: 'checks', label: 'Mark as read', onTap: () => ackRows(rows, true) });
     if (g) {
       out.push({ icon: isMuted(s, c.id, g.id) ? 'bellOff' : 'bell', label: 'Notifications', onTap: () => setNotifyFor({ guildId: g.id, channelId: c.id }) });
@@ -3788,10 +3856,11 @@ export function SbShell({
       {(() => {
         const list = (
         <>
-      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} />
+      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} held={railHeld} onArrange={(next) => saveServers(s, next, act, command)} />
       <ChannelPane
         s={s}
         ctl={ctl}
+        otherBar={otherBar}
         onCall={() => setCallOpen(true)}
         onPerson={(id) => profile(id, viewGuild)}
         lit={s.active ?? (compact ? s.lastIn[s.view] ?? null : null)}
@@ -3837,6 +3906,7 @@ export function SbShell({
           </view>
         ) : null}
         {compact ? <CallBar s={s} ctl={ctl} onOpen={() => setCallOpen(true)} strip /> : null}
+        {compact ? otherBar(true) : null}
         {s.conn !== 'online' ? (
           <view className={`Banner ${mo('enter-fade')}`}>
             {s.conn === 'disconnected' ? null : <Spinner size={11} />}
@@ -3865,6 +3935,7 @@ export function SbShell({
               onAskThread={(channelId, m) => setThreadAsk({ channelId, m })}
               claim={gestures ? claim : undefined}
               replyHook={replyHook}
+              onCall={s.dms.some((d) => d.id === convoId) ? () => (s.call?.channelId === convoId ? setCallOpen(true) : ctl.join(null, s.dms.find((d) => d.id === convoId)!)) : undefined}
               onNotify={() => (activeGuild && s.active ? setNotifyFor({ guildId: activeGuild.id, channelId: s.active }) : s.active && onToggleCollapsed(`m:${s.active}`))}
             />
           ) : s.view === HOME ? (
@@ -4066,7 +4137,7 @@ export function SbShell({
         ]}
       />
       {arrangeP.mounted && lastArrange.current ? <ArrangeSheet s={s} start={lastArrange.current} exiting={arrangeP.state === 'exit'} onClose={() => setArrange(null)} command={command} act={act} /> : null}
-      {callP.mounted ? <VoiceSheet s={s} ctl={ctl} audio={audio} exiting={callP.state === 'exit'} onAudio={onAudio} onClose={() => setCallOpen(false)} onPerson={(id) => (setCallOpen(false), profile(id, s.guilds.find((g) => g.id === s.call?.guildId)))} command={command} /> : null}
+      {callP.mounted ? <VoiceSheet s={s} ctl={ctl} audio={audio} onVolume={onVolume} exiting={callP.state === 'exit'} onAudio={onAudio} onClose={() => setCallOpen(false)} onPerson={(id) => (setCallOpen(false), profile(id, s.guilds.find((g) => g.id === s.call?.guildId)))} command={command} /> : null}
       {customP.mounted ? (
         <StatusSheet
           s={s}

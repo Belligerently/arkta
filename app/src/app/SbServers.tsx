@@ -34,18 +34,20 @@ export function FolderTile({ s, guilds, size }: { s: SbState; guilds: SbGuild[];
   );
 }
 
+/** Save the server list. Shown at once; the backend says so again, or puts back what the instance has. */
+export function saveServers(s: SbState, next: RailEntry[], act: (a: SbAction) => void, command: (c: Command) => void) {
+  if (!s.settings) return;
+  const folders = toFolders(next);
+  act({ t: 'event', ev: { type: 'sb_settings', settings: { ...s.settings, folders } } });
+  command({ type: 'sb_set_folders', folders });
+}
+
 /** Put servers in order and in folders. Each change is saved at once. */
 export function ArrangeSheet({ s, start, exiting, onClose, command, act }: { s: SbState; start: ArrangePage; exiting: boolean; onClose: () => void; command: (c: Command) => void; act: (a: SbAction) => void }) {
   const p = usePalette();
   const [page, setPage] = useState<ArrangePage>(start);
   const entries = railEntries(s.guilds, s.settings?.folders);
-  const save = (next: RailEntry[]) => {
-    if (!s.settings) return;
-    const folders = toFolders(next);
-    // Shown at once; the backend says so again, or puts back what the instance has.
-    act({ t: 'event', ev: { type: 'sb_settings', settings: { ...s.settings, folders } } });
-    command({ type: 'sb_set_folders', folders });
-  };
+  const save = (next: RailEntry[]) => saveServers(s, next, act, command);
   const folders = entries.filter((e): e is Folder => e.kind === 'folder');
   const folder = page.at === 'folder' ? folders.find((f) => f.id === page.id) : undefined;
   const server = page.at === 'server' ? s.guilds.find((g) => g.id === page.id) : undefined;

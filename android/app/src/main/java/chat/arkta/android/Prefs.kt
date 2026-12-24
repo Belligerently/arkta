@@ -37,9 +37,11 @@ class Prefs(private val dir: File, private val preview: () -> Boolean) {
             "cache" to listOf("keep", "off"),
             // The version of the terms accepted here.
             "terms" to listOf("1"),
+            "noise" to listOf("on", "off"),
+            "sounds" to listOf("on", "off"),
         )
-        /** The chosen microphone and speakers: ids, so any text of a sane length. */
-        private val SETTINGS_IDS = listOf("voiceInput", "voiceOutput")
+        /** The chosen microphone and speakers, and people's volumes: any text of a sane length. */
+        private val SETTINGS_IDS = listOf("voiceInput", "voiceOutput", "volumes")
 
         private val COLLAPSED_ID = Regex("^[ctmf]:[0-9]{1,25}$")
         private val COLLAPSED_XMPP = Regex("^x:(rooms|people)$")

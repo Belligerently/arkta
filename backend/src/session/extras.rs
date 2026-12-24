@@ -165,7 +165,7 @@ pub(super) fn reactions_payload(id: &str, emojis: &[String]) -> Element {
     Element::from(Reactions { id: id.to_string(), reactions: list.into_iter().map(|emoji| Reaction { emoji }).collect() })
 }
 
-fn store_hint() -> Element {
+pub(super) fn store_hint() -> Element {
     Element::builder("store", NS_HINTS).build()
 }
 
@@ -325,6 +325,8 @@ async fn put_file(job: &UploadJob, slot: &SlotResult) -> Result<(), String> {
 pub(super) fn offline_event(cmd: &Command, message: &str) -> Option<Event> {
     match cmd {
         Command::GetMedia { key, .. } => Some(Event::Media { key: key.clone(), data: None }),
+        Command::XCallStart { jid, .. } => Some(Event::XCall { state: "idle", jid: jid.clone(), incoming: false, video: false, error: Some("Arkta isn't connected right now. Try again in a moment.".into()) }),
+        Command::XCallAnswer { .. } | Command::XCallEnd | Command::XCallMute { .. } | Command::XCallUse { .. } => None,
         Command::SendFile { client_id, to, room, .. } => Some(Event::Error {
             code: "not_connected",
             message: message.to_string(),
@@ -352,6 +354,8 @@ impl Ctx {
             Command::InviteToRoom { room, jid, reason } => self.invite(stream, room, jid, reason).await,
             Command::Moderate { room, nick, action, reason } => self.moderate(stream, room, nick, action, reason).await,
             Command::SetSubject { room, subject } => self.set_subject(stream, room, subject).await,
+            Command::XCallStart { jid, muted, input, output } => self.call_start(stream, &jid, muted, crate::voice::audio::Choice { input, output }).await,
+            Command::XCallAnswer { muted, input, output } => self.call_answer(stream, muted, crate::voice::audio::Choice { input, output }).await,
             cmd @ (Command::OmemoChat { .. } | Command::OmemoSet { .. } | Command::OmemoTrust { .. }) => self.on_omemo_command(stream, cmd).await,
             _ => {}
         }

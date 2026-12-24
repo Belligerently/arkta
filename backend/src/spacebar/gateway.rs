@@ -4,12 +4,15 @@
 //! The Spacebar gateway: a JSON WebSocket (protocol v8 on Spacebar) that
 //! delivers READY and live events. One call of [`run_once`] is one connection.
 
+use std::io::{BufReader, Read};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use flate2::{Decompress, FlushDecompress, Status};
 use futures::{SinkExt, StreamExt};
-use serde::Deserialize;
-use serde_json::value::RawValue;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -22,7 +25,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use super::api::{self, SbError};
 use super::manage::MAX_NOTE;
 use super::{Ctx, Next, SbCmd};
-use crate::ipc::{ConnState, Event};
+use crate::ipc::{ConnState, Event, SbGuild};
 
 pub enum End {
     /// We closed it (UI asked). `logout` = sign out too.
@@ -46,6 +49,9 @@ fn gw_error(host: &str, what: &str) -> SbError {
 async fn open(ctx: &Ctx) -> Result<Ws, SbError> {
     let mut url = ctx.rest.ep.gateway.clone();
     url.query_pairs_mut().clear().append_pair("encoding", "json");
+    if !ctx.plain.load(Ordering::Relaxed) {
+        url.query_pairs_mut().append_pair("compress", "zlib-stream");
+    }
     connect(&url).await
 }
 
@@ -118,28 +124,36 @@ fn identify(token: &str, status: &str, activities: &[Value]) -> Message {
     Message::Text(d.to_string().into())
 }
 
+/// Connects and reads the hello, which carries the heartbeat interval (ms). An instance that can't
+/// compress closes the connection or says nothing: it is asked again, plainly, from then on.
+async fn greet(ctx: &Ctx, z: &mut Decompress) -> Result<(Ws, u64), End> {
+    loop {
+        let mut ws = open(ctx).await.map_err(|e| if e.code == "sb_tls" { End::Fatal(e) } else { End::Retry(e) })?;
+        let host = &ctx.rest.host;
+        let end = match tokio::time::timeout(Duration::from_secs(15), next_json(&mut ws, z)).await {
+            Ok(Some(Ok(Msg { v, .. }))) if v["op"] == 10 => {
+                return Ok((ws, v["d"]["heartbeat_interval"].as_u64().unwrap_or(41_250).clamp(5_000, 120_000)));
+            }
+            Ok(Some(Err(end))) => end,
+            // Just dropped: that says nothing about compression.
+            Ok(None) => return Err(End::Retry(SbError::new("sb_protocol", format!("The gateway at {host} didn't say hello.")))),
+            _ => End::Retry(SbError::new("sb_protocol", format!("The gateway at {host} didn't say hello."))),
+        };
+        if ctx.plain.swap(true, Ordering::Relaxed) {
+            return Err(end);
+        }
+    }
+}
+
 /// One gateway connection: hello, identify, then events until it ends.
 /// `ready` is set once READY arrives on this connection.
 pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut bool) -> End {
-    // The synced settings load alongside: identify sends the status from them.
-    let (ws, ()) = tokio::join!(open(ctx), ctx.load_settings());
-    let mut ws = match ws {
-        Ok(ws) => ws,
-        Err(e) if e.code == "sb_tls" => return End::Fatal(e),
-        Err(e) => return End::Retry(e),
-    };
     let host = ctx.rest.host.clone();
-
-    // Hello carries the heartbeat interval.
-    let interval = match tokio::time::timeout(Duration::from_secs(15), next_json(&mut ws)).await {
-        Ok(Some(Ok(v))) if v.get("op").and_then(Value::as_u64) == Some(10) => v
-            .get("d")
-            .and_then(|d| d.get("heartbeat_interval"))
-            .and_then(Value::as_u64)
-            .unwrap_or(41_250)
-            .clamp(5_000, 120_000),
-        Ok(Some(Err(end))) => return end,
-        _ => return End::Retry(SbError::new("sb_protocol", format!("The gateway at {host} didn't say hello."))),
+    let mut z = Decompress::new(true);
+    // The synced settings load alongside: identify sends the status from them.
+    let ((mut ws, interval), ()) = match tokio::join!(greet(ctx, &mut z), ctx.load_settings()) {
+        (Ok(x), y) => (x, y),
+        (Err(end), ()) => return end,
     };
     let Some(token) = ctx.rest.token() else {
         return End::Fatal(SbError::new("sb_auth", "Not signed in."));
@@ -179,8 +193,8 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
                     return End::Retry(gw_error(&host, "talk to"));
                 }
             }
-            msg = next_json(&mut ws) => {
-                let v = match msg {
+            msg = next_json(&mut ws, &mut z) => {
+                let Msg { v, guilds } = match msg {
                     Some(Ok(v)) => v,
                     Some(Err(end)) => return end,
                     None => return End::Retry(SbError::new("sb_network", format!("Lost the connection to {host}."))),
@@ -195,7 +209,7 @@ pub async fn run_once(ctx: &Ctx, rx: &mut mpsc::Receiver<SbCmd>, ready: &mut boo
                         if t == "READY" {
                             *ready = true;
                         }
-                        dispatch(ctx, t, d);
+                        dispatch(ctx, t, d, guilds);
                         if t == "READY" {
                             for h in held.drain(..) {
                                 if ws.send(Message::Text(h.to_string().into())).await.is_err() {
@@ -274,12 +288,18 @@ fn heartbeats(first: Duration, period: Duration) -> tokio::time::Interval {
 }
 
 /// Next JSON payload, skipping pings. `Err` carries how the socket ended.
-async fn next_json(ws: &mut Ws) -> Option<Result<Value, End>> {
+async fn next_json(ws: &mut Ws, z: &mut Decompress) -> Option<Result<Msg, End>> {
     loop {
         match ws.next().await? {
             Ok(Message::Text(t)) => match parse_frame(&t) {
                 Some(v) => return Some(Ok(v)),
                 None => continue,
+            },
+            Ok(Message::Binary(b)) => match read_packed(z, &b) {
+                Ok(Some(v)) => return Some(Ok(v)),
+                Ok(None) => continue,
+                // What follows can't be read any more: start over.
+                Err(_) => return Some(Err(End::Retry(SbError::new("sb_network", "The gateway sent something Arkta can't read.")))),
             },
             Ok(Message::Close(frame)) => {
                 let code = frame.map(|f| f.code).unwrap_or(CloseCode::Normal);
@@ -298,35 +318,199 @@ async fn next_json(ws: &mut Ws) -> Option<Result<Value, End>> {
     }
 }
 
-/// A gateway frame with `d` left unparsed until we know which event it is.
-#[derive(Deserialize)]
-struct Frame<'a> {
-    op: Option<u64>,
-    s: Option<i64>,
-    t: Option<String>,
-    #[serde(borrow)]
-    d: Option<&'a RawValue>,
+/// What a gateway does to one message (for the mock instance).
+#[cfg(test)]
+pub(super) fn pack(z: &mut flate2::Compress, data: &[u8]) -> Vec<u8> {
+    let (start, mut out) = (z.total_in(), Vec::with_capacity(data.len() / 2 + 128));
+    loop {
+        let room = out.capacity() - out.len();
+        let done = (z.total_in() - start) as usize;
+        z.compress_vec(&data[done..], &mut out, flate2::FlushCompress::Sync).unwrap();
+        if (z.total_in() - start) as usize == data.len() && out.len() < out.capacity() {
+            return out;
+        }
+        out.reserve(room.max(1024) * 2);
+    }
 }
 
-/// Parse one gateway frame into `{op, s, t, d}`. READY is by far the largest
-/// payload (every guild with its members, emojis, read states, settings…), so
-/// only the parts `dispatch` reads are built; serde skips the rest unallocated.
-fn parse_frame(text: &str) -> Option<Value> {
-    let f: Frame = serde_json::from_str(text).ok()?;
-    let d = match f.d {
-        None => Value::Null,
-        Some(raw) if f.t.as_deref() == Some("READY") => serde_json::from_str::<ReadyLite>(raw.get()).ok()?.into_value(),
-        Some(raw) => serde_json::from_str(raw.get()).ok()?,
-    };
-    let mut m = Map::new();
-    m.insert("op".into(), f.op.map_or(Value::Null, Value::from));
-    m.insert("s".into(), f.s.map_or(Value::Null, Value::from));
-    m.insert("t".into(), f.t.map_or(Value::Null, Value::from));
-    m.insert("d".into(), d);
-    Some(Value::Object(m))
+/// The most one message may unpack to.
+const MAX_UNPACKED: usize = 512 << 20;
+
+/// Unpacks one message of the connection's compressed stream piece by piece, so that not even READY
+/// (tens of MB on a big account) is ever in memory whole.
+struct Unpack<'a> {
+    z: &'a mut Decompress,
+    rest: &'a [u8],
+    left: usize,
 }
 
-/// Put the present fields into a JSON object (missing and null are the same to `dispatch`).
+impl Read for Unpack<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
+        loop {
+            let (was_in, was_out) = (self.z.total_in(), self.z.total_out());
+            let status = self.z.decompress(self.rest, buf, FlushDecompress::Sync).map_err(|_| bad("damaged"))?;
+            let taken = (self.z.total_in() - was_in) as usize;
+            let made = (self.z.total_out() - was_out) as usize;
+            self.rest = &self.rest[taken..];
+            if made > 0 {
+                self.left = self.left.checked_sub(made).ok_or_else(|| bad("too large"))?;
+                return Ok(made);
+            }
+            if self.rest.is_empty() {
+                return Ok(0);
+            }
+            if taken == 0 || matches!(status, Status::StreamEnd) {
+                return Err(bad("ended"));
+            }
+        }
+    }
+}
+
+/// One gateway message: `{op, s, t, d}`, with READY's servers taken out of `d`.
+#[derive(Debug, PartialEq)]
+struct Msg {
+    v: Value,
+    guilds: Vec<ReadyGuild>,
+}
+
+/// A server in READY, already in the form Arkta keeps.
+#[derive(Debug, PartialEq)]
+struct ReadyGuild {
+    id: Option<String>,
+    /// None: unavailable right now.
+    guild: Option<SbGuild>,
+    presences: Vec<Value>,
+}
+
+impl From<Value> for ReadyGuild {
+    fn from(mut v: Value) -> Self {
+        let presences = match v.get_mut("presences").map(Value::take) {
+            Some(Value::Array(p)) => p,
+            _ => Vec::new(),
+        };
+        ReadyGuild { id: v.get("id").and_then(Value::as_str).map(String::from), guild: api::guild_from(&v), presences }
+    }
+}
+
+/// One compressed message. `Ok(None)`: not something Arkta understands. `Err`: the stream is broken.
+fn read_packed(z: &mut Decompress, packed: &[u8]) -> std::io::Result<Option<Msg>> {
+    let size = if packed.len() < 2048 { 4096 } else { 64 << 10 };
+    let mut from = BufReader::with_capacity(size, Unpack { z, rest: packed, left: MAX_UNPACKED });
+    let v = serde_json::Deserializer::from_reader(&mut from).deserialize_map(MsgVisitor).ok();
+    // The next message continues the same stream, so this one has to be used up either way.
+    std::io::copy(&mut from, &mut std::io::sink())?;
+    Ok(v)
+}
+
+fn parse_frame(text: &str) -> Option<Msg> {
+    serde_json::Deserializer::from_str(text).deserialize_map(MsgVisitor).ok()
+}
+
+/// Reads a message in one go. READY is by far the largest (every server with its members, emojis,
+/// read states, settings…): what `dispatch` doesn't read is skipped, and each server is turned into
+/// what Arkta keeps before the next is read.
+struct MsgVisitor;
+
+impl<'de> Visitor<'de> for MsgVisitor {
+    type Value = Msg;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a gateway message")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Msg, A::Error> {
+        let mut out = Map::new();
+        for k in ["op", "s", "t", "d"] {
+            out.insert(k.into(), Value::Null);
+        }
+        let mut guilds = Vec::new();
+        while let Some(k) = map.next_key::<String>()? {
+            let v = match k.as_str() {
+                "op" | "s" | "t" => map.next_value()?,
+                // (Spacebar sends `t` first. In the other order READY is read whole, below.)
+                "d" if out["t"] == "READY" => map.next_value_seed(Ready(&mut guilds))?,
+                "d" => map.next_value()?,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                    continue;
+                }
+            };
+            out.insert(k, v);
+        }
+        if out["t"] == "READY"
+            && let Some(Value::Array(all)) = out.get_mut("d").and_then(Value::as_object_mut).and_then(|d| d.remove("guilds"))
+        {
+            guilds = all.into_iter().map(ReadyGuild::from).collect();
+        }
+        Ok(Msg { v: Value::Object(out), guilds })
+    }
+}
+
+/// What `dispatch` reads of READY, besides the servers.
+const READY_KEYS: [&str; 8] = ["user", "read_state", "merged_members", "private_channels", "relationships", "presences", "user_guild_settings", "session_id"];
+
+/// READY's `d`.
+struct Ready<'a>(&'a mut Vec<ReadyGuild>);
+
+impl<'de> DeserializeSeed<'de> for Ready<'_> {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Ready<'_> {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("READY")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut out = Map::new();
+        while let Some(k) = map.next_key::<String>()? {
+            if k == "guilds" {
+                map.next_value_seed(Guilds(self.0))?;
+            } else if READY_KEYS.contains(&k.as_str()) {
+                out.insert(k, map.next_value()?);
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(Value::Object(out))
+    }
+}
+
+/// READY's list of servers.
+struct Guilds<'a>(&'a mut Vec<ReadyGuild>);
+
+impl<'de> DeserializeSeed<'de> for Guilds<'_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Guilds<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a list of servers")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while let Some(g) = seq.next_element::<GuildLite>()? {
+            self.0.push(g.into_value().into());
+        }
+        Ok(())
+    }
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+}
+
+/// Put the present fields into a JSON object (missing and null are the same to `api`).
 macro_rules! lite_object {
     ($self:ident: $($f:ident),*) => {{
         let mut m = Map::new();
@@ -335,22 +519,8 @@ macro_rules! lite_object {
     }};
 }
 
-/// The READY fields `dispatch` uses.
-#[derive(Deserialize)]
-struct ReadyLite {
-    user: Option<Value>,
-    read_state: Option<Value>,
-    guilds: Option<Vec<GuildLite>>,
-    merged_members: Option<Value>,
-    private_channels: Option<Value>,
-    relationships: Option<Value>,
-    presences: Option<Value>,
-    user_guild_settings: Option<Value>,
-    session_id: Option<Value>,
-}
-
 /// The guild fields `api::guild_from` and the presence pass use (not members,
-/// emojis, stickers, voice states…).
+/// stickers, voice states…).
 #[derive(Deserialize)]
 struct GuildLite {
     id: Option<Value>,
@@ -377,18 +547,6 @@ struct EmojiLite {
     animated: Option<Value>,
 }
 
-impl ReadyLite {
-    fn into_value(self) -> Value {
-        let guilds = self.guilds.map(|g| Value::Array(g.into_iter().map(GuildLite::into_value).collect()));
-        let rest = ReadyLite { guilds: None, ..self };
-        let mut m = lite_object!(rest: user, read_state, merged_members, private_channels, relationships, presences, user_guild_settings, session_id);
-        if let Some(g) = guilds {
-            m.insert("guilds".into(), g);
-        }
-        Value::Object(m)
-    }
-}
-
 impl GuildLite {
     fn into_value(self) -> Value {
         let emojis = self.emojis.map(|e| {
@@ -403,7 +561,7 @@ impl GuildLite {
     }
 }
 
-fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
+fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
     match t {
         "READY" => {
             let Some(user) = d.get("user").and_then(api::user_from) else { return };
@@ -418,22 +576,27 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
                 *s = d.get("session_id").and_then(Value::as_str).map(|i| crate::avatar::hex(&sha2::Sha256::digest(i.as_bytes())));
             }
             ctx.voice_ready(d.get("session_id").and_then(Value::as_str));
-            let empty = Vec::new();
-            let raw = d.get("guilds").and_then(Value::as_array).unwrap_or(&empty);
-            let guilds: Vec<_> = raw.iter().filter_map(api::guild_from).collect();
             // merged_members[i] holds your membership in guilds[i].
             let merged = d.get("merged_members").and_then(Value::as_array);
-            let members: Vec<_> = raw
+            let members: Vec<_> = servers
                 .iter()
                 .enumerate()
                 .filter_map(|(i, g)| {
-                    let gid = g.get("id").and_then(Value::as_str)?;
+                    let gid = g.id.as_deref()?;
                     let m = merged?.get(i)?.as_array()?.first()?;
                     let mut m = m.clone();
                     if m.get("user").is_none() {
                         m["user"] = d.get("user").cloned().unwrap_or(Value::Null);
                     }
                     api::member_from(&m, Some(gid))
+                })
+                .collect();
+            let mut guild_presences = Vec::new();
+            let guilds: Vec<_> = servers
+                .into_iter()
+                .filter_map(|g| {
+                    guild_presences.extend(g.presences);
+                    g.guild
                 })
                 .collect();
             let dms: Vec<_> = d
@@ -468,9 +631,8 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value) {
             ctx.emit(Event::SbReady { user: user.clone(), guilds, dms, members, relationships, read_states, notify: api::notify_list(d.get("user_guild_settings")) });
             ctx.emit_settings();
             // Friends' (and guild members') presence as of now.
-            let guild_presences = raw.iter().filter_map(|g| g.get("presences").and_then(Value::as_array)).flatten();
             let top = d.get("presences").and_then(Value::as_array).into_iter().flatten();
-            for p in top.chain(guild_presences).take(5000) {
+            for p in top.chain(&guild_presences).take(5000) {
                 presence(ctx, p);
             }
             ctx.emit(Event::SbState {
@@ -773,12 +935,13 @@ mod live {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let ctx = super::Ctx::new(super::api::Rest::new(http, ep, origin.key), tx);
         let mut ws = super::open(&ctx).await.expect("gateway");
-        let hello = tokio::time::timeout(std::time::Duration::from_secs(15), super::next_json(&mut ws))
+        let hello = tokio::time::timeout(std::time::Duration::from_secs(15), super::next_json(&mut ws, &mut flate2::Decompress::new(true)))
             .await
             .expect("hello in time")
             .expect("socket open")
             .ok()
-            .expect("json");
+            .expect("json")
+            .v;
         println!("hello: op {} interval {}", hello["op"], hello["d"]["heartbeat_interval"]);
         assert_eq!(hello["op"], 10);
         let _ = ws.close(None).await;
@@ -786,7 +949,7 @@ mod live {
 }
 
 #[cfg(test)]
-mod frame_tests {
+pub(super) mod frame_tests {
     use super::*;
 
     #[test]
@@ -806,36 +969,141 @@ mod frame_tests {
                     "roles": [{"id": "7", "name": "@everyone"}], "threads": [], "presences": [{"user": {"id": "2"}, "status": "online"}],
                     "members": [{"user": {"id": "2"}}, {"user": {"id": "3"}}],
                     "emojis": [{"id": "e"}], "stickers": [], "voice_states": []
-                }]
+                }, {"id": "6", "unavailable": true}]
             }
         })
         .to_string();
-        let v = parse_frame(&text).unwrap();
+        // The order Spacebar sends them in, and the other one.
+        for text in [text.replacen('{', r#"{"t":"READY","#, 1), text] {
+        let Msg { v, guilds } = parse_frame(&text).unwrap();
         assert_eq!((v["op"].as_u64(), v["s"].as_i64(), v["t"].as_str()), (Some(0), Some(1), Some("READY")));
         let d = &v["d"];
-        for k in ["user", "guilds", "merged_members", "private_channels", "relationships", "presences"] {
+        for k in ["user", "merged_members", "private_channels", "relationships", "presences", "read_state"] {
             assert!(d.get(k).is_some(), "kept {k}");
         }
-        assert!(d.get("read_state").is_some(), "kept read_state (unread sync)");
-        for k in ["users", "user_settings"] {
-            assert!(d.get(k).is_none(), "dropped {k}");
+        assert!(d.get("guilds").is_none());
+        assert_eq!(d.get("users").is_some(), !text.starts_with(r#"{"t""#), "dropped users when it can be");
+        let g = guilds[0].guild.as_ref().unwrap();
+        assert_eq!((guilds.len(), guilds[0].id.as_deref(), guilds[0].presences.len()), (2, Some("7"), 1));
+        assert_eq!((g.name.as_str(), g.owner_id.as_deref(), g.member_count, g.channels.as_ref().unwrap().len(), g.roles.as_ref().unwrap().len()), ("G", None, Some(3), 1, 1));
+        // One that is unavailable keeps its place: memberships are matched by position.
+        assert_eq!((guilds[1].id.as_deref(), guilds[1].guild.is_none()), (Some("6"), true));
         }
-        let g = &d["guilds"][0];
-        for k in ["id", "name", "owner_id", "member_count", "properties", "channels", "roles", "threads", "presences"] {
-            assert!(g.get(k).is_some(), "kept guild {k}");
-        }
-        for k in ["members", "stickers", "voice_states", "icon"] {
-            assert!(g.get(k).is_none(), "dropped guild {k}");
-        }
-        assert_eq!(api::guild_from(g).unwrap().name, "G");
     }
 
     #[test]
     fn other_events_are_parsed_whole() {
-        let v = parse_frame(r#"{"op":0,"s":5,"t":"MESSAGE_CREATE","d":{"id":"1","extra":{"a":[1]}}}"#).unwrap();
+        // Who is in voice: also a list of servers, but one that is read as it is.
+        let v = parse_frame(r#"{"op":0,"t":"READY_SUPPLEMENTAL","s":2,"d":{"guilds":[{"id":"7","voice_states":[{"user_id":"2"}]}]}}"#).unwrap();
+        assert_eq!((v.v["d"]["guilds"][0]["voice_states"][0]["user_id"].as_str(), v.guilds.len()), (Some("2"), 0));
+        let v = parse_frame(r#"{"op":0,"s":5,"t":"MESSAGE_CREATE","d":{"id":"1","extra":{"a":[1]}}}"#).unwrap().v;
         assert_eq!(v["d"]["extra"]["a"][0], 1);
-        let hello = parse_frame(r#"{"op":10,"d":{"heartbeat_interval":41250}}"#).unwrap();
+        let hello = parse_frame(r#"{"op":10,"d":{"heartbeat_interval":41250}}"#).unwrap().v;
         assert_eq!((hello["op"].as_u64(), hello["t"].is_null()), (Some(10), true));
         assert!(parse_frame("not json").is_none());
+    }
+
+    fn user(i: usize) -> Value {
+        json!({"id": format!("9{i:017}"), "username": format!("user{i}"), "discriminator": "0001", "avatar": "0123456789abcdef0123456789abcdef", "bio": "x".repeat(60), "public_flags": 0})
+    }
+
+    /// A big account's servers: 60, with 200 channels, 300 members and 100 emojis each.
+    pub fn big_guilds() -> Vec<Value> {
+        (0..60)
+            .map(|g| {
+                let ow: Vec<Value> = (0..4).map(|o| json!({"id": format!("7{o:017}"), "type": 0, "allow": "1024", "deny": "2048"})).collect();
+                json!({
+                    "id": format!("1{g:017}"), "name": format!("Server {g}"), "icon": "0123456789abcdef0123456789abcdef", "owner_id": "1", "member_count": 300,
+                    "channels": (0..200).map(|c| json!({"id": format!("2{g:08}{c:08}"), "guild_id": format!("1{g:017}"), "type": 0, "name": format!("channel-{c}"), "topic": "y".repeat(80), "position": c, "permission_overwrites": ow, "last_message_id": "123456789012345678", "nsfw": false, "rate_limit_per_user": 0})).collect::<Vec<_>>(),
+                    "roles": (0..20).map(|r| json!({"id": format!("3{g:08}{r:08}"), "name": format!("role {r}"), "permissions": "104324673", "color": 3, "position": r, "hoist": false})).collect::<Vec<_>>(),
+                    "members": (0..300).map(|m| json!({"id": m, "user": user(m), "roles": ["1", "2", "3"], "joined_at": "2026-01-01T00:00:00.000Z", "nick": null, "settings": {"muted": false, "level": 0}})).collect::<Vec<_>>(),
+                    "emojis": (0..100).map(|e| json!({"id": format!("4{g:08}{e:08}"), "name": format!("emoji{e}"), "animated": false, "user": user(e), "roles": [], "available": true})).collect::<Vec<_>>(),
+                })
+            })
+            .collect()
+    }
+
+    fn big_ready() -> String {
+        json!({"op": 0, "s": 1}).to_string().replace('}', &format!(r#","t":"READY","d":{}}}"#, json!({"v": 8, "user": user(0), "session_id": "s", "guilds": big_guilds(), "private_channels": [], "relationships": [], "user_settings": {"a": 1}})))
+    }
+
+    #[test]
+    fn compressed_messages_read_like_plain_ones() {
+        let (mut pack_z, mut z) = (flate2::Compress::new(flate2::Compression::default(), true), Decompress::new(true));
+        let all = [
+            r#"{"op":10,"d":{"heartbeat_interval":41250}}"#.to_string(),
+            big_ready(),
+            r#"{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"1","content":"h\u00e9llo \ud83d\ude00 \"q\""}}"#.to_string(),
+            r#"{"op":11,"d":null}"#.to_string(),
+            r#"{"op":9,"d":false}"#.to_string(),
+            r#"{"op":0,"t":"X","s":4,"d":[1,-2,3.5,"a"]}"#.to_string(),
+            r#"{"d":{"id":"2"},"new":[{"a":1}],"t":"TYPING_START","s":3,"op":0}"#.to_string(),
+        ];
+        for text in &all {
+            let got = read_packed(&mut z, &pack(&mut pack_z, text.as_bytes())).unwrap();
+            assert!(got.is_some());
+            assert_eq!(got, parse_frame(text));
+        }
+        // Something unreadable in between doesn't upset what follows.
+        assert!(read_packed(&mut z, &pack(&mut pack_z, format!("not json{}", "x".repeat(300_000)).as_bytes())).unwrap().is_none());
+        assert!(read_packed(&mut z, &pack(&mut pack_z, br#"{"op":0,"t":"READY","d":[1,{"a":2}]} trailing"#)).unwrap().is_none());
+        assert_eq!(read_packed(&mut z, &pack(&mut pack_z, br#"{"op":11}"#)).unwrap().unwrap().v["op"], 11);
+        // Damage does, and is told apart.
+        assert!(read_packed(&mut z, &[0xff, 0x13, 0x55, 0x00, 0xff]).is_err());
+    }
+
+    /// Run alone: `cargo test --release gateway_peak -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "a measurement"]
+    async fn gateway_peak() {
+        let ep = || api::Endpoints { api: "http://127.0.0.1:9/api/v9".parse().unwrap(), cdn: "http://127.0.0.1:9".parse().unwrap(), gateway: "ws://127.0.0.1:9".parse().unwrap() };
+        let text = big_ready();
+        let packed = pack(&mut flate2::Compress::new(flate2::Compression::default(), true), text.as_bytes());
+        println!("READY: {:.1} MB plain, {:.2} MB compressed", text.len() as f64 / 1e6, packed.len() as f64 / 1e6);
+        for name in ["plain", "compressed"] {
+            // What the WebSocket hands over is part of the cost.
+            let base = crate::heap::mark();
+            let t = std::time::Instant::now();
+            let v = if name == "plain" {
+                let whole = text.clone();
+                parse_frame(&whole)
+            } else {
+                let whole = packed.clone();
+                read_packed(&mut Decompress::new(true), &whole).unwrap()
+            };
+            println!("{name}: peak {:.1} MB, {:.1} MB of it the parsed result, {:?}", crate::heap::peak(base), crate::heap::now(base), t.elapsed());
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let ctx = Ctx::new(api::Rest::new(api::http_client().unwrap(), ep(), "x".into()), tx);
+            let base = crate::heap::mark();
+            let v = v.unwrap();
+            dispatch(&ctx, "READY", &v.v["d"], v.guilds);
+            println!("  dispatch adds {:.1} MB", crate::heap::peak(base));
+            let base = crate::heap::mark();
+            while let Ok(e) = rx.try_recv() {
+                let line = serde_json::to_string(&e).unwrap();
+                if line.len() > 100_000 {
+                    println!("  event line {:.1} MB", line.len() as f64 / 1e6);
+                }
+            }
+            println!("  sending adds {:.1} MB", crate::heap::peak(base));
+        }
+        // The copy kept on this device: saving it, and showing it at the next start.
+        let v = read_packed(&mut Decompress::new(true), &packed).unwrap().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        dispatch(&Ctx::new(api::Rest::new(api::http_client().unwrap(), ep(), "x".into()), tx), "READY", &v.v["d"], v.guilds);
+        let ready = rx.recv().await.unwrap();
+        let dir = std::env::temp_dir().join("arkta-peak");
+        let c = super::super::cache::Cache::at(dir.clone(), "a", "t").unwrap();
+        let base = crate::heap::mark();
+        c.observe(&ready);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        println!("keeping a copy adds {:.1} MB", crate::heap::peak(base));
+        let base = crate::heap::mark();
+        let n = c.replay().len();
+        println!("showing it adds {:.1} MB ({n} events)", crate::heap::peak(base));
+        c.wipe();
+        if n == 0 {
+            panic!("nothing kept");
+        }
     }
 }

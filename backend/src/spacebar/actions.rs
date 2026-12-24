@@ -51,12 +51,13 @@ impl Ctx {
 
     pub(crate) fn ui(&self, cmd: Command) -> Next {
         match cmd {
-            Command::SbVoiceJoin { guild_id, channel_id, muted, deafened, input, output } => {
+            Command::SbVoiceJoin { guild_id, channel_id, muted, deafened, input, output, volumes } => {
+                self.voice_volumes(volumes);
                 self.voice_use(input, output);
                 return self.voice_join(guild_id, channel_id, muted, deafened);
             }
             Command::SbVoiceUse { input, output } => self.voice_use(input, output),
-            Command::SbVoiceDevices => self.voice_devices(),
+            Command::SbVoiceVolume { user_id, percent } => self.voice_volume(user_id, percent),
             Command::SbVoiceLeave => return self.voice_leave(),
             Command::SbVoiceMute { muted, deafened } => return self.voice_mute(muted, deafened),
             Command::SbEdit { channel_id, message_id, body } => {

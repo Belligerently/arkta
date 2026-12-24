@@ -17,6 +17,8 @@ import {
   type OmemoChat,
   type MyShow,
   type ReplyRef,
+  type SbVoiceTrouble,
+  type XCallState,
   type ReplyTo,
   type RoomInfo,
   type RoomStatus,
@@ -58,6 +60,8 @@ export interface Msg {
   cached?: boolean;
   /** OMEMO end-to-end encryption (absent: not end-to-end encrypted). */
   e2ee?: E2ee | null;
+  /** Not a message: they called and you didn't answer. */
+  missedCall?: boolean;
 }
 
 /** Whether a conversation id is a room occupant's private conversation (`room@service/nick`). */
@@ -330,9 +334,38 @@ export interface State {
   omemoOwn: { deviceId: number | null; fingerprint: string | null; error: string | null; locked?: boolean } | null;
   /** OMEMO state of 1:1 chats, by bare JID (lower case). */
   omemo: Record<string, OmemoChat>;
+  call: XCall | null;
+  callSpeaking: { me: boolean; them: boolean };
+  /** Your microphone off, and hearing nobody. Every call starts with both on. */
+  callMic: { muted: boolean; deafened: boolean };
 }
 
+/** Your XMPP call. */
+export interface XCall {
+  state: XCallState;
+  jid: string;
+  incoming: boolean;
+  /** They called with a picture, which Arkta doesn't show. */
+  video: boolean;
+  /** Connected since. */
+  since?: number;
+  trouble?: SbVoiceTrouble | null;
+  peerMuted?: boolean;
+}
+
+export const X_CALL_LABEL: Record<XCallState, string> = {
+  calling: 'Calling…',
+  ringing: 'Ringing…',
+  incoming: 'Calling you',
+  connecting: 'Connecting…',
+  connected: 'In a call',
+  reconnecting: 'Reconnecting…',
+};
+
+const NOT_CALLING = { call: null, callSpeaking: { me: false, them: false }, callMic: { muted: false, deafened: false } };
+
 export const initialState: State = {
+  ...NOT_CALLING,
   conn: 'disconnected',
   myJid: '',
   signedIn: false,
@@ -373,6 +406,7 @@ export type Action =
   | { t: 'signout' }
   | { t: 'open'; id: string; kind: Kind }
   | { t: 'close' }
+  | { t: 'callMic'; muted: boolean; deafened: boolean }
   | { t: 'outgoing'; chat: string; msg: Msg }
   | { t: 'failed'; key: string }
   /** You corrected one of your messages (sent with `replace`). */
@@ -555,7 +589,7 @@ function onEvent(s: State, ev: BackendEvent): State {
         n = { ...n, busy: false, loginError: '', signedIn: true, myJid: ev.jid ?? s.myJid };
       }
       if (ev.state === 'disconnected') {
-        n = { ...n, busy: false };
+        n = { ...n, ...NOT_CALLING, busy: false };
         // Rooms are gone with the session; keep history, mark them idle.
         const rooms: Record<string, Room> = {};
         for (const [k, r] of Object.entries(s.rooms)) rooms[k] = { ...r, status: 'idle', occupants: {} };
@@ -640,6 +674,35 @@ function onEvent(s: State, ev: BackendEvent): State {
         unread: !own && reading(s, peer) ? 0 : c.unread + (counts ? 1 : 0),
         mentions: !own && reading(s, peer) ? 0 : c.mentions + (counts ? 1 : 0),
       }));
+    }
+    case 'x_call': {
+      if (ev.state === 'idle') {
+        const n: State = { ...s, ...NOT_CALLING };
+        return ev.error ? addNotice(n, 'x_call', ev.error) : n;
+      }
+      const old = s.call?.jid === ev.jid ? s.call : null;
+      return {
+        ...s,
+        ...(old ? {} : NOT_CALLING),
+        call: { state: ev.state, jid: ev.jid, incoming: ev.incoming, video: ev.video, trouble: old?.trouble, peerMuted: old?.peerMuted, since: old?.since ?? (ev.state === 'connected' ? Date.now() : undefined) },
+        callSpeaking: ev.state === 'connected' ? s.callSpeaking : NOT_CALLING.callSpeaking,
+      };
+    }
+    case 'x_call_speaking':
+      return s.call ? { ...s, callSpeaking: { ...s.callSpeaking, [ev.me ? 'me' : 'them']: ev.on } } : s;
+    case 'x_call_peer_muted':
+      return s.call ? { ...s, call: { ...s.call, peerMuted: ev.on } } : s;
+    case 'x_call_trouble':
+      return s.call ? { ...s, call: { ...s.call, trouble: ev.what }, callMic: ev.what === 'denied' ? { ...s.callMic, muted: true } : s.callMic } : s;
+    case 'x_call_missed': {
+      // Someone you don't know can't fill the screen by trying again and again.
+      if (!ev.known) {
+        const message = `${ev.jid} tried to call you. They aren't one of your contacts, so it didn't ring.`;
+        return s.notices.some((n) => n.message === message) ? s : addNotice(s, 'x_call', message);
+      }
+      const msg: Msg = { key: `call-${nextSeq()}`, sender: ev.jid, own: false, body: 'Missed call', ts: ev.timestamp, status: 'received', missedCall: true };
+      const seen = reading(s, ev.jid);
+      return withChat(s, ev.jid, 'dm', (c) => ({ ...c, messages: insertSorted(c.messages, msg), unread: seen ? 0 : c.unread + 1, mentions: seen ? 0 : c.mentions + 1 }));
     }
     case 'chat_state': {
       const peer = bare(ev.from);
@@ -862,6 +925,8 @@ export function reduce(s: State, a: Action): State {
   switch (a.t) {
     case 'event':
       return onEvent(s, a.ev);
+    case 'callMic':
+      return { ...s, callMic: { muted: a.muted, deafened: a.deafened }, call: s.call && { ...s.call, trouble: s.call.trouble === 'no_speakers' ? s.call.trouble : null } };
     case 'signin':
       return { ...s, busy: true, loginError: '', loginSteps: [] };
     case 'loginError':

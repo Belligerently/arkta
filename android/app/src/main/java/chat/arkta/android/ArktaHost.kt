@@ -114,6 +114,14 @@ class ArktaHost(private val app: Context) {
             "sb_voice_mute",
             "sb_voice_devices",
             "sb_voice_use",
+            "sb_voice_volume",
+            "x_call_start",
+            "x_call_answer",
+            "x_call_end",
+            "x_call_mute",
+            "x_call_use",
+            "call_ring",
+            "call_settings",
             "sb_group_dm",
             "sb_notify_guild",
             "sb_notify_channel",
@@ -153,8 +161,12 @@ class ArktaHost(private val app: Context) {
             "sb_cache",
         )
 
+        private const val SB = "spacebar"
+        private const val XMPP = "xmpp"
         private const val DISCONNECTED = """{"type":"connection_state","state":"disconnected"}"""
         private const val SB_DISCONNECTED = """{"type":"sb_state","state":"disconnected"}"""
+        /** Calls need the phone's microphone, sound and screen: these come through here first. */
+        private val CALL_COMMANDS = setOf("sb_voice_join", "sb_voice_mute", "sb_voice_devices", "sb_voice_use", "x_call_start", "x_call_answer", "x_call_mute", "x_call_use", "call_ring")
         private const val WAKE = """{"type":"wake"}"""
         private val DIGITS_20 = Regex("^[0-9]{1,20}$")
         private val BAD_TO = Regex("[${Prefs.JS_SPACE}<>\"']")
@@ -211,7 +223,10 @@ class ArktaHost(private val app: Context) {
     private val picked = java.util.concurrent.ConcurrentHashMap<String, File>()
     private var pendingClick: Pair<String, String>? = null
 
-    val audio = CallAudio(app) { toUI(it) }
+    val audio = CallAudio(app, { prefs.loadSettings().optString("noise") == "off" }) { toUI(it) }
+    private val ringer = Ringer(app)
+    /** Who calls (platform, name, target), while it rings. */
+    private var ringing: Triple<String, String, String>? = null
     private val backend = Backend(
         app,
         secrets,
@@ -220,7 +235,10 @@ class ArktaHost(private val app: Context) {
         onExit = { code ->
             lastState = DISCONNECTED
             lastSbState = SB_DISCONNECTED
-            main.post { endCall() }
+            main.post {
+                endCall()
+                ring(null, false)
+            }
             toUI(JSONObject().put("type", "error").put("code", "backend").put("message", "Backend stopped unexpectedly ($code). Restarting…").toString())
             toUI(lastState)
             toUI(lastSbState)
@@ -253,6 +271,7 @@ class ArktaHost(private val app: Context) {
     /** MainActivity.onResume. */
     fun onForeground() {
         foreground = true
+        notifier.hideCall()
         if (wasAway) wake()
         wasAway = false
     }
@@ -261,6 +280,7 @@ class ArktaHost(private val app: Context) {
     fun onBackground() {
         foreground = false
         wasAway = true
+        ringing?.let { notifier.showCall(it.first, it.second, it.third) }
     }
 
     private fun watchNetwork() {
@@ -317,13 +337,15 @@ class ArktaHost(private val app: Context) {
             }
             "connection_state" -> {
                 lastState = line
+                if (line.contains("\"state\":\"disconnected\"")) main.post { endCall(XMPP) }
                 if (line.contains("\"state\":\"online\"")) main.post { activity?.maybeAskForNotifications() }
             }
-            "sb_voice" -> if (JSONObject(line).optString("state") == "idle") main.post { endCall() }
+            "sb_voice" -> if (JSONObject(line).optString("state") == "idle") main.post { endCall(SB) }
+            "x_call" -> if (JSONObject(line).optString("state") == "idle") main.post { endCall(XMPP) }
             "sb_state" -> {
                 lastSbState = line
                 if (line.contains("\"state\":\"online\"")) main.post { activity?.maybeAskForNotifications() }
-                if (line.contains("\"state\":\"disconnected\"")) main.post { endCall() }
+                if (line.contains("\"state\":\"disconnected\"")) main.post { endCall(SB) }
             }
             "ready" -> backend.resetRestarts()
         }
@@ -415,6 +437,7 @@ class ArktaHost(private val app: Context) {
         val c = pendingClick ?: return
         if (!uiReady || view == null) return
         pendingClick = null
+        if (c.first == Notifier.ANSWER) return toUI("{\"type\":\"call_action\",\"action\":\"answer\"}")
         toUI(JSONObject().put("type", "notification_click").put("platform", c.first).put("target", c.second).toString())
     }
 
@@ -433,7 +456,7 @@ class ArktaHost(private val app: Context) {
                 val type = args.opt("type")
                 if (type !is String || type !in ALLOWED) {
                     reply(Json.reply(false, "error" to "unknown command"))
-                } else if (type.startsWith("sb_voice_") && type != "sb_voice_leave") {
+                } else if (type in CALL_COMMANDS) {
                     main.post { voiceCommand(type, args) }
                     reply(Json.reply(true))
                 } else {
@@ -559,29 +582,40 @@ class ArktaHost(private val app: Context) {
 
     // ---- calls: the microphone, where the sound goes, and staying alive (main thread) ----
 
+    /** Which platform's call is on (a late "it ended" about the other one changes nothing). */
     @Volatile
-    var inCall = false
-        private set
+    private var callOn: String? = null
+    val inCall: Boolean get() = callOn != null
 
     private fun voiceCommand(type: String, args: JSONObject) {
         when (type) {
             "sb_voice_devices" -> audio.tell()
-            "sb_voice_use" -> audio.use(args.opt("output") as? String)
-            "sb_voice_join" -> {
+            "sb_voice_use", "x_call_use" -> audio.use(args.opt("output") as? String)
+            "call_ring" -> {
+                val tone = args.opt("tone")
+                val who = clip(args.opt("name"), 120)
+                val target = clip(args.opt("target"), 400)
+                val platform = args.opt("platform") as? String
+                ring(if (tone == "in" && who.isNotEmpty() && target.isNotEmpty() && (platform == SB || platform == XMPP)) Triple(platform!!, who, target) else null, tone == "in" && args.opt("quiet") != true)
+                // The tone you hear while it rings there is made with the rest of the call's sound.
+                backend.send(JSONObject().put("type", "call_ring").apply { if (tone == "out") put("tone", "out") }.toString())
+            }
+            "sb_voice_join", "x_call_start", "x_call_answer" -> {
+                val on = if (type == "sb_voice_join") SB else XMPP
                 audio.use(args.opt("output") as? String)
                 // The phone's devices are chosen here, not in the backend.
                 args.remove("input")
                 args.remove("output")
-                inCall = true
+                callOn = on
                 withMicrophone(args) {
                     // Left again while Android was asking.
-                    if (!inCall) return@withMicrophone
+                    if (callOn != on) return@withMicrophone
                     audio.begin()
                     CallService.start(app)
                     if (!backend.send(args.toString())) endCall()
                 }
             }
-            "sb_voice_mute" -> withMicrophone(args) {
+            "sb_voice_mute", "x_call_mute" -> withMicrophone(args) {
                 if (!inCall) return@withMicrophone
                 // Allowed just now: the notification's service has to say so.
                 CallService.start(app)
@@ -596,18 +630,34 @@ class ArktaHost(private val app: Context) {
         val done = { ok: Boolean ->
             if (!ok) args.put("muted", true)
             go()
-            if (!ok) toUI("{\"type\":\"sb_voice_trouble\",\"what\":\"denied\"}")
+            if (!ok) toUI("{\"type\":\"${if (callOn == XMPP) "x_call_trouble" else "sb_voice_trouble"}\",\"what\":\"denied\"}")
         }
         activity?.askForMicrophone(done) ?: done(false)
     }
 
     fun leaveCall() {
-        backend.send("{\"type\":\"sb_voice_leave\"}")
+        when (callOn) {
+            SB -> backend.send("{\"type\":\"sb_voice_leave\"}")
+            XMPP -> backend.send("{\"type\":\"x_call_end\"}")
+        }
         main.post { endCall() }
     }
 
-    private fun endCall() {
-        inCall = false
+    fun declineCall() {
+        main.post { ring(null, false) }
+        toUI("{\"type\":\"call_action\",\"action\":\"decline\"}")
+    }
+
+    private fun ring(who: Triple<String, String, String>?, aloud: Boolean) {
+        ringing = who
+        if (aloud) ringer.start() else ringer.stop()
+        if (who != null && !foreground) notifier.showCall(who.first, who.second, who.third) else notifier.hideCall()
+    }
+
+    /** [which]: only if it is that platform's call. */
+    private fun endCall(which: String? = null) {
+        if (which != null && callOn != which) return
+        callOn = null
         audio.end()
         CallService.stop(app)
     }

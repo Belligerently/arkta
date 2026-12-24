@@ -191,6 +191,8 @@ pub(crate) struct Ctx {
     pub session: Arc<Mutex<Option<String>>>,
     kept: Kept,
     pub voice: Arc<voice::Voice>,
+    /// This instance's gateway can't compress: ask for plain text.
+    pub plain: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Ctx {
@@ -208,6 +210,7 @@ impl Ctx {
             session: Arc::new(Mutex::new(None)),
             kept: Default::default(),
             voice: Default::default(),
+            plain: Default::default(),
         }
     }
 

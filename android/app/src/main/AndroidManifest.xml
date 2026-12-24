@@ -6,7 +6,9 @@
     <!-- Only to notice a new network, so the backend can check its connections. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Voice channels: asked for when you first join one. -->
+    <!-- While someone calls you. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Calls: asked for when you first join or make one. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- A call goes on while another app is in front. -->

@@ -92,6 +92,8 @@ export function useSwipe(o: {
    * the finger instead of nudging this one, and `onLeft` runs once it has slid all the way in.
    */
   peek?: MainThreadRef<MainThread.Element | null>;
+  /** True while something inside is being dragged: not a swipe. */
+  held?: MainThreadRef<boolean>;
 }): GestureProps {
   const self = useMainThreadRef<MainThread.Element | null>(null);
   const st = useMainThreadRef<DragState>(fresh());
@@ -100,7 +102,7 @@ export function useSwipe(o: {
   const peek = o.peek;
   const topFill = o.bars ? fills?.top : undefined;
   const bottomFill = o.bars ? fills?.bottom : undefined;
-  const { width, followsRight, followsLeft, claim } = o;
+  const { width, followsRight, followsLeft, claim, held } = o;
   const right = o.onRight;
   const left = o.onLeft;
   const reply = o.onReply;
@@ -156,6 +158,10 @@ export function useSwipe(o: {
     const dx = t.pageX - s.x0;
     const dy = t.pageY - s.y0;
     if (s.mode === 0) {
+      if (held?.current) {
+        s.mode = 2;
+        return;
+      }
       if (Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
       const row = claim?.current ?? null;
       const wanted = dx > 0 ? hasRight : hasLeft || (hasReply && !!row);

@@ -142,7 +142,9 @@ export interface SbState {
   /** Who is in a voice channel, by user id. */
   voice: Record<string, SbVoiceState>;
   /** The call you're in. */
-  call: { state: SbCallState; guildId: string | null; channelId: string; trouble?: SbVoiceTrouble | null } | null;
+  call: { state: SbCallState; guildId: string | null; channelId: string; trouble?: SbVoiceTrouble | null; /** Connected since. */ since?: number; /** A direct message: someone else has been in it. */ met?: boolean } | null;
+  /** Someone calls you in a direct message (they're in it, and you aren't). */
+  ring: { channelId: string; userId: string; at: number } | null;
   /** Who is speaking in it. */
   speaking: Record<string, boolean>;
   /** Your microphone off, and hearing nobody. Kept between calls. */
@@ -238,6 +240,7 @@ export const sbInitial: SbState = {
   presence: {},
   voice: {},
   call: null,
+  ring: null,
   speaking: {},
   mic: { muted: false, deafened: false },
   voiceDevices: null,
@@ -288,6 +291,8 @@ export type SbAction =
   /** Your microphone and hearing, in calls. */
   | { t: 'mic'; muted: boolean; deafened: boolean }
   /** You asked to join a voice channel: shown at once. */
+  /** Stop ringing: declined, or nobody answered (`missed`). */
+  | { t: 'ringStop'; missed?: boolean }
   | { t: 'joining'; guildId: string | null; channelId: string }
   /** `stay`: phones show the channel list first instead of reopening the last channel. */
   | { t: 'view'; id: string; stay?: boolean }
@@ -809,7 +814,10 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       else delete voice[v.user_id];
       // Gone from your call: no longer speaking in it.
       const gone = s.speaking[v.user_id] && v.channel_id !== s.call?.channelId;
-      return { ...s, voice, ...(gone ? { speaking: without(s.speaking, v.user_id) } : {}) };
+      const other = v.user_id !== s.me?.id;
+      const n: SbState = { ...s, voice, ...(gone ? { speaking: without(s.speaking, v.user_id) } : {}) };
+      if (other && v.channel_id && n.call?.channelId === v.channel_id) n.call = { ...n.call, met: true };
+      return ringing(n, v, s.voice[v.user_id]?.channel_id ?? null);
     }
     case 'sb_voice': {
       if (ev.state === 'idle' || !ev.channel_id) {
@@ -819,7 +827,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       const same = s.call?.channelId === ev.channel_id;
       return {
         ...s,
-        call: { state: ev.state, guildId: ev.guild_id ?? null, channelId: ev.channel_id, trouble: same ? s.call!.trouble : null },
+        call: { state: ev.state, guildId: ev.guild_id ?? null, channelId: ev.channel_id, trouble: same ? s.call!.trouble : null, met: (same && s.call!.met) || othersIn(s, ev.channel_id), since: (same && s.call!.since) || (ev.state === 'connected' ? Date.now() : undefined) },
         speaking: ev.state === 'connected' ? s.speaking : {},
       };
     }
@@ -1123,7 +1131,9 @@ function reduceInner(s: SbState, a: SbAction): SbState {
       // The note about a silent microphone was about the one that is off now.
       return { ...s, mic: { muted: a.muted, deafened: a.deafened }, call: s.call && { ...s.call, trouble: s.call.trouble === 'no_speakers' ? s.call.trouble : null } };
     case 'joining':
-      return { ...s, call: { state: 'joining', guildId: a.guildId, channelId: a.channelId }, speaking: {} };
+      return { ...s, call: { state: 'joining', guildId: a.guildId, channelId: a.channelId, met: othersIn(s, a.channelId) }, speaking: {}, ring: s.ring?.channelId === a.channelId ? null : s.ring };
+    case 'ringStop':
+      return s.ring ? (a.missed ? missed(s) : { ...s, ring: null }) : s;
     case 'close':
       return s.active ? { ...s, active: null } : s;
     case 'open': {
@@ -2382,7 +2392,58 @@ export function overwriteName(s: Pick<SbState, 'users' | 'members'>, g: SbGuild,
   return u ? userName(u) : 'A member';
 }
 
+export function dmAvatar(s: SbState, c: SbChannel) {
+  const r = c.recipients[0];
+  return r ? { id: r.id, src: s.images[`u:${r.id}`] } : { id: c.id };
+}
+
 // ---- Voice ----
+
+const othersIn = (s: Pick<SbState, 'voice' | 'me'>, channelId: string) => Object.values(s.voice).some((v) => v.channel_id === channelId && v.user_id !== s.me?.id);
+
+function missed(s: SbState): SbState {
+  const who = s.users[s.ring?.userId ?? ''];
+  return addNotice({ ...s, ring: null }, 'sb_missed', `Missed call from ${who ? userName(who) : 'someone'}.`);
+}
+
+/** Spacebar has no ringing: someone going into voice in a direct message is a call. */
+function ringing(s: SbState, v: SbVoiceState, was: string | null): SbState {
+  const to = v.channel_id ?? null;
+  if (v.user_id === s.me?.id) return s.ring && to === s.ring.channelId ? { ...s, ring: null } : s;
+  if (s.ring && was === s.ring.channelId && to !== was && !othersIn(s, was)) return missed(s);
+  if (!to || to === was || s.ring || s.call?.channelId === to || !s.dms.some((d) => d.id === to)) return s;
+  // Others are in it already (then it rang before), or you are, on another device.
+  if (Object.values(s.voice).some((x) => x.channel_id === to && x.user_id !== v.user_id)) return s;
+  if (s.relationships[v.user_id]?.kind === 2 || isMuted(s, to, HOME)) return s;
+  return { ...s, ring: { channelId: to, userId: v.user_id, at: Date.now() } };
+}
+
+/** Alone in a direct message's call: nobody has picked up yet, or everyone else left. */
+export function waitingFor(s: Pick<SbState, 'call' | 'voice' | 'me'>): 'answer' | 'others' | null {
+  if (!s.call || s.call.guildId || othersIn(s, s.call.channelId)) return null;
+  return s.call.met ? 'others' : 'answer';
+}
+
+/** `id:percent,…` as saved in the settings. */
+export function readVolumes(text?: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const part of (text ?? '').split(',')) {
+    const [id, n] = part.split(':');
+    const v = Number(n);
+    if (/^\d{1,20}$/.test(id) && v >= 0 && v <= 200) out[id] = v;
+  }
+  return out;
+}
+
+/** The newest twenty choices (what the hosts take); "as they come" isn't kept. */
+export function writeVolumes(old: string | undefined, id: string, percent: number): string | undefined {
+  const all = Object.entries(readVolumes(old)).filter(([k]) => k !== id);
+  // (Object keys that look like numbers sort by size, so the order is the text's.)
+  const order = (old ?? '').split(',').map((x) => x.split(':')[0]);
+  all.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  if (percent !== 100) all.push([id, percent]);
+  return all.slice(-20).map(([k, v]) => `${k}:${v}`).join(',') || undefined;
+}
 
 /** Who is in a voice channel, by name. People you can't put a name to yet show as such. */
 export function inVoice(s: Pick<SbState, 'voice' | 'users' | 'members'>, guildId: string | null, channelId: string): { user: SbUser; name: string; state: SbVoiceState }[] {

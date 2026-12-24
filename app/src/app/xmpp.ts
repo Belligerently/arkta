@@ -460,6 +460,7 @@ export interface SbVoiceState {
 }
 export type SbCallState = 'joining' | 'connecting' | 'connected' | 'reconnecting';
 /** The call goes on, but something about its sound doesn't work. */
+export type XCallState = 'calling' | 'ringing' | 'incoming' | 'connecting' | 'connected' | 'reconnecting';
 export type SbVoiceTrouble = 'no_microphone' | 'no_speakers' | 'silent_microphone' | 'denied';
 export interface SbVoiceDevice {
   id: string;
@@ -531,6 +532,15 @@ export type SbEvent =
   | { type: 'sb_speaking'; user_id: string; on: boolean }
   | { type: 'sb_voice_trouble'; what: SbVoiceTrouble }
   | { type: 'sb_voice_devices'; inputs: SbVoiceDevice[]; outputs: SbVoiceDevice[] }
+  /** Your XMPP call; `idle` with an error: it ended, or never started, and why. */
+  | { type: 'x_call'; state: XCallState | 'idle'; jid: string; incoming: boolean; video: boolean; error?: string | null }
+  | { type: 'x_call_speaking'; me: boolean; on: boolean }
+  | { type: 'x_call_peer_muted'; on: boolean }
+  | { type: 'x_call_trouble'; what: SbVoiceTrouble }
+  /** `known: false`: not a contact, so it didn't ring. */
+  | { type: 'x_call_missed'; jid: string; timestamp: number; known: boolean }
+  /** Phones: a button on the notification of a call that rings. */
+  | { type: 'call_action'; action: 'answer' | 'decline' }
   | { type: 'sb_role'; guild_id: string; role: SbRole }
   | { type: 'sb_role_removed'; guild_id: string; role_id: string }
   | ({ type: 'sb_profile' } & SbProfile)
@@ -695,7 +705,18 @@ export type Command =
   | { type: 'sb_create_thread'; channel_id: string; message_id: string; name: string }
   | { type: 'sb_vote'; channel_id: string; message_id: string; answer_ids: string[] }
   | { type: 'sb_set_status'; status: SbStatus }
-  | { type: 'sb_voice_join'; guild_id?: string; channel_id: string; muted: boolean; deafened: boolean; input?: string; output?: string }
+  | { type: 'sb_voice_join'; guild_id?: string; channel_id: string; muted: boolean; deafened: boolean; input?: string; output?: string; volumes?: Record<string, number> }
+  /** How loud one person plays for you, in percent. */
+  | { type: 'sb_voice_volume'; user_id: string; percent: number }
+  | { type: 'x_call_start'; jid: string; muted: boolean; input?: string; output?: string }
+  | { type: 'x_call_answer'; muted: boolean; input?: string; output?: string }
+  /** Hang up, stop calling, or decline. */
+  | { type: 'x_call_end' }
+  | { type: 'x_call_mute'; muted: boolean; deafened: boolean }
+  | { type: 'x_call_use'; input?: string; output?: string }
+  /** Ring (`in`), "it rings there" (`out`), or stop. Phones: who calls, for the notification. */
+  | { type: 'call_ring'; tone?: 'in' | 'out'; output?: string; quiet?: boolean; name?: string; platform?: 'xmpp' | 'spacebar'; target?: string }
+  | { type: 'call_settings'; noise: boolean; sounds: boolean }
   | { type: 'sb_voice_leave' }
   | { type: 'sb_voice_mute'; muted: boolean; deafened: boolean }
   | { type: 'sb_voice_devices' }
@@ -784,6 +805,12 @@ export interface Settings {
   /** The microphone and speakers for calls (unset: the system's choice). */
   voiceInput?: string;
   voiceOutput?: string;
+  /** People turned louder or softer in calls: `id:percent,…`. */
+  volumes?: string;
+  /** Take background noise out of your microphone. */
+  noise?: 'on' | 'off';
+  /** Ring, and play a sound when someone joins or leaves a call. */
+  sounds?: 'on' | 'off';
 }
 export const DEFAULT_SETTINGS: Settings = { look: 'arkta', mode: 'system', motion: 'full', platform: 'xmpp', notify: 'text', history: 'keep' };
 

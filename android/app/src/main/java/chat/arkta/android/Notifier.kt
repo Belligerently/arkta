@@ -25,6 +25,11 @@ class Notifier(private val context: Context) {
     companion object {
         const val CHANNEL = "messages"
         const val EXTRA_TOKEN = "chat.arkta.android.NOTIFICATION_TOKEN"
+        /** Someone calls. Silent: the ringtone is ours (Ringer), so it stops when they do. */
+        const val CALLS_IN = "incoming_calls"
+        const val CALL_ID = 0x0ca12
+        /** In place of a platform: the "Answer" button. */
+        const val ANSWER = "answer"
         const val ACTION_OPEN = "chat.arkta.android.OPEN_NOTIFICATION"
         private const val MAX_PENDING = 50
     }
@@ -51,8 +56,8 @@ class Notifier(private val context: Context) {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    fun show(platform: String, title: String, body: String, target: String): Boolean {
-        if (!permitted()) return false
+    /** Opens Arkta at a conversation; only our own notifications know the token. */
+    private fun opens(platform: String, target: String): PendingIntent {
         val bytes = ByteArray(12)
         random.nextBytes(bytes)
         val token = bytes.joinToString("") { "%02x".format(it) }
@@ -61,12 +66,46 @@ class Notifier(private val context: Context) {
             .setAction(ACTION_OPEN)
             .putExtra(EXTRA_TOKEN, token)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val pi = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             context,
             token.hashCode(),
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+    }
+
+    /** Someone calls while another app is in front. */
+    fun showCall(platform: String, name: String, target: String) {
+        if (!permitted()) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val ch = NotificationChannel(CALLS_IN, context.getString(R.string.channel_calls_in), NotificationManager.IMPORTANCE_HIGH)
+        ch.setSound(null, null)
+        nm.createNotificationChannel(ch)
+        val n = NotificationCompat.Builder(context, CALLS_IN)
+            .setSmallIcon(R.drawable.ic_stat_arkta)
+            .setContentTitle(name)
+            .setContentText(context.getString(R.string.call_in))
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOngoing(true)
+            // In case we are gone before it is.
+            .setTimeoutAfter(90_000)
+            .setContentIntent(opens(platform, target))
+            .addAction(0, context.getString(R.string.call_decline), CallService.declines(context))
+            .addAction(0, context.getString(R.string.call_answer), opens(ANSWER, target))
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(CALL_ID, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun hideCall() = NotificationManagerCompat.from(context).cancel(CALL_ID)
+
+    fun show(platform: String, title: String, body: String, target: String): Boolean {
+        if (!permitted()) return false
+        val pi = opens(platform, target)
         val b = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_arkta)
             .setContentTitle(title)

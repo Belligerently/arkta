@@ -12,11 +12,17 @@ pub(crate) type Make = std::sync::Arc<dyn Fn() -> Box<dyn Devices> + Send + Sync
 /// Tests put devices of their own here.
 #[cfg(test)]
 pub(crate) static FAKE: std::sync::Mutex<Option<Make>> = std::sync::Mutex::new(None);
+/// Held by tests that do, so they take turns.
+#[cfg(test)]
+pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+#[cfg_attr(test, allow(unreachable_code))]
 pub(crate) fn system() -> Box<dyn Devices> {
     #[cfg(test)]
-    if let Some(f) = FAKE.lock().unwrap().clone() {
-        return f();
+    {
+        // A test never touches the real microphone.
+        let made = FAKE.lock().unwrap().clone();
+        return made.map_or_else(|| Box::new(super::audio::fake::Fake { tone: 0.0, played: Default::default(), rate: 48_000 }) as Box<dyn Devices>, |f| f());
     }
     Box::new(imp::System)
 }

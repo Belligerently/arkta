@@ -25,7 +25,8 @@ servers yet: see [what is tested](docs/KNOWN_ISSUES.md) and the [terms](TERMS.md
   files, GIFs, emoji and polls; an inbox, search, profiles, friends, statuses; roles, bans and
   other server management; account settings.
 - **Both:** signed in to both at once, two looks (Arkta and Material 3 Expressive), light and
-  dark, notifications. Voice channels on Spacebar; no video.
+  dark, notifications, voice calls (one-to-one on XMPP and Spacebar, and Spacebar's voice
+  channels); no video.
 
 The full list is in [docs/FEATURES.md](docs/FEATURES.md).
 
@@ -35,6 +36,9 @@ The full list is in [docs/FEATURES.md](docs/FEATURES.md).
   supports it. This hasn't been checked against another app yet. Rooms, files and reactions
   are **not** end-to-end encrypted.
 - **Spacebar has no end-to-end encryption.** The instance can read every message.
+- **Calls:** XMPP calls are encrypted from device to device; the servers that connect you pass
+  the keys along, and you and the other person can see each other's IP address. Spacebar calls
+  are encrypted only on the way to the instance.
 - Every connection uses TLS with certificate checks. Passwords (XMPP) and
   sign-in tokens (Spacebar) are saved only if you choose to stay signed in, in the macOS
   Keychain or Android Keystore. What Arkta keeps of your chats on

@@ -37,7 +37,7 @@ import kotlin.concurrent.thread
  * connects once for each, says `m` or `s`, and gets or gives 10 ms blocks of sound.
  * Closing the connection closes the device. Nothing is recorded or kept here.
  */
-class CallAudio(private val app: Context, private val onDevices: (String) -> Unit) {
+class CallAudio(private val app: Context, private val noiseOff: () -> Boolean, private val onDevices: (String) -> Unit) {
     companion object {
         private const val RATE = 48_000
         /** 10 ms of 16 bit mono. */
@@ -114,7 +114,7 @@ class CallAudio(private val app: Context, private val onDevices: (String) -> Uni
         try {
             if (rec.state != AudioRecord.STATE_INITIALIZED) return
             if (AcousticEchoCanceler.isAvailable()) echo = AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
-            if (NoiseSuppressor.isAvailable()) noise = NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
+            if (NoiseSuppressor.isAvailable()) noise = NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = !noiseOff() }
             rec.startRecording()
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
             val out = s.outputStream

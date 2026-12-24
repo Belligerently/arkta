@@ -47,10 +47,22 @@ Set `XMPP_CORE_BIN=/path/to/xmpp-core` to use a different backend binary.
   reload, so older ones are gone).
 - Measured 2026-12-17, signed in to Spacebar, two minutes after launch: window process
   about 135 MB on either Lynxtron runtime (`LYNXTRON_RUNTIME_VARIANT=release` runs the
-  release one if installed; it made no difference at idle). The backend builds only
-  the READY fields it reads (members, emojis, read states, settings… are skipped while
-  parsing) and settles around 14 MB; it still peaks near 200 MB for a moment while the
-  READY message itself arrives, since the WebSocket delivers it whole.
+  release one if installed; it made no difference at idle).
+- The gateway is asked for its compressed stream (`compress=zlib-stream`; plain text if an
+  instance can't). Each message is unpacked and parsed piece by piece, and READY's servers
+  become `SbGuild`s one at a time, so READY is never in memory whole. Events are written to
+  the host as they are built, and the kept copy is saved and shown without a JSON tree.
+  Measured 2026-12-23 with a made-up account of 60 servers and 12,000 channels (14.6 MB of
+  READY, 0.4 MB compressed): the backend peaks at 21 MB (0.5.2: 89 MB, settling at 50).
+  `cargo test --release gateway_peak -- --ignored --nocapture` measures it;
+  `ARKTA_MOCK_BIG=1` makes the mock instance pose as that account.
+- The large parts of the UI are wrapped in `steady()` (`app/src/app/steady.tsx`): they draw
+  again only when something they were given, or a part of the Spacebar state they read,
+  changed. **A new component that gets the whole state `s`, or that is drawn many times,
+  should be wrapped too**, and must take everything it shows from its props (or from
+  `lookKey()`). `screens.test.tsx` feeds real screens events and compares each with a fresh
+  drawing. On the emulator, 100 openings of a channel now leave the app at 163 MB
+  (before: 278 MB after 120), at about 14 ms of script each (before: 24).
 
 ### Design preview (dev only)
 
@@ -111,6 +123,9 @@ backend/                     Rust xmpp-core
   src/avatar.rs              safe image decode, crop/resize, PNG data URIs
   src/spacebar/api.rs        Spacebar discovery, sign-in, REST calls, JSON → IPC types
   src/spacebar/gateway.rs    Spacebar gateway (WebSocket, heartbeats, dispatch)
+  src/spacebar/voice.rs      Spacebar's voice channels and calls in direct messages
+  src/session/calls.rs       XMPP calls (Jingle, XEP-0353)
+  src/voice/                 what both share: devices, codec, echo and noise removal, peer connection
   src/spacebar/mod.rs        Spacebar session: sign-in, two-step, token, reconnects
   src/main.rs                stdio loop
 app/                         official Lynxtron scaffold (npm create @lynx-js/lynxtron)
@@ -120,6 +135,9 @@ app/                         official Lynxtron scaffold (npm create @lynx-js/lyn
     sbmodel.ts               Spacebar reducer and derived views
     App.tsx, Login.tsx, Sidebar.tsx, Conversation.tsx, Overlays.tsx, Settings.tsx
     Spacebar.tsx             Spacebar screens: rail, channel list, messages, sign-in form
+    raildrag.tsx, railorder.ts  dragging servers on the server bar: the gesture, and where things go
+    calls.tsx, SbVoice.tsx   calls: ringing, the call bar, the call's sheet
+    steady.tsx               draws a part again only when it changed (see Memory)
     ui.tsx                   components, palettes (Arkta, M3), motion helpers
     art.ts, icons.ts         sign-in illustration and icon set (inline SVG)
     preview.ts               dev-only fixture data for ARKTA_UI_PREVIEW

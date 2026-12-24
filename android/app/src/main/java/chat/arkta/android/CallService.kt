@@ -24,6 +24,11 @@ class CallService : Service() {
         private const val CHANNEL = "calls"
         private const val ID = 0x0ca11
         private const val LEAVE = "chat.arkta.android.LEAVE_CALL"
+        private const val DECLINE = "chat.arkta.android.DECLINE_CALL"
+
+        /** The "Decline" button of a call that rings. */
+        fun declines(c: Context): PendingIntent =
+            PendingIntent.getService(c, 2, Intent(c, CallService::class.java).setAction(DECLINE), PendingIntent.FLAG_IMMUTABLE)
 
         /** Only while the app is in front (a tap started or changed the call). */
         fun start(c: Context) {
@@ -42,6 +47,11 @@ class CallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == DECLINE) {
+            ArktaApp.host.declineCall()
+            if (!ArktaApp.host.inCall) stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == LEAVE || !ArktaApp.host.inCall) {
             ArktaApp.host.leaveCall()
             stopSelf()

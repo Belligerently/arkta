@@ -34,7 +34,8 @@ mac:
       to: bin/xmpp-core
   artifactName: Arkta-${version}-mac-${arch}.${ext}
   extendInfo:
-    NSMicrophoneUsageDescription: For voice channels, while you are in one and not muted.
+    NSMicrophoneUsageDescription: For calls and voice channels, while you are in one and not muted.
+    NSLocalNetworkUsageDescription: To connect calls directly to people on the same network as you.
   category: public.app-category.social-networking
   target:
     - target: dmg

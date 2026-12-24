@@ -206,6 +206,14 @@ export function mo(cls: string): string {
 }
 
 /**
+ * What drawing depends on besides props and state: the layout, the animations, the day (for dates)
+ * and the system's words. Parts that skip needless drawing (steady.tsx) draw again when it changes.
+ */
+export function lookKey(): string {
+  return `${touchMode}|${compactMode}|${screenW}|${reducedMotion}|${DEVICE}|${DESKTOP}|${previewHoverLabel}|${new Date().getDate()}`;
+}
+
+/**
  * Keep an element mounted long enough to play its exit animation.
  * `state` is 'enter' while shown and 'exit' while leaving.
  */

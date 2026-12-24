@@ -124,7 +124,9 @@ Arkta's own user id), one connection for each device. `CallService` is the foreg
 service Android requires for a call to go on in the background. Checked on the emulator
 against the mock server: the microphone question and refusing it, joining, recording and
 playing at the right speed in the background, leaving from the notification, and swiping
-Arkta away. The emulator has no sound hardware, so nothing was actually heard.
+Arkta away. `Ringer.kt` plays the phone's own ringtone (or vibrates, as the phone is set) for an
+incoming call, and `Notifier.kt` shows it with Answer and Decline when Arkta isn't in front;
+both were checked the same way. The emulator has no sound hardware, so nothing was actually heard.
 
 Not verified:
 - **Any real sign-in or message**, on either platform, from Android. Nothing has been

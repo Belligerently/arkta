@@ -52,6 +52,57 @@ pub(crate) enum ToEngine {
     Quiet { muted: bool, deafened: bool },
     /// Use other devices (None: the system's own choice).
     Devices(Choice),
+    /// How loud one voice plays (1: as it comes).
+    Gain { ssrc: u32, gain: f32 },
+    /// How loud one person plays; the connection turns this into [`ToEngine::Gain`].
+    Person { user: String, gain: f32 },
+    Tone(Tone),
+}
+
+/// Sounds the engine makes itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// Someone came in, or left.
+    Join,
+    Leave,
+    /// Someone calls you. Goes on until the engine stops.
+    Ring,
+    /// You call someone, and it rings there. Goes on as well.
+    Ringback,
+}
+
+impl Tone {
+    /// Notes (start and length in ms, pitch), how loud, and when it starts again (0: never).
+    fn notes(self) -> (&'static [(u32, u32, f32)], f32, u32) {
+        match self {
+            Tone::Join => (&[(0, 110, 523.3), (90, 170, 784.0)], 0.10, 0),
+            Tone::Leave => (&[(0, 110, 784.0), (90, 170, 523.3)], 0.10, 0),
+            Tone::Ring => (&[(0, 260, 659.3), (180, 260, 784.0), (360, 420, 1046.5), (900, 260, 659.3), (1080, 260, 784.0), (1260, 420, 1046.5)], 0.20, 3200),
+            Tone::Ringback => (&[(0, 1000, 425.0)], 0.06, 4000),
+        }
+    }
+
+    /// Sample `n`, or nothing once it is over.
+    fn sample(self, n: u32) -> Option<f32> {
+        let (notes, loud, every) = self.notes();
+        let ms = RATE / 1000;
+        let n = if every > 0 { n % (every * ms) } else { n };
+        if every == 0 && notes.iter().all(|(at, long, _)| n >= (at + long) * ms) {
+            return None;
+        }
+        let sum: f32 = notes
+            .iter()
+            .filter(|(at, long, _)| (at * ms..(at + long) * ms).contains(&n))
+            .map(|(at, long, hz)| {
+                let t = (n - at * ms) as f32 / RATE as f32;
+                let left = *long as f32 / 1000.0 - t;
+                // Starts and ends softly, so nothing clicks.
+                let shape = (t / 0.008).min(1.0) * (left / 0.05).min(1.0);
+                (t * hz * std::f32::consts::TAU).sin() * shape
+            })
+            .sum();
+        Some(sum * loud * 32_767.0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -213,6 +264,9 @@ struct Voice {
     last: Instant,
 }
 
+/// Louder than this isn't possible (four times the volume, 12 dB).
+const MAX_GAIN: f32 = 4.0;
+
 impl Voice {
     fn new(now: Instant) -> Self {
         let mut buffer = NetEq::builder(neteq::Config { sample_rate_hz: RATE as i32, ..Default::default() }).build();
@@ -225,10 +279,15 @@ struct Engine {
     out: UnboundedSender<FromEngine>,
     started: Instant,
     voices: HashMap<u32, Voice>,
+    /// Voices played louder or softer than they come.
+    gains: HashMap<u32, f32>,
+    tone: Option<(Tone, u32)>,
     frame: AudioFrame,
     muted: bool,
     deafened: bool,
-    processing: Option<AudioProcessing>,
+    processing: AudioProcessing,
+    /// Whether that takes noise out.
+    noise: bool,
     encoder: Encoder,
     /// Processed samples waiting to fill a packet.
     said: Vec<i16>,
@@ -239,13 +298,17 @@ struct Engine {
     told_silent: bool,
 }
 
-fn processing() -> AudioProcessing {
+fn noise_wanted() -> bool {
+    super::NOISE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn processing(noise: bool) -> AudioProcessing {
     let mono = StreamConfig::new(RATE, 1);
     AudioProcessing::builder()
         .config(sonora::Config {
             high_pass_filter: Some(HighPassFilter::default()),
             echo_canceller: Some(EchoCanceller::default()),
-            noise_suppression: Some(NoiseSuppression::default()),
+            noise_suppression: noise.then(NoiseSuppression::default),
             gain_controller2: Some(GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }),
             ..Default::default()
         })
@@ -268,14 +331,18 @@ fn encoder() -> Option<Encoder> {
 
 impl Engine {
     fn new(out: UnboundedSender<FromEngine>, muted: bool, deafened: bool) -> Option<Self> {
+        let noise = noise_wanted();
         Some(Self {
             out,
             started: Instant::now(),
             voices: HashMap::new(),
+            gains: HashMap::new(),
+            tone: None,
             frame: AudioFrame::new(),
             muted,
             deafened,
-            processing: Some(processing()),
+            processing: processing(noise),
+            noise,
             encoder: encoder()?,
             said: Vec::with_capacity(FRAME),
             time: rand_u32(),
@@ -316,8 +383,9 @@ impl Engine {
                 for (to, from) in mono[..n].iter_mut().zip(self.frame.data().chunks_exact(step)) {
                     *to = (from.iter().map(|s| i32::from(*s)).sum::<i32>() / step as i32) as i16;
                 }
+                let gain = self.gains.get(ssrc).copied().unwrap_or(1.0);
                 for (m, s) in mix.iter_mut().zip(mono) {
-                    *m += i32::from(s);
+                    *m += (f32::from(s) * gain) as i32;
                 }
                 if let Some(on) = v.meter.hear(level(&mono), now) {
                     news.push(FromEngine::Speaking { ssrc: Some(*ssrc), on });
@@ -331,11 +399,25 @@ impl Engine {
         for n in news {
             self.tell(n);
         }
-        let block: Vec<i16> = if self.deafened { vec![0; BLOCK] } else { mix.iter().map(|s| soften(*s)).collect() };
-        if let Some(p) = &mut self.processing {
-            let mut ignored = [0i16; BLOCK];
-            let _ = p.process_render_i16(&block, &mut ignored);
+        if self.deafened {
+            mix = [0; BLOCK];
         }
+        if let Some((tone, at)) = &mut self.tone {
+            let mut over = false;
+            for m in &mut mix {
+                match tone.sample(*at) {
+                    Some(s) => *m += s as i32,
+                    None => over = true,
+                }
+                *at = at.wrapping_add(1);
+            }
+            if over {
+                self.tone = None;
+            }
+        }
+        let block: Vec<i16> = mix.iter().map(|s| soften(*s)).collect();
+        let mut ignored = [0i16; BLOCK];
+        let _ = self.processing.process_render_i16(&block, &mut ignored);
         block
     }
 
@@ -351,15 +433,18 @@ impl Engine {
             }
         }
         let mut done = vec![0i16; BLOCK];
-        if !quiet {
-            match &mut self.processing {
-                Some(p) if !clean => {
-                    let _ = p.set_stream_delay_ms(delay.clamp(0, 500));
-                    if p.process_capture_i16(block, &mut done).is_err() {
-                        done.copy_from_slice(block);
-                    }
-                }
-                _ => done.copy_from_slice(block),
+        if self.noise != noise_wanted() {
+            self.noise = !self.noise;
+            self.processing = processing(self.noise);
+        }
+        if quiet {
+            // Stays silent.
+        } else if clean {
+            done.copy_from_slice(block);
+        } else {
+            let _ = self.processing.set_stream_delay_ms(delay.clamp(0, 500));
+            if self.processing.process_capture_i16(block, &mut done).is_err() {
+                done.copy_from_slice(block);
             }
         }
         let db = if quiet { -127.0 } else { level(&done) };
@@ -525,6 +610,13 @@ pub(crate) fn run(mut devices: Box<dyn Devices>, mut choice: Choice, muted: bool
         while let Some(m) = next.take() {
             match m {
                 ToEngine::Heard(p) => e.heard(p),
+                ToEngine::Gain { ssrc, gain } => {
+                    if e.gains.len() < 1000 || e.gains.contains_key(&ssrc) {
+                        e.gains.insert(ssrc, if gain.is_finite() { gain.clamp(0.0, MAX_GAIN) } else { 1.0 });
+                    }
+                }
+                ToEngine::Person { .. } => {}
+                ToEngine::Tone(t) => e.tone = Some((t, 0)),
                 ToEngine::Quiet { muted, deafened } => (e.muted, e.deafened) = (muted, deafened),
                 ToEngine::Devices(c) => {
                     if c.input != choice.input {
@@ -632,9 +724,13 @@ pub(crate) mod fake {
         }
     }
 
-    /// The pitch of a recording, from its zero crossings.
+    /// The pitch of a recording: from its typical wave, so that a gap left by a busy machine doesn't
+    /// count as a lower tone. (Averaged over ten waves at a time, as one is a whole number of samples.)
     pub(crate) fn pitch(pcm: &[i16], rate: u32) -> f32 {
-        pcm.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count() as f32 / (pcm.len() as f32 / rate as f32)
+        let ups: Vec<usize> = pcm.windows(2).enumerate().filter(|(_, w)| w[0] < 0 && w[1] >= 0).map(|(i, _)| i).collect();
+        let mut tens: Vec<usize> = ups.windows(11).map(|w| w[10] - w[0]).collect();
+        tens.sort_unstable();
+        tens.get(tens.len() / 2).map_or(0.0, |t| rate as f32 * 10.0 / *t as f32)
     }
 }
 
@@ -649,6 +745,17 @@ mod tests {
         assert!(soften(60_000) > 31_000);
         assert!(soften(-60_000) < -31_000);
         assert!(soften(26_000) < 26_000);
+    }
+
+    #[test]
+    fn tones_end_or_go_on_and_never_click() {
+        let whole = |t: Tone, n: u32| (0..n).map_while(|i| t.sample(i)).collect::<Vec<_>>();
+        for t in [Tone::Join, Tone::Leave, Tone::Ring, Tone::Ringback] {
+            let s = whole(t, RATE * 8);
+            assert_eq!(s.len() < RATE as usize, matches!(t, Tone::Join | Tone::Leave), "{t:?}");
+            assert!(s.windows(2).all(|w| (w[0] - w[1]).abs() < 1700.0), "{t:?} clicks");
+            assert!(s.iter().all(|v| v.abs() < 16_000.0) && s.iter().any(|v| v.abs() > 1000.0), "{t:?}");
+        }
     }
 
     #[test]

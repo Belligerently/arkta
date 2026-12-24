@@ -34,6 +34,8 @@ pub(crate) struct Seen {
     pub calls: AtomicUsize,
     /// Hang up (as if crashed) on this many connections, once they work.
     pub crashes: AtomicUsize,
+    /// Say that user 2 left, on this many connections, once they work.
+    pub leaves: AtomicUsize,
     /// `speaking` messages.
     pub speaking: Mutex<Vec<u64>>,
 }
@@ -97,6 +99,9 @@ async fn call(c: TcpStream, seen: Arc<Seen>) {
             let _ = ws.close(Some(CloseFrame { code: 4015.into(), reason: "".into() })).await;
             return;
         }
+        if packets > 25 && seen.leaves.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            ws.send(text(json!({"op": 13, "d": {"user_id": "2"}}))).await.unwrap();
+        }
         let udp = async {
             match &rtc {
                 Some((_, u, _)) => u.recv_from(&mut buf).await.ok(),
@@ -126,7 +131,9 @@ async fn call(c: TcpStream, seen: Arc<Seen>) {
                 let d = &v["d"];
                 match v["op"].as_u64().unwrap() {
                     0 => {
-                        assert_eq!((d["server_id"].as_str(), d["user_id"].as_str(), d["session_id"].as_str()), (Some("7"), Some("1"), Some("S")));
+                        // A server, or a direct message.
+                        assert!(d["server_id"] == "7" || d["server_id"] == "20");
+                        assert_eq!((Some("7"), d["user_id"].as_str(), d["session_id"].as_str()), (Some("7"), Some("1"), Some("S")));
                         if d["token"] != TOKEN {
                             let _ = ws.close(Some(CloseFrame { code: 4004.into(), reason: "".into() })).await;
                             return;

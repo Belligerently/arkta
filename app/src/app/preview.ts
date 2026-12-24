@@ -9,7 +9,7 @@
 
 import placeholder from '@assets/placeholder.png?inline';
 import { initialState, type Msg, type State } from './model';
-import type { AddressInfo, BackendEvent, Command, DirectoryItem, SbChannel, SbGuild, SbListEntry, SbMember, SbRole, SbUser } from './xmpp';
+import type { AddressInfo, BackendEvent, Command, DirectoryItem, SbChannel, SbGuild, SbListEntry, SbMember, SbRole, SbUser, XCallState } from './xmpp';
 import { HOME, sbInitial, type SbMsg, type SbState } from './sbmodel';
 
 const MIN = 60000;
@@ -63,6 +63,15 @@ export function previewDirectory(service: string): DirectoryItem[] {
  * an edited message in Theo's chat and the Lounge. Always shown: a delivered tick on your last message to
  * Theo, a pending contact request (Lena), and "Load earlier messages".
  */
+/** What calling looks like in the design preview: each event, and after how long. */
+export function previewCall(c: Command, s: State): [BackendEvent, number][] {
+  const at = (state: XCallState | 'idle', jid: string, ms: number): [BackendEvent, number] => [{ type: 'x_call', state, jid, incoming: false, video: false }, ms];
+  if (c.type === 'x_call_start') return [at('calling', c.jid, 50), at('ringing', c.jid, 700), at('connecting', c.jid, 3500), at('connected', c.jid, 4300), [{ type: 'x_call_speaking', me: false, on: true }, 5000]];
+  if (c.type === 'x_call_answer' && s.call) return [at('connecting', s.call.jid, 50), at('connected', s.call.jid, 900), [{ type: 'x_call_speaking', me: false, on: true }, 1500]];
+  if (c.type === 'x_call_end' && s.call) return [at('idle', s.call.jid, 50)];
+  return [];
+}
+
 export function previewState(which: string): State {
   const now = Date.now();
   const today = now - 50 * MIN;
@@ -246,6 +255,12 @@ function withFeatureFixtures(s: State, which: string, f: { now: number; me: stri
   }
   if (which.includes('xretract')) {
     theoMsgs = theoMsgs.map((m, i) => (i === 1 ? { ...m, retracted: true, body: '' } : m));
+  }
+  if (which.includes('xmissed')) extra.push({ key: 'p-missed', sender: f.theo, own: false, body: 'Missed call', ts: f.now - 3 * MIN, status: 'received', missedCall: true });
+  // xcall: in a call; xcallring: it rings there; xcallin: they call you; xcalltrouble: no sound.
+  if (which.includes('xcall')) {
+    const state = which.includes('xcallin') ? 'incoming' : which.includes('xcallring') ? 'ringing' : 'connected';
+    s = { ...s, call: { state, jid: f.theo, incoming: state === 'incoming', video: which.includes('xcallinvideo'), since: state === 'connected' ? f.now - 154_000 : undefined, trouble: which.includes('xcalltrouble') ? 'silent_microphone' : null }, callSpeaking: { me: false, them: state === 'connected' } };
   }
   let n: State = { ...s, media: { ...s.media, ...media }, chats: { ...s.chats, [f.theo]: { ...theoChat, messages: [...theoMsgs, ...extra].sort((a, b) => a.ts - b.ts) } } };
   if (which.includes('xreact')) {

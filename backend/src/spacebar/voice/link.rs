@@ -25,7 +25,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::audio::{FromEngine, Heard, PAYLOAD_TYPE, Sound, ToEngine, Trouble, rand_u32};
+use crate::voice::audio::{FromEngine, Heard, PAYLOAD_TYPE, Sound, ToEngine, Trouble, rand_u32};
 use crate::spacebar::{api, gateway};
 
 /// From opening the connection to hearing each other.
@@ -47,6 +47,7 @@ pub(crate) struct Job {
 pub(crate) enum News {
     Connected,
     Speaking { user_id: String, on: bool },
+    Left { user_id: String },
     Trouble(Trouble),
 }
 
@@ -174,6 +175,7 @@ pub(crate) async fn run(
     // Who each stream belongs to, and streams heard before anyone said so.
     let mut people: HashMap<u32, String> = HashMap::new();
     let mut unnamed: HashMap<u32, bool> = HashMap::new();
+    let mut volumes: HashMap<String, f32> = HashMap::new();
     // Publishing can be missed when it comes before the server sees us connected.
     let mut publish = tokio::time::interval(Duration::from_secs(4));
     let mut published = false;
@@ -266,6 +268,13 @@ pub(crate) async fn run(
             s = settings.recv() => {
                 // The other end is gone: so is the call.
                 let Some(s) = s else { return lost("The call ended.") };
+                if let ToEngine::Person { user, gain } = s {
+                    if let Some(sound) = &sound {
+                        people.iter().filter(|(_, u)| **u == user).for_each(|(ssrc, _)| sound.send(ToEngine::Gain { ssrc: *ssrc, gain }));
+                    }
+                    volumes.insert(user, gain);
+                    continue;
+                }
                 match &sound {
                     Some(sound) => sound.send(s),
                     None => early.push(s),
@@ -399,6 +408,9 @@ pub(crate) async fn run(
                             && (people.contains_key(&s) || people.len() < MAX_STREAMS)
                         {
                             people.insert(s, u.to_string());
+                            if let (Some(gain), Some(sound)) = (volumes.get(u), &sound) {
+                                sound.send(ToEngine::Gain { ssrc: s, gain: *gain });
+                            }
                             if let Some(on) = unnamed.remove(&s) {
                                 let _ = news.send(News::Speaking { user_id: u.to_string(), on });
                             }
@@ -408,6 +420,7 @@ pub(crate) async fn run(
                         if let Some(u) = d.get("user_id").and_then(Value::as_str) {
                             people.retain(|_, p| p != u);
                             let _ = news.send(News::Speaking { user_id: u.to_string(), on: false });
+                            let _ = news.send(News::Left { user_id: u.to_string() });
                         }
                     }
                     // It took our audio.

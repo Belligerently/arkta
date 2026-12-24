@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
+import { steady } from './steady';
+import { CallBtn } from './calls';
 import { useEffect, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { claimProps, type Claim, type GestureProps } from './gestures';
 import { viewImage, viewerReady } from './viewer';
@@ -37,6 +39,9 @@ export interface ConvoProps {
   defaultNick: string;
   membersOpen: boolean;
   onToggleMembers: () => void;
+  /** 1:1 chats: call them, or show the call you're in with them. */
+  onCall?: () => void;
+  calling?: boolean;
   /** `reply`: the message this answers. */
   onSend: (body: string, reply?: Msg | null) => void;
   /** Correct your last message (XEP-0308). */
@@ -261,7 +266,12 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
               </text>
             </view>
           ) : null}
-          {m.retracted ? (
+          {m.missedCall ? (
+            <view className="XMissed">
+              <Icon name="call" color={p.danger} size={14} />
+              <text className="XMissedText">Missed call</text>
+            </view>
+          ) : m.retracted ? (
             <text className={`XDeleted XDeleted-${side}`}>Message deleted</text>
           ) : text ? (
             <text className={`BubbleText BubbleText-${side} ${m.e2ee === 'omemo_error' ? 'XUndecrypted' : ''}`}>
@@ -330,7 +340,8 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
   );
 }
 
-function Group({
+const Group = steady(GroupView, { bags: ['ctx'] });
+function GroupView({
   sender,
   label,
   own,
@@ -346,6 +357,8 @@ function Group({
   avatar?: string | null;
   isRoom: boolean;
   ctx: BubbleCtx;
+  /** What `ctx` answers about these messages, so a different answer draws them again. */
+  sig: string;
 }) {
   const p = usePalette();
   const last = msgs[msgs.length - 1];
@@ -687,7 +700,8 @@ function JoinBar({
 /** What you may do to an occupant (XEP-0045 roles and affiliations). */
 export type ModAction = 'kick' | 'ban' | 'mute' | 'unmute';
 
-function MemberRow({
+const MemberRow = steady(MemberRowView);
+function MemberRowView({
   o,
   avatar,
   open,
@@ -725,7 +739,8 @@ function MemberRow({
   );
 }
 
-export function Members({
+export const Members = steady(MembersView);
+function MembersView({
   id,
   room,
   avatars,
@@ -913,7 +928,8 @@ export function contactState(c: Contact | undefined): string {
 }
 
 /** DM details: who this is, and adding, renaming or removing the contact. */
-export function ContactPanel({
+export const ContactPanel = steady(ContactPanelView);
+function ContactPanelView({
   id,
   name,
   contact,
@@ -1008,7 +1024,8 @@ export function ContactPanel({
   );
 }
 
-export function Conversation(props: ConvoProps) {
+export const Conversation = steady(ConversationView);
+function ConversationView(props: ConvoProps) {
   const p = usePalette();
   const { id, kind, title, subtitle, show, avatar, avatars, messages, room, conn } = props;
   const keys = useMemo(() => messages.map((m) => m.key), [messages]);
@@ -1147,6 +1164,15 @@ export function Conversation(props: ConvoProps) {
     held: held ?? (pv.includes('hold') ? [...messages].reverse().find((m) => !m.own && !m.retracted && m.body)?.key ?? null : null),
     toolsFor: held ?? (pv.includes('xtools') ? [...messages].reverse().find((m) => m.own && !m.retracted)?.key ?? null : pv.includes('xpick') ? [...messages].reverse().find((m) => !m.own && !m.retracted)?.key ?? null : null),
   };
+  const sigOf = (list: Msg[]) => {
+    let out = live ? '1' : '0';
+    for (const m of list) {
+      if (m.own && ctx.canEdit(m)) out += `e${m.key}`;
+      const q = m.reply ? ctx.quote(m) : null;
+      if (q) out += `|${q.key}:${q.name}:${q.text}`;
+    }
+    return out;
+  };
   // A swipe left on a bubble (seen by the panel around this conversation) replies to it.
   if (props.replyHook)
     props.replyHook.current = (key) => {
@@ -1245,6 +1271,7 @@ export function Conversation(props: ConvoProps) {
             <text className="TransportText">{isCompact() ? 'No E2EE' : 'Not end-to-end encrypted'}</text>
           </view>
         )}
+        {props.onCall ? <CallBtn on={!!props.calling} onTap={props.onCall} /> : null}
         <IconBtn icon="search" active={searching} onTap={() => (searching ? closeSearch() : setSearching(true))} title="Find in conversation" />
         <IconBtn icon="sidebarRight" active={props.membersOpen} onTap={props.onToggleMembers} title={isRoom ? 'Room details' : 'Contact details'} />
       </view>
@@ -1303,6 +1330,7 @@ export function Conversation(props: ConvoProps) {
               isRoom={isRoom}
               label={it.own ? (isRoom ? room?.nick || props.myName : props.myName) : isRoom ? it.sender : props.nameOf(it.sender)}
               msgs={it.msgs}
+              sig={sigOf(it.msgs)}
               avatar={it.own ? props.myAvatar : isRoom ? avatars[`${id}/${it.sender}`] : avatars[it.sender]}
               ctx={ctx}
             />

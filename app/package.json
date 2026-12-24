@@ -1,6 +1,6 @@
 {
   "name": "app",
-  "version": "0.5.2-alpha",
+  "version": "0.5.3-alpha",
   "description": "Arkta, a client for XMPP and Spacebar",
   "author": "The Arkta contributors",
   "type": "module",

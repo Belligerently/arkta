@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::aead::{AES_256_GCM, LessSafeKey, UnboundKey};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -75,7 +76,7 @@ pub fn size() -> u64 {
 
 enum Op {
     /// Your servers and conversations, or your synced settings.
-    Whole(&'static str, Value),
+    Whole(&'static str, String),
     Page(String, Vec<Value>),
     Message(String, Value),
     Edited(String, String, String),
@@ -90,6 +91,32 @@ struct Files {
     key: LessSafeKey,
     /// Signed out: nothing is written any more.
     dead: AtomicBool,
+}
+
+/// Whose pictures the kept servers and conversations show.
+#[derive(Deserialize)]
+struct Faces {
+    user: Face,
+    #[serde(default)]
+    guilds: Vec<Sign>,
+    #[serde(default)]
+    dms: Vec<Talk>,
+}
+#[derive(Deserialize)]
+struct Face {
+    id: String,
+    avatar: Option<String>,
+}
+#[derive(Deserialize)]
+struct Sign {
+    id: String,
+    icon: Option<String>,
+    banner: Option<String>,
+}
+#[derive(Deserialize)]
+struct Talk {
+    #[serde(default)]
+    recipients: Vec<Face>,
 }
 
 pub struct Cache {
@@ -232,22 +259,20 @@ impl Cache {
 
     /// Your servers as they were last time, with their pictures.
     pub fn replay(&self) -> Vec<Event> {
-        let Some(ready) = self.files.read("ready").and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return vec![] };
+        // (Not built whole: on a big account it is several MB of text and many times that as a tree.)
+        let Some(ready) = self.files.read("ready") else { return vec![] };
+        let Ok(faces) = serde_json::from_str::<Faces>(&ready) else { return vec![] };
         let mut images: Vec<(&str, String, String)> = vec![];
-        let mut want = |kind: &'static str, id: &Value, hash: &Value| {
-            if let (Some(i), Some(h)) = (id.as_str(), hash.as_str()) {
-                images.push((kind, i.into(), h.into()));
-            }
-        };
-        want("u", &ready["user"]["id"], &ready["user"]["avatar"]);
-        for g in ready["guilds"].as_array().into_iter().flatten() {
-            want("g", &g["id"], &g["icon"]);
-            want("gb", &g["id"], &g["banner"]);
+        let mut want = |kind: &'static str, id: String, hash: Option<String>| images.extend(hash.map(|h| (kind, id, h)));
+        want("u", faces.user.id, faces.user.avatar);
+        for g in faces.guilds {
+            want("g", g.id.clone(), g.icon);
+            want("gb", g.id, g.banner);
         }
-        for r in ready["dms"].as_array().into_iter().flatten().take(60).flat_map(|d| d["recipients"].as_array().into_iter().flatten()) {
-            want("u", &r["id"], &r["avatar"]);
+        for u in faces.dms.into_iter().take(60).flat_map(|d| d.recipients) {
+            want("u", u.id, u.avatar);
         }
-        let mut out: Vec<Event> = raw(ready).into_iter().collect();
+        let mut out: Vec<Event> = serde_json::value::RawValue::from_string(ready).ok().map(Event::Raw).into_iter().collect();
         if let Some(s) = self.files.read("settings").and_then(|t| serde_json::from_str(&t).ok()) {
             out.extend(raw(s));
         }
@@ -272,13 +297,13 @@ impl Cache {
 
     /// Every event of this session on its way to the UI.
     pub fn observe(&self, ev: &Event) {
-        let json = |e: &Event| serde_json::to_value(e).ok();
         let op = match ev {
-            Event::SbReady { .. } => json(ev).map(|mut v| {
-                v["cached"] = json!(true);
-                Op::Whole("ready", v)
+            Event::SbReady { .. } => serde_json::to_string(ev).ok().and_then(|mut t| {
+                t.pop().filter(|c| *c == '}')?;
+                t.push_str(r#","cached":true}"#);
+                Some(Op::Whole("ready", t))
             }),
-            Event::SbSettings { .. } => json(ev).map(|v| Op::Whole("settings", v)),
+            Event::SbSettings { .. } => serde_json::to_string(ev).ok().map(|t| Op::Whole("settings", t)),
             Event::SbHistory { channel_id, before: None, around: None, messages, .. } => {
                 if let Ok(mut l) = self.live.lock() {
                     l.insert(channel_id.clone());
@@ -329,7 +354,7 @@ fn worker(c: &Files, rx: &mpsc::Receiver<Op>) {
         let op = rx.recv_timeout(FLUSH_EVERY);
         let ended = matches!(op, Err(mpsc::RecvTimeoutError::Disconnected));
         match op {
-            Ok(Op::Whole(what, v)) => c.write(what, v.to_string()),
+            Ok(Op::Whole(what, v)) => c.write(what, v),
             Ok(Op::Page(ch, mut m)) => {
                 m.drain(..m.len().saturating_sub(PAGE));
                 order.retain(|x| x != &ch);
@@ -428,7 +453,7 @@ mod tests {
         c.send(Op::Deleted("10".into(), "58".into()));
         c.put_image("g:7:abc", "data:image/png;base64,AAAA");
         c.send(Op::Whole("ready", json!({"type": "sb_ready", "cached": true, "user": {"id": "1", "avatar": null},
-            "guilds": [{"id": "7", "icon": "abc", "banner": "gone"}], "dms": []})));
+            "guilds": [{"id": "7", "icon": "abc", "banner": "gone"}], "dms": []}).to_string()));
         wait("written", || c.history("10").is_some() && c.files.read("ready").is_some());
 
         let h = json_of(&c.history("10").unwrap());

@@ -50,6 +50,7 @@ at github.com/Belligerently/arkta.
 | [block2](https://github.com/madsmtm/objc2) | 0.6.2 | MIT | [883203](#t-8832035d1c98) |
 | [bytemuck](https://github.com/Lokathor/bytemuck) | 1.25.2 | Zlib OR Apache-2.0 OR MIT | [39d290](#t-39d290d78bb1) [774b3e](#t-774b3eab2d0f) [7b55bd](#t-7b55bddff461) |
 | [bytemuck_derive](https://github.com/Lokathor/bytemuck) | 1.12.1 | Zlib OR Apache-2.0 OR MIT | [39d290](#t-39d290d78bb1) [774b3e](#t-774b3eab2d0f) [7b55bd](#t-7b55bddff461) |
+| [byteorder](https://github.com/BurntSushi/byteorder) | 1.5.1 | Unlicense OR MIT | [d97a53](#t-d97a536814a4) [fa894f](#t-fa894f2a4963) [0a2937](#t-0a2937b3f38d) |
 | [byteorder-lite](https://github.com/image-rs/byteorder-lite) | 0.1.0 | Unlicense OR MIT | [fa894f](#t-fa894f2a4963) [0a2937](#t-0a2937b3f38d) |
 | [bytes](https://github.com/tokio-rs/bytes) | 1.12.2 | MIT | [10e4af](#t-10e4afe7f091) |
 | [castaway](https://github.com/sagebind/castaway) | 0.2.4 | MIT | [668eb4](#t-668eb475f723) |
@@ -129,6 +130,8 @@ at github.com/Belligerently/arkta.
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | [c77e7f](#t-c77e7fc0bda2) [730ce7](#t-730ce7fa1e57) |
 | [ghash](https://github.com/RustCrypto/universal-hashes) | 0.5.1 | Apache-2.0 OR MIT | [39d290](#t-39d290d78bb1) [62a4fa](#t-62a4fa1ad477) |
 | [gif](https://github.com/image-rs/image-gif) | 0.14.2 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [594fd6](#t-594fd690b8b3) |
+| [glob](https://github.com/rust-lang/glob) | 0.3.4 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [862bd4](#t-862bd4d7ea00) |
+| [hashbrown](https://github.com/rust-lang/hashbrown) | 0.16.1 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [819f5c](#t-819f5c6ab31a) |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.17.2 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [819f5c](#t-819f5c6ab31a) |
 | [hax-lib](https://github.com/hacspec/hax) | 0.2.0 | Apache-2.0 | [2394ee](#t-2394eed3ce12) |
 | [hax-lib](https://github.com/hacspec/hax) | 0.3.7 | Apache-2.0 | [2394ee](#t-2394eed3ce12) |
@@ -141,6 +144,7 @@ at github.com/Belligerently/arkta.
 | [hickory-resolver](https://github.com/hickory-dns/hickory-dns) | 0.26.4 | MIT OR Apache-2.0 | [630ead](#t-630ead0afff1) [1ebffa](#t-1ebffaad2505) |
 | [hkdf](https://github.com/RustCrypto/KDFs/) | 0.12.4 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [66a44a](#t-66a44a23bf5d) |
 | [hmac](https://github.com/RustCrypto/MACs) | 0.12.1 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [bdbafb](#t-bdbafbdb357c) |
+| [hmac](https://github.com/RustCrypto/MACs) | 0.13.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [bdbafb](#t-bdbafbdb357c) |
 | [http](https://github.com/hyperium/http) | 1.6.0 | MIT OR Apache-2.0 | [68c586](#t-68c586a07f30) [79d384](#t-79d384ddd41d) |
 | [http-body](https://github.com/hyperium/http-body) | 1.1.0 | MIT | [4cd571](#t-4cd571a76687) |
 | [http-body-util](https://github.com/hyperium/http-body) | 0.1.5 | MIT | [4cd571](#t-4cd571a76687) |
@@ -194,6 +198,7 @@ at github.com/Belligerently/arkta.
 | [log](https://github.com/rust-lang/log) | 0.4.35 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [862bd4](#t-862bd4d7ea00) |
 | [lru-slab](https://github.com/Ralith/lru-slab) | 0.1.3 | MIT OR Apache-2.0 OR Zlib | [39d290](#t-39d290d78bb1) [efbeb1](#t-efbeb1bb76b3) [83ba90](#t-83ba902e5a6c) |
 | [mach2](https://github.com/JohnTitor/mach2) | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | [3412ff](#t-3412ff3c6924) [7b1bc1](#t-7b1bc11aa90c) [b9f0f4](#t-b9f0f47b53a3) |
+| [md-5](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [e9c03d](#t-e9c03d566f63) |
 | [memchr](https://github.com/BurntSushi/memchr) | 2.8.4 | Unlicense OR MIT | [d97a53](#t-d97a536814a4) [fa894f](#t-fa894f2a4963) [0a2937](#t-0a2937b3f38d) |
 | [mime](https://github.com/hyperium/mime) | 0.3.18 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [c5eeac](#t-c5eeac7754e3) |
 | [mime_guess](https://github.com/abonander/mime_guess) | 2.0.5 | MIT | [fab62e](#t-fab62e20a1f2) |
@@ -207,6 +212,7 @@ at github.com/Belligerently/arkta.
 | [multimap](https://github.com/havarnov/multimap) | 0.10.1 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [1d799f](#t-1d799fa25c9d) |
 | [ndk-context](https://github.com/rust-windowing/android-ndk-rs) | 0.1.1 | MIT OR Apache-2.0 | [40db57](#t-40db57334f8c) [2394ee](#t-2394eed3ce12) |
 | [neteq](https://github.com/security-union/videocall-rs) | 1.0.4 | (MIT OR Apache-2.0) AND BSD-3-Clause | [e232c5](#t-e232c52885a7) |
+| [no-std-net](https://github.com/dunmatt/no-std-net) | 0.6.0 | MIT | [c13fba](#t-c13fba9bb960) |
 | [nom](https://github.com/Geal/nom) | 7.1.3 | MIT | [f83fb1](#t-f83fb17facfc) |
 | [nom](https://github.com/rust-bakery/nom) | 8.0.0 | MIT | [f83fb1](#t-f83fb17facfc) |
 | [num-bigint](https://github.com/rust-num/num-bigint) | 0.4.8 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [862bd4](#t-862bd4d7ea00) |
@@ -235,6 +241,10 @@ at github.com/Belligerently/arkta.
 | [pin-project-lite](https://github.com/taiki-e/pin-project-lite) | 0.2.19 | Apache-2.0 OR MIT | [3412ff](#t-3412ff3c6924) [783d61](#t-783d6159681f) |
 | [pkcs8](https://github.com/RustCrypto/formats) | 0.11.0 | Apache-2.0 OR MIT | [39d290](#t-39d290d78bb1) [d80351](#t-d8035198adf4) |
 | [pkg-config](https://github.com/rust-lang/pkg-config-rs) | 0.3.34 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [e8cb48](#t-e8cb48fabb80) |
+| [pnet_base](https://github.com/libpnet/libpnet) | 0.35.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [01172b](#t-01172b4aafcb) |
+| [pnet_macros](https://github.com/libpnet/libpnet) | 0.35.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [01172b](#t-01172b4aafcb) |
+| [pnet_macros_support](https://github.com/libpnet/libpnet) | 0.35.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [01172b](#t-01172b4aafcb) |
+| [pnet_packet](https://github.com/libpnet/libpnet) | 0.35.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [01172b](#t-01172b4aafcb) |
 | [png](https://github.com/image-rs/image-png) | 0.18.1 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [c833e2](#t-c833e287ee35) |
 | [polyval](https://github.com/RustCrypto/universal-hashes) | 0.6.2 | Apache-2.0 OR MIT | [39d290](#t-39d290d78bb1) [b5d91e](#t-b5d91ec39885) |
 | [portable-atomic](https://github.com/taiki-e/portable-atomic) | 1.15.0 | Apache-2.0 OR MIT | [3412ff](#t-3412ff3c6924) [783d61](#t-783d6159681f) |
@@ -290,6 +300,7 @@ at github.com/Belligerently/arkta.
 | [rxml_validation](https://codeberg.org/jssfr/rxml) | 0.12.0 | MIT | [8d79a8](#t-8d79a8050929) |
 | [ryu](https://github.com/dtolnay/ryu) | 1.0.23 | Apache-2.0 OR BSL-1.0 | [3412ff](#t-3412ff3c6924) [16b5cb](#t-16b5cbad500d) |
 | [safe_arch](https://github.com/Lokathor/safe_arch) | 0.7.4 | Zlib OR Apache-2.0 OR MIT | [39d290](#t-39d290d78bb1) [cecadc](#t-cecadcfdb8a8) [2de7f5](#t-2de7f56923f9) |
+| [sans-io-time](https://github.com/ystreet/sans-io-time) | 0.2.0 | MIT | [783d61](#t-783d6159681f) |
 | [sasl](https://gitlab.com/xmpp-rs/xmpp-rs) | 0.5.2 | MPL-2.0 | [544e2e](#t-544e2efb7078) |
 | [scopeguard](https://github.com/bluss/scopeguard) | 1.2.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [96a256](#t-96a256903f9f) |
 | [sctp-proto](https://github.com/algesten/sctp-proto) | 0.10.9 | MIT OR Apache-2.0 | [7bf727](#t-7bf7279cbbed) [1589b8](#t-1589b86dad6e) |
@@ -313,6 +324,7 @@ at github.com/Belligerently/arkta.
 | [simd-adler32](https://github.com/mcountryman/simd-adler32) | 0.3.10 | MIT | [ab8ac7](#t-ab8ac7f08929) |
 | [simd_cesu8](https://github.com/seancroach/simd_cesu8) | 1.2.1 | Apache-2.0 OR MIT | [39d290](#t-39d290d78bb1) [783d61](#t-783d6159681f) |
 | [simdutf8](https://github.com/rusticstuff/simdutf8) | 0.1.5 | MIT OR Apache-2.0 | [3412ff](#t-3412ff3c6924) [da6004](#t-da600488a620) |
+| [siphasher](https://github.com/jedisct1/rust-siphash) | 1.0.5 | MIT OR Apache-2.0 | [515eee](#t-515eee9352f8) [39d290](#t-39d290d78bb1) [783d61](#t-783d6159681f) |
 | [slab](https://github.com/tokio-rs/slab) | 0.4.12 | MIT | [4eae9d](#t-4eae9d09b98c) |
 | [smallvec](https://github.com/smallvec/smallvec) | 1.16.6 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [d8cf4b](#t-d8cf4bc56a3d) |
 | [socket2](https://github.com/rust-lang/socket2) | 0.6.7 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [e8cb48](#t-e8cb48fabb80) |
@@ -333,6 +345,8 @@ at github.com/Belligerently/arkta.
 | [str0m-aws-lc-rs](https://github.com/algesten/str0m) | 0.7.0 | MIT OR Apache-2.0 | [4216eb](#t-4216eb43f9ba) |
 | [str0m-proto](https://github.com/algesten/str0m) | 0.8.0 | MIT OR Apache-2.0 | [4216eb](#t-4216eb43f9ba) |
 | [stringprep](https://github.com/sfackler/rust-stringprep) | 0.1.5 | MIT/Apache-2.0 | [78e2f9](#t-78e2f9d25d03) [fa3fa0](#t-fa3fa0a6ccb4) |
+| [stun-proto](https://github.com/ystreet/stun-proto) | 2.0.6 | MIT OR Apache-2.0 | [aebe47](#t-aebe471c1a5c) [2394ee](#t-2394eed3ce12) |
+| [stun-types](https://github.com/ystreet/stun-proto) | 2.0.6 | MIT OR Apache-2.0 | [aebe47](#t-aebe471c1a5c) [2394ee](#t-2394eed3ce12) |
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause | [13d190](#t-13d190e902bf) |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 | [3412ff](#t-3412ff3c6924) [783d61](#t-783d6159681f) |
 | [syn](https://github.com/dtolnay/syn) | 3.0.10 | MIT OR Apache-2.0 | [3412ff](#t-3412ff3c6924) [783d61](#t-783d6159681f) |
@@ -371,6 +385,9 @@ at github.com/Belligerently/arkta.
 | [tracing-core](https://github.com/tokio-rs/tracing) | 0.1.37 | MIT | [ab688d](#t-ab688d34b988) |
 | [try-lock](https://github.com/seanmonstar/try-lock) | 0.2.5 | MIT | [59ff23](#t-59ff232157b1) |
 | [tungstenite](https://github.com/snapview/tungstenite-rs) | 0.30.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [b83888](#t-b8388861ea61) |
+| [turn-client-proto](https://github.com/ystreet/turn-proto) | 0.8.0 | MIT OR Apache-2.0 | [aebe47](#t-aebe471c1a5c) [2394ee](#t-2394eed3ce12) |
+| [turn-server-proto](https://github.com/ystreet/turn-proto) | 0.8.0 | MIT OR Apache-2.0 | [aebe47](#t-aebe471c1a5c) [2394ee](#t-2394eed3ce12) |
+| [turn-types](https://github.com/ystreet/turn-proto) | 0.8.0 | MIT OR Apache-2.0 | [aebe47](#t-aebe471c1a5c) [2394ee](#t-2394eed3ce12) |
 | [typenum](https://github.com/paholg/typenum) | 1.20.1 | MIT OR Apache-2.0 | [c9e86d](#t-c9e86dd83ca6) [166821](#t-16682117901e) [bcd0bd](#t-bcd0bd8584c5) |
 | [unicase](https://github.com/seanmonstar/unicase) | 2.10.0 | MIT OR Apache-2.0 | [39d290](#t-39d290d78bb1) [50baab](#t-50baab09e84f) |
 | [unicode-bidi](https://github.com/servo/unicode-bidi) | 0.3.18 | MIT OR Apache-2.0 | [8b3e24](#t-8b3e24c4f2be) [39d290](#t-39d290d78bb1) [a01750](#t-a01750c6d914) |
@@ -558,7 +575,7 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 <a id="t-2394eed3ce12"></a>
 ### 2394ee
 
-Used by: adler2 2.0.1, androidx.activity:activity 1.10.1, androidx.activity:activity-ktx 1.10.1, androidx.annotation:annotation 1.8.1, androidx.annotation:annotation-experimental 1.4.1, androidx.annotation:annotation-jvm 1.8.1, androidx.appcompat:appcompat 1.0.0, androidx.arch.core:core-common 2.2.0, androidx.arch.core:core-runtime 2.2.0, androidx.asynclayoutinflater:asynclayoutinflater 1.0.0, androidx.collection:collection 1.4.2, androidx.collection:collection-jvm 1.4.2 and 92 more
+Used by: adler2 2.0.1, androidx.activity:activity 1.10.1, androidx.activity:activity-ktx 1.10.1, androidx.annotation:annotation 1.8.1, androidx.annotation:annotation-experimental 1.4.1, androidx.annotation:annotation-jvm 1.8.1, androidx.appcompat:appcompat 1.0.0, androidx.arch.core:core-common 2.2.0, androidx.arch.core:core-runtime 2.2.0, androidx.asynclayoutinflater:asynclayoutinflater 1.0.0, androidx.collection:collection 1.4.2, androidx.collection:collection-jvm 1.4.2 and 97 more
 
 ```text
 Apache License
@@ -767,7 +784,7 @@ limitations under the License.
 <a id="t-783d6159681f"></a>
 ### 783d61
 
-Used by: adler2 2.0.1, anyhow 1.0.105, async-trait 0.1.92, atomic-waker 1.1.2, displaydoc 0.2.7, fastrand 2.5.0, itoa 1.0.19, lazy_static 1.5.1, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, num_enum 0.7.6, num_enum_derive 0.7.6 and 26 more
+Used by: adler2 2.0.1, anyhow 1.0.105, async-trait 0.1.92, atomic-waker 1.1.2, displaydoc 0.2.7, fastrand 2.5.0, itoa 1.0.19, lazy_static 1.5.1, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, num_enum 0.7.6, num_enum_derive 0.7.6 and 28 more
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -798,7 +815,7 @@ DEALINGS IN THE SOFTWARE.
 <a id="t-39d290d78bb1"></a>
 ### 39d290
 
-Used by: @lynx-js/lynx-core 0.1.4, @lynx-js/lynx-runtime 0.0.3, @lynx-js/lynxtron-runtime-darwin-arm64-devtool 0.0.35, @lynx-js/react 0.130.0, aead 0.5.2, aead 0.6.1, aes 0.8.4, aes 0.9.4, aes-gcm-siv 0.11.1, arrayvec 0.7.9, asn1-rs 0.7.2, asn1-rs-derive 0.6.0 and 163 more
+Used by: @lynx-js/lynx-core 0.1.4, @lynx-js/lynx-runtime 0.0.3, @lynx-js/lynxtron-runtime-darwin-arm64-devtool 0.0.35, @lynx-js/react 0.130.0, aead 0.5.2, aead 0.6.1, aes 0.8.4, aes 0.9.4, aes-gcm-siv 0.11.1, arrayvec 0.7.9, asn1-rs 0.7.2, asn1-rs-derive 0.6.0 and 172 more
 
 ```text
 Apache License
@@ -1175,7 +1192,7 @@ DEALINGS IN THE SOFTWARE.
 <a id="t-d97a536814a4"></a>
 ### d97a53
 
-Used by: aho-corasick 1.1.5, memchr 2.8.4
+Used by: aho-corasick 1.1.5, byteorder 1.5.1, memchr 2.8.4
 
 ```text
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -1186,7 +1203,7 @@ You may use this code under the terms of either license.
 <a id="t-fa894f2a4963"></a>
 ### fa894f
 
-Used by: aho-corasick 1.1.5, byteorder-lite 0.1.0, memchr 2.8.4
+Used by: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, memchr 2.8.4
 
 ```text
 The MIT License (MIT)
@@ -1215,7 +1232,7 @@ THE SOFTWARE.
 <a id="t-0a2937b3f38d"></a>
 ### 0a2937
 
-Used by: aho-corasick 1.1.5, byteorder-lite 0.1.0, memchr 2.8.4
+Used by: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, memchr 2.8.4
 
 ```text
 This is free and unencumbered software released into the public domain.
@@ -2630,7 +2647,7 @@ DEALINGS IN THE SOFTWARE.
 <a id="t-862bd4d7ea00"></a>
 ### 862bd4
 
-Used by: bitflags 2.13.2, log 0.4.35, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12
+Used by: bitflags 2.13.2, glob 0.3.4, log 0.4.35, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12
 
 ```text
 Copyright (c) 2014 The Rust Project Developers
@@ -5217,7 +5234,7 @@ SOFTWARE.
 <a id="t-bdbafbdb357c"></a>
 ### bdbafb
 
-Used by: digest 0.10.7, hmac 0.12.1
+Used by: digest 0.10.7, hmac 0.12.1, hmac 0.13.0
 
 ```text
 Copyright (c) 2017 Artyom Pavlov
@@ -6272,7 +6289,7 @@ SOFTWARE.
 <a id="t-819f5c6ab31a"></a>
 ### 819f5c
 
-Used by: hashbrown 0.17.2
+Used by: hashbrown 0.16.1, hashbrown 0.17.2
 
 ```text
 Copyright (c) 2016 Amanieu d'Antras
@@ -9036,6 +9053,42 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
+<a id="t-e9c03d566f63"></a>
+### e9c03d
+
+Used by: md-5 0.11.0, sha1 0.11.0, sha2 0.11.3
+
+```text
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
 <a id="t-c5eeac7754e3"></a>
 ### c5eeac
 
@@ -9832,6 +9885,35 @@ for this implementation of the WebRTC code package shall terminate as
 of the date such litigation is filed.
 ```
 
+<a id="t-c13fba9bb960"></a>
+### c13fba
+
+Used by: no-std-net 0.6.0
+
+```text
+MIT License
+
+Copyright (c) 2018 M@
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 <a id="t-f83fb17facfc"></a>
 ### f83fb1
 
@@ -9996,6 +10078,39 @@ Used by: pem-rfc7468 1.0.0, x509-cert 0.3.2
 
 ```text
 Copyright (c) 2021-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+<a id="t-01172b4aafcb"></a>
+### 01172b
+
+Used by: pnet_base 0.35.0, pnet_macros 0.35.0, pnet_macros_support 0.35.0, pnet_packet 0.35.0
+
+```text
+Copyright (c) 2014-2016 Robert Clipsham
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -12910,42 +13025,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-<a id="t-e9c03d566f63"></a>
-### e9c03d
-
-Used by: sha1 0.11.0, sha2 0.11.3
-
-```text
-Copyright (c) 2016-2026 The RustCrypto Project Developers
-Copyright (c) 2016 Artyom Pavlov
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2006-2009 Graydon Hoare
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 <a id="t-dcc0abfedff4"></a>
 ### dcc0ab
 
@@ -13127,6 +13206,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+<a id="t-515eee9352f8"></a>
+### 515eee
+
+Used by: siphasher 1.0.5
+
+```text
+Copyright 2012-2016 The Rust Project Developers.
+Copyright 2016-2026 Frank Denis.
+
+Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+option.
 ```
 
 <a id="t-4eae9d09b98c"></a>
@@ -16022,6 +16116,35 @@ Used by: ndk-context 0.1.1
 MIT License
 
 Copyright (c) The Rust Windowing contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+<a id="t-aebe471c1a5c"></a>
+### aebe47
+
+Used by: stun-proto 2.0.6, stun-types 2.0.6, turn-client-proto 0.8.0, turn-server-proto 0.8.0, turn-types 0.8.0
+
+```text
+MIT License
+
+Copyright (c) Matthew Waters
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

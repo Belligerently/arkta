@@ -58,6 +58,11 @@ fn payload<T: TryFrom<Element>>(m: &Message, name: &str, ns: &str) -> Option<T> 
     m.payloads.iter().find(|p| p.is(name, ns)).and_then(|p| T::try_from(p.clone()).ok())
 }
 
+/// When a message was really sent, if the server kept it for us (XEP-0203).
+pub(super) fn delayed_ms(m: &Message) -> Option<u64> {
+    payload::<Delay>(m, "delay", ns::DELAY).as_ref().map(stamp_ms)
+}
+
 fn stamp_ms(d: &Delay) -> u64 {
     (d.stamp.0.timestamp_millis().max(0) as u64).min(now_ms())
 }
@@ -226,12 +231,18 @@ impl Ctx {
         if let Some(r) = received {
             let inner = r.forwarded.message;
             // Room traffic and our own messages are never carbons we act on.
+            if self.on_call_message(stream, &inner, false, r.forwarded.delay.as_ref().map(stamp_ms)).await {
+                return true;
+            }
             let peer = inner.from.as_ref().map(|f| f.to_bare());
             if peer.as_ref().is_some_and(|p| *p != self.own && !self.rooms.contains_key(p)) {
                 self.on_chat(stream, inner, true).await;
             }
         } else if let Some(s) = sent {
             let mut inner = s.forwarded.message;
+            if self.on_call_message(stream, &inner, true, None).await {
+                return true;
+            }
             let Some(to) = inner.to.as_ref().map(|t| t.to_bare()) else { return true };
             if to == self.own || self.rooms.contains_key(&to) || inner.type_ == MessageType::Groupchat {
                 return true;

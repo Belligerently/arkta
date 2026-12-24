@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
+import { steady } from './steady';
 import { Avatar, Field, Icon, IconBtn, Spinner, mo, useHover, usePalette, DragBar } from './ui';
 import type { ConnState } from './xmpp';
 import type { ContactRequest, Invite, Row } from './model';
@@ -14,7 +15,8 @@ const STATE_LABEL: Record<ConnState, string> = {
   reconnecting: 'Reconnecting…',
 };
 
-function ConvoRow({
+const ConvoRow = steady(ConvoRowView);
+function ConvoRowView({
   row,
   active,
   avatar,
@@ -217,7 +219,8 @@ function InviteCard({
   );
 }
 
-export function Sidebar({
+export const Sidebar = steady(SidebarView);
+function SidebarView({
   width,
   rooms,
   people,
@@ -244,7 +247,10 @@ export function Sidebar({
   accountOpen,
   onSwitch,
   switchUnread,
+  callBar,
 }: {
+  /** The call you're in, above your account. */
+  callBar?: any;
   width: number;
   rooms: Row[];
   people: Row[];
@@ -331,6 +337,7 @@ export function Sidebar({
         />
         <view className="ListPad" />
       </scroll-view>
+      {callBar ?? null}
       <view className="SideFoot">
       <view
         {...sw.bind}

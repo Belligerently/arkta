@@ -5,9 +5,10 @@ The full list, with limits. What has and hasn't been tried on real servers is in
 
 ## New in 0.5.0
 
-- **Server order and folders:** drag servers into order (or use the arrows with a mouse) and
+- **Server order and folders:** drag servers on the server bar itself (with a finger, hold one
+  until it lifts; new in 0.5.3), into and out of open folders too. Or arrange them in a list and
   group them in coloured folders. Saved on the instance, so your other devices follow. Hold a
-  server or folder on the rail, or open the server menu, then *Arrange servers*.
+  server or folder on the bar and let go, or open the server menu, then *Arrange servers*.
 - **Custom status:** an emoji, some words, and when it clears (30 minutes to never).
 - **Kept on this device:** your servers, the newest messages of channels you opened, and
   pictures are kept encrypted, so Arkta opens with them at once, even offline, and then
@@ -127,7 +128,14 @@ The full list, with limits. What has and hasn't been tried on real servers is in
   Calls are encrypted on the way to the instance, **not end to end**: whoever runs it
   could listen in. The microphone is only open while you are in a call and not muted, and
   nothing is recorded.
-- Not yet: video, screen sharing, calls in direct messages or on XMPP, stickers, setting up two-step sign-in, changing your password
+- **Calls in direct messages:** the phone button in a direct message or group rings the
+  others and joins its call. Someone who calls you rings, with Answer and Decline (on Android
+  also from a notification while Arkta is in the background). Only people running Arkta
+  hear it ring: other Spacebar clients don't ring yet, and can't be told that you declined.
+- **In a call:** turn each person louder or softer (0 to 200 %, remembered), and in
+  Settings › Calls choose the microphone and speakers and switch noise suppression and the
+  call sounds (ringing, someone joining or leaving) on or off.
+- Not yet: video, screen sharing, muting or moving others in a voice channel, stickers, setting up two-step sign-in, changing your password
   or email, writing forum posts, server folders, and bots' slash commands.
 
 ## XMPP
@@ -179,6 +187,15 @@ The full list, with limits. What has and hasn't been tried on real servers is in
   - Failed joins are fixed in place, not in a dialog: a taken nickname offers a new
     one, a password-protected room asks for the password, and members-only, banned,
     missing and full rooms say so in plain words.
+- **Calls (Jingle, XEP-0353):**
+  - The phone button in a one-to-one chat calls that person on every device they are
+    signed in on; answering on one stops the others. Calls you missed show in the chat.
+  - Only contacts ring. A call from anyone else is listed as missed, without a sound.
+  - The sound goes straight from device to device when it can, else through your server's
+    relay (TURN, if it offers one). It is encrypted from device to device. The keys go
+    through both XMPP servers and aren't checked against OMEMO, so a dishonest server
+    could get in between. The other person can see your IP address.
+  - A video call can be answered; only its sound is taken.
 - **Group rooms (XEP-0045):**
   - Join with a nickname and an optional password.
   - The member panel lists moderators, participants and visitors.

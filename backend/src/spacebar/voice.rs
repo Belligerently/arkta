@@ -10,13 +10,12 @@
 //!
 //! The instance doesn't check whether you may join a channel, so the UI must (Connect).
 
-pub(crate) mod audio;
-pub(crate) mod devices;
 mod link;
 #[cfg(test)]
 pub(crate) mod mock_server;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,7 +26,8 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::api::{self, SbError};
 use super::{Ctx, Next};
-use audio::{Choice, Sound, ToEngine, Trouble};
+use crate::voice::{SOUNDS, devices};
+use crate::voice::audio::{Choice, Sound, ToEngine, Tone, Trouble};
 use link::{End, Job, News};
 use crate::ipc::{Event, SbVoiceState};
 
@@ -73,9 +73,24 @@ struct Inner {
     devices: Choice,
     /// Reconnects since the call last worked.
     tries: u32,
+    /// How loud you want people (1: as they come).
+    volumes: HashMap<String, f32>,
+    /// Where everyone is, by user.
+    who: HashMap<String, SbVoiceState>,
+}
+
+/// Percent as a factor. Twice as loud is the most the UI offers.
+fn gain(percent: u32) -> f32 {
+    percent.min(200) as f32 / 100.0
 }
 
 impl Inner {
+    fn play(&self, tone: Tone) {
+        if let Some(s) = self.sound.as_ref().filter(|_| SOUNDS.load(Ordering::Relaxed)) {
+            let _ = s.send(ToEngine::Tone(tone));
+        }
+    }
+
     fn unlink(&mut self) {
         if let Some(l) = self.link.take() {
             l.abort();
@@ -277,13 +292,38 @@ impl Ctx {
         }
     }
 
-    pub(crate) fn voice_devices(&self) {
-        let ctx = self.clone();
-        // Asking the system can take a moment.
-        tokio::task::spawn_blocking(move || {
-            let (inputs, outputs) = devices::list();
-            ctx.emit(Event::SbVoiceDevices { inputs, outputs });
-        });
+    pub(crate) fn voice_volumes(&self, percent: HashMap<String, u32>) {
+        let mut i = self.voice.lock();
+        i.volumes = percent.into_iter().filter(|(u, _)| api::is_snowflake(u)).take(500).map(|(u, p)| (u, gain(p))).collect();
+    }
+
+    pub(crate) fn voice_volume(&self, user: String, percent: u32) {
+        let mut i = self.voice.lock();
+        if let Some(s) = &i.sound {
+            let _ = s.send(ToEngine::Person { user: user.clone(), gain: gain(percent) });
+        }
+        i.volumes.insert(user, gain(percent));
+    }
+
+    /// Someone's place in voice, as now known; and a small sound when they come into your
+    /// call or leave it.
+    fn place_of(&self, v: &SbVoiceState) {
+        let mut i = self.voice.lock();
+        let was = i.who.get(&v.user_id).and_then(|w| w.channel_id.clone());
+        if v.channel_id.is_some() && (i.who.len() < 5000 || was.is_some()) {
+            i.who.insert(v.user_id.clone(), v.clone());
+        } else {
+            i.who.remove(&v.user_id);
+        }
+        let Some(here) = i.want.as_ref().map(|t| t.channel_id.clone()) else { return };
+        let tone = match (was.as_ref() == Some(&here), v.channel_id.as_ref() == Some(&here)) {
+            (false, true) => Tone::Join,
+            (true, false) => Tone::Leave,
+            _ => return,
+        };
+        if self.me().as_deref() != Some(v.user_id.as_str()) {
+            i.play(tone);
+        }
     }
 
     /// A gateway connection is up. In a call, the instance has to hear about it again: it
@@ -312,6 +352,15 @@ impl Ctx {
             states.extend(list.iter().filter_map(|v| state_from(v, gid)).filter(|v| v.channel_id.is_some()));
         }
         states.truncate(2000);
+        {
+            // Calls in direct messages aren't in here: keep who is in yours.
+            let mut i = self.voice.lock();
+            let here = i.want.as_ref().filter(|t| t.guild_id.is_none()).map(|t| t.channel_id.clone());
+            if here.is_some() {
+                states.extend(i.who.values().filter(|v| v.channel_id == here).cloned());
+            }
+            i.who = states.iter().map(|v| (v.user_id.clone(), v.clone())).collect();
+        }
         // Only ids come with these: ask who they are.
         for v in states.iter().filter(|v| self.me().as_deref() != Some(v.user_id.as_str())).take(LOOK_UP) {
             let Some(gid) = v.guild_id.clone() else { continue };
@@ -337,6 +386,7 @@ impl Ctx {
         if self.me().as_deref() == Some(v.user_id.as_str()) {
             self.my_voice_state(&v, d.get("session_id").and_then(Value::as_str));
         }
+        self.place_of(&v);
         self.emit(Event::SbVoiceState { state: v });
     }
 
@@ -396,6 +446,9 @@ impl Ctx {
         let job = Job { url, server_id: target.server_id().to_string(), user_id: me, session_id: session, token: token.to_string() };
         let ctx = self.clone();
         let (sound_tx, sound_rx) = unbounded_channel();
+        for (user, gain) in &self.voice.lock().volumes {
+            let _ = sound_tx.send(ToEngine::Person { user: user.clone(), gain: *gain });
+        }
         let task = tokio::spawn(async move { ctx.in_call(round, job, sound_rx).await });
         let mut i = self.voice.lock();
         if i.round == round {
@@ -424,8 +477,20 @@ impl Ctx {
                 Some(n) = news_rx.recv() => match n {
                     News::Connected => {
                         connected = Some(std::time::Instant::now());
-                        let t = self.voice.lock().want.clone();
+                        let t = {
+                            let i = self.voice.lock();
+                            i.play(Tone::Join);
+                            i.want.clone()
+                        };
                         self.say("connected", t.as_ref(), None);
+                    }
+                    // In a server the instance says so itself; about direct messages it can forget.
+                    News::Left { user_id } => {
+                        if self.voice.lock().want.as_ref().is_some_and(|t| t.guild_id.is_none()) && self.me().as_deref() != Some(user_id.as_str()) {
+                            let v = SbVoiceState { user_id, guild_id: None, channel_id: None, muted: false, deafened: false };
+                            self.place_of(&v);
+                            self.emit(Event::SbVoiceState { state: v });
+                        }
                     }
                     News::Speaking { user_id, on } => self.emit(Event::SbSpeaking { user_id, on }),
                     News::Trouble(t) => self.emit(Event::SbVoiceTrouble { what: match t {

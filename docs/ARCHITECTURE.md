@@ -286,6 +286,13 @@ Audit fixes (2026-12-17):
 - **Account:** `sb_account`, `sb_edit_account`, `sb_mfa_setup`, `sb_mfa_enable`, `sb_mfa_disable`, `sb_backup_codes`, `sb_remove_key`, `sb_close_account`; answers `sb_account`, `sb_mfa_setup`, `sb_backup_codes`, `sb_done {op: sb_account | sb_account_closed}`. Passwords go to the backend for that one request. A new password or a two-factor change gives a new token, which replaces the saved one and re-seals the kept copy.
 - **Allow-lists:** `ALLOWED` in `main.ts` and `ArktaHost.kt` must name every command; `hosts.test.ts` checks it.
 
+### Calls (0.5.3)
+
+- Spacebar: `sb_voice_volume {user_id, percent}`; `sb_voice_join` also joins a direct message's call and takes `volumes`. Spacebar has no ringing of its own: the UI rings when someone goes into voice in a direct message (`ringing` in `sbmodel.ts`), and declining only stops it here.
+- XMPP: commands `x_call_start {jid, muted?, input?, output?}`, `x_call_answer`, `x_call_end` (hang up, stop calling or decline), `x_call_mute {muted, deafened}`, `x_call_use {input?, output?}`; events `x_call {state: calling|ringing|incoming|connecting|connected|reconnecting|idle, jid, incoming, video, error?}`, `x_call_speaking`, `x_call_peer_muted`, `x_call_trouble`, `x_call_missed {jid, timestamp, known}`.
+- Both: `call_ring {tone?: in|out, output?}`, `call_settings {noise, sounds}`. Only one call goes on at a time.
+- Stanzas: call offers and answers go by message (XEP-0353), then Jingle (XEP-0166, 0167, 0176, 0320) with ICE and DTLS-SRTP by `str0m`; relays come from XEP-0215. Calling someone who is already calling you answers them.
+
 ## Protocol behaviour
 
 - After binding, the backend sends available presence with XEP-0115 entity caps and

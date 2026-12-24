@@ -25,6 +25,8 @@
 | Spacebar backend error paths offline (no session, plain HTTP refused, missing input, unknown instance, no saved token) and no secret in the output | **Verified** (`scripts/smoke-backend.sh`) |
 | Live Spacebar use with a real account (sign-in, guilds, messages, reconnects, saved token on relaunch) | **Not verified.** No account was available and none was created |
 | Spacebar voice channels: joining, hearing and being heard, muting, a voice server that crashes, leaving | **Verified against a mock voice server only** (`a_voice_call_from_start_to_end`, written from spacebarchat/server's source; a test tone comes back at the right pitch and speed). **Not verified on a real Spacebar voice server**, nor with a second person |
+| Calls in Spacebar direct messages: ringing, answering, declining, the caller giving up, hearing each other | **Verified against the mock server only**, by tests and by hand on the emulator (ringing in the background, Answer and Decline from the notification) |
+| XMPP calls: ringing, answering, declining, both calling at once, other devices, hearing each other directly and through a relay | **Verified by tests only**, between two copies of Arkta's own code on one machine (`session::call_tests`, `voice::peer`), on the Mac and the emulator. **Not verified** with a real XMPP server, another app (Conversations, Dino, Movim…), or across the internet |
 | Voice on Android: microphone question and refusal, the call going on in the background, leaving from its notification or by swiping Arkta away | **Verified** on the emulator with the mock server. The emulator has no sound hardware, so sound, echo removal and switching to earpiece or Bluetooth are **not verified** on a phone |
 | Voice on the Mac | Joining and the speakers opening: **verified** with the mock server. The real microphone and macOS's question for it: **not verified** |
 | Offline answers for `resolve_address` / `discover_rooms` | **Verified** (`scripts/smoke-backend.sh`) |
@@ -32,6 +34,15 @@
 | OMEMO 0.3 in 1:1 chats: sessions from published bundles, encrypting for every trusted device, decrypting (live, carbons, server history), refusing tampered or foreign messages, blind trust then verification, copies for your other devices, keys sealed at rest | **Verified by unit tests only** (two in-memory parties exchanging real stanzas; `omemo` and `session::e2ee` tests). **Not verified against another client** (Conversations, Gajim, Dino, Monal) or a real server's PEP: no test accounts were available. See [INTEROP_TEST.md](INTEROP_TEST.md), step 9 |
 | OMEMO screens (header lock, encryption sheet with fingerprints, composer hint) | Checked in the design preview (`chat,omemo`) |
 | Typed interaction in the window (forms, hover, sheet submit, file picker) | **Not verified** by me. Input automation was unavailable; the preview screens were opened via the `ARKTA_UI_PREVIEW` flag |
+
+### Calls: what is missing
+
+- No video, no screen sharing, no group calls on XMPP.
+- A call only reaches an Arkta that is running and connected: there is no push service.
+- XMPP: relays are used over UDP only, and a call that loses its path for good (say, from
+  Wi-Fi to mobile data) ends instead of finding a new one.
+- Spacebar: other clients neither ring nor learn that you declined; you can't mute, deafen or
+  move other people.
 
 ### Android (prototype)
 

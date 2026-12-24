@@ -320,8 +320,16 @@ pub enum Command {
         input: Option<String>,
         #[serde(default)]
         output: Option<String>,
+        /// People you turned louder or softer, in percent.
+        #[serde(default)]
+        volumes: std::collections::HashMap<String, u32>,
     },
     SbVoiceLeave,
+    /// How loud one person plays for you, in percent (100: as they come).
+    SbVoiceVolume {
+        user_id: String,
+        percent: u32,
+    },
     /// Ask for the microphones and speakers there are.
     SbVoiceDevices,
     /// Use other ones, also in the middle of a call.
@@ -538,6 +546,49 @@ pub enum Command {
     SetSubject {
         room: String,
         subject: String,
+    },
+    /// Call someone (XMPP). Devices as in `sb_voice_join`.
+    XCallStart {
+        jid: String,
+        #[serde(default)]
+        muted: bool,
+        #[serde(default)]
+        input: Option<String>,
+        #[serde(default)]
+        output: Option<String>,
+    },
+    /// Pick up the call that rings.
+    XCallAnswer {
+        #[serde(default)]
+        muted: bool,
+        #[serde(default)]
+        input: Option<String>,
+        #[serde(default)]
+        output: Option<String>,
+    },
+    /// Hang up, stop calling, or turn the caller down.
+    XCallEnd,
+    XCallMute {
+        muted: bool,
+        deafened: bool,
+    },
+    XCallUse {
+        #[serde(default)]
+        input: Option<String>,
+        #[serde(default)]
+        output: Option<String>,
+    },
+    /// Ring: `in` (someone calls), `out` (you wait for an answer), or nothing (stop).
+    CallRing {
+        #[serde(default)]
+        tone: Option<String>,
+        #[serde(default)]
+        output: Option<String>,
+    },
+    /// Settings of all calls: take noise out of the microphone; ring and play small sounds.
+    CallSettings {
+        noise: bool,
+        sounds: bool,
     },
     /// OMEMO state of a 1:1 chat (answered with `omemo_chat`); looks up their devices if needed.
     OmemoChat {
@@ -1523,6 +1574,36 @@ pub enum Event {
         /// An identity exists but couldn't be opened: 1:1 messages are held back until the user
         /// chooses, chat by chat, to send unencrypted.
         locked: bool,
+    },
+    /// Your XMPP call. `state`: calling | ringing (there) | incoming | connecting | connected |
+    /// reconnecting | idle. `idle` with an `error`: it ended, or never started, and why.
+    XCall {
+        state: &'static str,
+        jid: String,
+        /// They called you.
+        incoming: bool,
+        /// They called with a picture; only the sound is taken.
+        video: bool,
+        error: Option<String>,
+    },
+    XCallSpeaking {
+        me: bool,
+        on: bool,
+    },
+    /// They muted themselves.
+    XCallPeerMuted {
+        on: bool,
+    },
+    /// As `sb_voice_trouble`.
+    XCallTrouble {
+        what: &'static str,
+    },
+    /// Someone called and you weren't there, were in another call, or (`known`: false) they
+    /// aren't a contact, so it didn't ring.
+    XCallMissed {
+        jid: String,
+        timestamp: u64,
+        known: bool,
     },
     /// A chat's OMEMO state (after `omemo_chat`, and whenever it changes).
     OmemoChat(OmemoChat),

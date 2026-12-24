@@ -11,9 +11,11 @@ import './xmpp-extra.css';
 import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, updateCall, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
 import { dropAccount, patchAccount, sameAccount, withAccount } from './accounts';
 import { TERMS_VERSION, TermsScreen } from './Terms';
-import { HOME, isSbEvent, mentionsIn, sbInitial, sbReduce, userName, type SbMsg } from './sbmodel';
+import { HOME, isSbEvent, mentionsIn, readVolumes, sbInitial, sbReduce, userName, writeVolumes, type SbMsg } from './sbmodel';
 import { SbShell, type SbCreds } from './Spacebar';
 import { sbNotice, xmppNotice } from './notifications';
+import { IncomingCall, useCalls, XCallBar, XCallSheet } from './calls';
+import { CallBar } from './SbVoice';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
 import { Backdrop, Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
@@ -23,7 +25,7 @@ import { ContactPanel, Conversation, Members, type ModAction } from './Conversat
 import { ConfirmSheet } from './SbSheets';
 import { OmemoSheet } from './Omemo';
 import { AccountMenu, NewSheet, Toasts } from './Overlays';
-import { previewDirectory, previewHistory, previewResolve, previewSbAnswer, previewSbState, previewState } from './preview';
+import { previewCall, previewDirectory, previewHistory, previewResolve, previewSbAnswer, previewSbState, previewState } from './preview';
 
 // Password lives only in this JS heap for in-session reconnects; never
 // persisted here. ("Remember password" is handled by the backend, which keeps
@@ -40,6 +42,8 @@ function send(cmd: Command) {
   return sendCommand(cmd);
 }
 
+const callSettings = (s: Partial<Settings>): Command => ({ type: 'call_settings', noise: (s.noise ?? 'on') === 'on', sounds: (s.sounds ?? 'on') === 'on' });
+
 type SheetReq = { tab: 'address' | 'browse'; text?: string };
 /** A question before something that can't be undone (XMPP side). */
 type ConfirmReq = { title: string; body: string; action: string; icon?: 'trash' | 'ban' | 'door' | 'x'; run: () => void };
@@ -47,6 +51,8 @@ type ConfirmReq = { title: string; body: string; action: string; icon?: 'trash' 
 /** `--chrome` and `--canvas` per theme (App.css), for the phone's system bars. */
 const CHROME: Record<string, string> = { light: '#ebe8e2', dark: '#121110', 'm3-light': '#eaeef2', 'm3-dark': '#1d2023' };
 const CANVAS: Record<string, string> = { light: '#fbfaf7', dark: '#1c1b19', 'm3-light': '#f5fafe', 'm3-dark': '#101417' };
+
+const noBar = () => null;
 
 export function App() {
   const [s, dispatch] = useReducer(reduce, initialState);
@@ -203,6 +209,8 @@ export function App() {
   const typingOut = useRef<{ to: string; at: number; timer: ReturnType<typeof setTimeout> | null }>({ to: '', at: 0, timer: null });
 
   const updateSettings = useCallback((next: Settings) => {
+    const was = settingsRef.current;
+    if (!previewMode && ((next.noise ?? 'on') !== (was.noise ?? 'on') || (next.sounds ?? 'on') !== (was.sounds ?? 'on'))) sendCommand(callSettings(next));
     // Keeping XMPP history on this computer: the backend's store follows the setting.
     if (!previewMode && (next.previews ?? 'any') !== (settingsRef.current.previews ?? 'any')) {
       sendCommand({ type: 'media_settings', any_site: (next.previews ?? 'any') === 'any' });
@@ -231,6 +239,7 @@ export function App() {
     sendCommand({ type: 'history_settings', keep: (set.history ?? 'keep') === 'keep' });
     sendCommand({ type: 'media_settings', any_site: (set.previews ?? 'any') === 'any' });
     sendCommand({ type: 'cache_settings', keep: (set.cache ?? 'keep') === 'keep' });
+    sendCommand(callSettings(set));
     if (was.xmpp && sessionCreds) {
       const c = sessionCreds;
       if (c.useSaved || c.password) {
@@ -264,6 +273,10 @@ export function App() {
       }
       if (ev.type === 'notification_click') {
         noticeClick.current(ev.platform, ev.target);
+        return;
+      }
+      if (ev.type === 'call_action') {
+        callAction.current(ev.action);
         return;
       }
       const mode = settingsRef.current.notify ?? 'text';
@@ -303,6 +316,7 @@ export function App() {
       if (!snap.preview && snap.backend) sendCommand({ type: 'history_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.history ?? DEFAULT_SETTINGS.history) === 'keep' });
       if (!snap.preview && snap.backend) sendCommand({ type: 'media_settings', any_site: ((snap.settings as Partial<Settings> | undefined)?.previews ?? 'any') === 'any' });
       if (!snap.preview && snap.backend) sendCommand({ type: 'cache_settings', keep: ((snap.settings as Partial<Settings> | undefined)?.cache ?? 'keep') === 'keep' });
+      if (!snap.preview && snap.backend) sendCommand(callSettings((snap.settings as Partial<Settings> | undefined) ?? {}));
       // Android: look for a new release (Settings › About; "Check when Arkta starts").
       const setNow = { ...DEFAULT_SETTINGS, ...(snap.settings as Partial<Settings> | undefined) };
       if (IS_MOBILE && !snap.preview && (setNow.updates ?? 'auto') === 'auto') {
@@ -356,12 +370,13 @@ export function App() {
         if (pv.includes('sbmenu')) setSbMenu(true);
         if (pv.includes('updnotice')) setTimeout(() => (sbPv ? sbDispatch : dispatch)({ t: 'notice', code: 'update', message: 'Arkta 0.4.0-alpha is available. Tap to update.' }), 3000);
         if (pv.includes('sbthreadshut')) setCollapsed(['t:31']);
-        if (pv.includes('settings')) setSettingsOpen(pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : pv.includes('about') ? 'about' : 'appearance');
+        if (pv.includes('settings')) setSettingsOpen(pv.includes('callset') ? 'calls' : pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : pv.includes('about') ? 'about' : 'appearance');
         if (pv.includes('saved')) setSaved({ jid: 'mara@arkta.example', server: '', remember: true }, false);
         dispatch({ t: 'replace', state: previewState(snap.preview) });
         const m = /sheet(?:=([^,-]+))?/.exec(snap.preview);
         if (m) setSheet(m[1] === 'browse' ? { tab: 'browse' } : { tab: 'address', text: m[1] });
         if (snap.preview.includes('menu')) setAccount(true);
+        if (pv.includes('xcallpage')) setTimeout(() => showCall.current(), 500);
         return;
       }
       if (snap.state && snap.state.type === 'connection_state') dispatch({ t: 'event', ev: snap.state });
@@ -671,6 +686,35 @@ export function App() {
     }
   };
 
+  // Calls, on either platform (calls.tsx).
+  const audio = { input: settings.voiceInput, output: settings.voiceOutput, volumes: readVolumes(settings.volumes) };
+  const setAudio = (a: { input?: string; output?: string }) => updateSettings({ ...settingsRef.current, voiceInput: a.input, voiceOutput: a.output });
+  const xCommand = (c: Command) => {
+    if (previewMode) for (const [ev, ms] of previewCall(c, s)) fake(ev, ms);
+    else send(c);
+  };
+  const calls = useCalls({
+    s,
+    sb,
+    dispatch,
+    sbDispatch,
+    command: xCommand,
+    sbCommand: (c) => sbCommand(c),
+    audio,
+    sounds: (settings.sounds ?? 'on') === 'on',
+    notifyMode: settings.notify ?? 'text',
+    notify,
+    show: (where, target) => noticeClick.current(where, target),
+  });
+  const callAction = useRef<(a: 'answer' | 'decline') => void>(() => {});
+  callAction.current = (a) => (a === 'answer' ? calls.answer() : calls.decline());
+  const callP = usePresence(calls.open);
+  const showCall = useRef(() => {});
+  showCall.current = () => calls.setOpen(true);
+  const xBar = (strip: boolean) => <XCallBar s={s} ctl={calls.ctl} onOpen={() => calls.setOpen(true)} strip={strip} />;
+  // The bar of a Spacebar call, seen from the XMPP side: a tap goes to where the call is.
+  const sbBar = (strip: boolean) => (sb.signedIn ? <CallBar s={sb} ctl={calls.sbCtl} strip={strip} onOpen={() => setPlatform('spacebar')} /> : null);
+
   const join = useCallback((room: string, nick: string, password?: string, remember = false, savePassword = false) => {
     // Offline (not reconnecting), a join could only fail: say so instead of spinning.
     if (!previewMode && connRef.current === 'disconnected') {
@@ -976,6 +1020,7 @@ export function App() {
   const xmppScreen = platform !== 'spacebar' && s.signedIn;
   const canGoBack =
     !!viewing ||
+    calls.open ||
     !!confirm ||
     !!omemoFor ||
     settingsOpen !== null ||
@@ -986,6 +1031,7 @@ export function App() {
   const goBack = useRef<() => void>(() => {});
   goBack.current = () => {
     if (viewing) setViewing(null);
+    else if (calls.open) calls.setOpen(false);
     else if (confirm) setConfirm(null);
     else if (omemoFor) setOmemoFor(null);
     else if (settingsOpen !== null) setSettingsOpen(null);
@@ -1058,6 +1104,7 @@ export function App() {
     if (typeof h === 'number' && Math.abs(h - height) > 1) setHeight(h);
   };
 
+  const callSheet = callP.mounted ? <XCallSheet s={s} sb={sb} ctl={calls.ctl} audio={audio} exiting={callP.state === 'exit'} onAudio={setAudio} onClose={() => calls.setOpen(false)} command={xCommand} sbCommand={sbCommand} /> : null;
   const settingsSheet = settingsP.mounted ? (
     <SettingsSheet
       exiting={settingsP.state === 'exit'}
@@ -1109,6 +1156,10 @@ export function App() {
             }
           : null
       }
+      audio={audio}
+      devices={sb.voiceDevices}
+      onAudio={setAudio}
+      onDevices={() => sbCommand({ type: 'sb_voice_devices' })}
       cacheBytes={sb.cacheBytes}
       onCache={(clear) => sbCommand({ type: 'sb_cache', clear })}
       xmppSignedIn={s.signedIn}
@@ -1163,8 +1214,14 @@ export function App() {
         <SbShell
           s={sb}
           width={width}
-          audio={{ input: settings.voiceInput, output: settings.voiceOutput }}
-          onAudio={(a) => updateSettings({ ...settingsRef.current, voiceInput: a.input, voiceOutput: a.output })}
+          audio={audio}
+          onAudio={setAudio}
+          onVolume={(id, percent) => {
+            updateSettings({ ...settingsRef.current, volumes: writeVolumes(settingsRef.current.volumes, id, percent) });
+            sbCommand({ type: 'sb_voice_volume', user_id: id, percent });
+          }}
+          endOther={calls.endX}
+          otherBar={s.call ? xBar : noBar}
           backRef={sbBack}
           onBackState={setSbCanBack}
           onChatState={setSbInChat}
@@ -1201,6 +1258,7 @@ export function App() {
         <Backdrop layer="app" />
         {settingsSheet}
         {confirmSheet}
+        {callSheet}
       </view>
     );
   } else if (platform === 'spacebar' || !s.signedIn) {
@@ -1335,6 +1393,14 @@ export function App() {
           accountOpen={account}
           onSwitch={() => setPlatform('spacebar')}
           switchUnread={sbPings}
+          callBar={
+            s.call || sb.call ? (
+              <>
+                {xBar(false)}
+                {sbBar(false)}
+              </>
+            ) : null
+          }
         />
         )}
         {compact && !s.active ? (
@@ -1351,6 +1417,8 @@ export function App() {
               <text className="PreviewText">Design preview with fixture data. Not connected to any server.</text>
             </view>
           ) : null}
+          {compact ? xBar(true) : null}
+          {compact ? sbBar(true) : null}
           {s.conn !== 'online' ? (
             <view className={`Banner ${mo('enter-fade')}`}>
               {s.conn === 'disconnected' ? null : <Spinner size={11} />}
@@ -1409,6 +1477,8 @@ export function App() {
                 onForget={() => leave(active, true)}
                 omemo={kind === 'dm' && !isPm(active) ? s.omemo[active.toLowerCase()] : undefined}
                 omemoOwn={s.omemoOwn}
+                onCall={kind === 'dm' && !isPm(active) && active !== me ? () => calls.ctl.start(active) : undefined}
+                calling={!!s.call && s.call.jid === active && s.call.state !== 'incoming'}
                 onE2eeInfo={() =>
                   kind === 'dm' && !isPm(active)
                     ? setOmemoFor(active)
@@ -1514,6 +1584,7 @@ export function App() {
         <Backdrop layer="app" />
         {settingsSheet}
         {confirmSheet}
+        {callSheet}
         {omemoP.mounted && lastOmemo.current ? (
           <OmemoSheet
             jid={me}
@@ -1588,6 +1659,7 @@ export function App() {
         </>
       )}
       {IS_MOBILE ? strip(insets.bottom, bottomFill) : null}
+      <IncomingCall ring={calls.ring} top={IS_MOBILE ? insets.top : 0} onAnswer={calls.answer} onDecline={calls.decline} />
     </view>
   );
   return (

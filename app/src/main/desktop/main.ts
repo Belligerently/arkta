@@ -95,6 +95,14 @@ const ALLOWED = new Set([
   'sb_voice_mute',
   'sb_voice_devices',
   'sb_voice_use',
+  'sb_voice_volume',
+  'x_call_start',
+  'x_call_answer',
+  'x_call_end',
+  'x_call_mute',
+  'x_call_use',
+  'call_ring',
+  'call_settings',
   'sb_group_dm',
   'sb_notify_guild',
   'sb_notify_channel',
@@ -233,9 +241,11 @@ const SETTINGS_SCHEMA: Record<string, readonly string[]> = {
   cache: ['keep', 'off'],
   // The version of the terms accepted here.
   terms: ['1'],
+  noise: ['on', 'off'],
+  sounds: ['on', 'off'],
 };
-/** The chosen microphone and speakers: the system's own ids, so any text of a sane length. */
-const SETTINGS_IDS = ['voiceInput', 'voiceOutput'];
+/** The chosen microphone and speakers (the system's own ids) and people's volumes: any text of a sane length. */
+const SETTINGS_IDS = ['voiceInput', 'voiceOutput', 'volumes'];
 
 function cleanSettings(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};

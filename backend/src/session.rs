@@ -57,6 +57,9 @@ use tokio_xmpp::stanzastream::{
 use tokio_xmpp::xmlstream::{StreamHeader, Timeouts};
 use tokio_xmpp::{Error as XmppError, Stanza, error::AuthError};
 
+#[cfg(test)]
+mod call_tests;
+mod calls;
 mod e2ee;
 mod edits;
 mod extras;
@@ -561,6 +564,13 @@ enum Pending {
     OmemoList {
         jid: String,
     },
+    /// Something about a call; `what`: initiate | accept | info | bye.
+    Call {
+        sid: String,
+        what: &'static str,
+    },
+    /// The server's STUN and TURN servers.
+    CallHelpers,
     /// One device's OMEMO bundle.
     OmemoBundle {
         jid: String,
@@ -602,6 +612,8 @@ enum Internal {
     PublishAvatar(avatar::Prepared),
     AvatarFailed(String),
     Uploaded(extras::Uploaded),
+    /// From the connection of a call (by its id); an error is why it ended.
+    Call(String, Result<crate::voice::peer::PeerNews, &'static str>),
 }
 
 /// Run a short blocking call (the Keychain) from the session task without stalling the runtime.
@@ -667,6 +679,10 @@ struct Ctx {
     upload: Option<(String, Option<u64>)>,
     /// OMEMO (see `e2ee.rs`).
     e2ee: e2ee::E2ee,
+    /// The call you're in, or that rings.
+    call: Option<calls::Call>,
+    /// This connection's full address.
+    bound: Option<String>,
 }
 
 fn our_disco() -> DiscoInfoResult {
@@ -689,10 +705,11 @@ fn our_disco() -> DiscoInfoResult {
         // OMEMO device lists of contacts (and our own other devices).
         "eu.siacs.conversations.axolotl.devicelist+notify",
     ];
+    let features = features.iter().chain(&calls::FEATURES);
     DiscoInfoResult {
         node: None,
         identities: vec![Identity::new("client", "pc", "en", "Arkta")],
-        features: features.iter().map(|f| f.to_string()).collect(),
+        features: features.map(|f| f.to_string()).collect(),
         extensions: vec![],
     }
 }
@@ -801,6 +818,8 @@ impl Ctx {
             mam: HashMap::new(),
             upload: None,
             e2ee: e2ee::E2ee::default(),
+            call: None,
+            bound: None,
         }
     }
 
@@ -2190,6 +2209,9 @@ impl Ctx {
             (Pending::Admin { .. }, Ok(_)) => {}
             (Pending::Admin { what }, Err(e)) => self.admin_done(&what, Some(&e)),
             (Pending::Upload(job), r) => self.on_slot(job, r.map_err(Some)),
+            (Pending::Call { .. }, Ok(_)) => {}
+            (Pending::Call { sid, what }, Err(_)) => self.on_call_error(stream, &sid, what).await,
+            (Pending::CallHelpers, r) => self.on_call_helpers(r.ok().flatten()),
             (Pending::OmemoList { jid }, r) => {
                 let answer = match r {
                     Ok(p) => match pubsub_items(p).into_iter().next().and_then(|i| i.payload) {
@@ -2252,6 +2274,7 @@ impl Ctx {
                     ))
                 }
                 d if d.is_disco() => self.on_disco(stream, d, Outcome::Timeout).await,
+                Pending::Call { sid, what } => self.on_call_error(stream, &sid, what).await,
                 Pending::Mam { qid } => self.on_mam_done(&qid, Err(None)),
                 Pending::Admin { what } => self.admin_done(&what, None),
                 Pending::Upload(job) => self.on_slot(job, Err(None)),
@@ -2275,6 +2298,7 @@ impl Ctx {
 
     async fn on_online(&mut self, stream: &mut StanzaStream, bound_jid: String) {
         self.online.store(true, Ordering::SeqCst);
+        self.bound = Some(bound_jid.clone());
         // Presence state from a previous stream is stale.
         let stale: Vec<String> = self.shown.keys().cloned().collect();
         self.presence.clear();
@@ -2387,6 +2411,10 @@ impl Ctx {
             }
             // Reconnecting: keep the choice; `on_online` sends it.
             SessionCmd::SetPresence { show, status } if !online => self.set_own(&show, status),
+            // Hanging up works without a connection, and what's said meanwhile goes out later.
+            SessionCmd::Extra(crate::ipc::Command::XCallEnd) => self.call_end(stream).await,
+            SessionCmd::Extra(crate::ipc::Command::XCallMute { muted, deafened }) => self.call_mute(stream, muted, deafened).await,
+            SessionCmd::Extra(crate::ipc::Command::XCallUse { input, output }) => self.call_use(crate::voice::audio::Choice { input, output }),
             _ if !online => {
                 if let Some(ev) = cmd.offline_event("Not connected yet") {
                     self.emit(ev);
@@ -2609,7 +2637,9 @@ impl Ctx {
                 } => {
                     // Roster push (RFC 6121 §2.1.6): accept only from our own account.
                     let from_self = from.as_ref().is_none_or(|f| f.to_bare() == self.own);
-                    if from_self && payload.is("query", ns::ROSTER) {
+                    if payload.is("jingle", ns::JINGLE) {
+                        self.on_jingle(stream, from, id, payload).await;
+                    } else if from_self && payload.is("query", ns::ROSTER) {
                         let reply = Iq::from_result(id, None::<Roster>)
                             .with_to(Jid::from(self.own.clone()));
                         self.send(stream, reply).await;
@@ -2670,6 +2700,9 @@ impl Ctx {
                 .map(|f| f.to_bare())
                 .unwrap_or_else(|| self.own.clone());
             self.on_pep(stream, from, ev).await;
+            return;
+        }
+        if m.type_ != MessageType::Groupchat && self.on_call_message(stream, &m, false, features::delayed_ms(&m)).await {
             return;
         }
         let from_bare = m.from.as_ref().map(|f| f.to_bare());
@@ -2827,6 +2860,9 @@ async fn run_with(
             },
             cmd = cmds.recv() => match cmd {
                 None | Some(SessionCmd::Close) => {
+                    if live {
+                        ctx.call_end(&mut stream).await;
+                    }
                     let _ = tokio::time::timeout(Duration::from_secs(5), stream.close()).await;
                     let _ = out.send(Event::ConnectionState { state: ConnState::Disconnected, jid: None });
                     return;
@@ -2859,8 +2895,12 @@ async fn run_with(
                     let _ = out.send(Event::error("avatar", format!("Could not set your avatar: {e}")));
                 }
                 Internal::Uploaded(u) => ctx.on_uploaded(&mut stream, u).await,
+                Internal::Call(sid, news) => ctx.on_call_news(&mut stream, sid, news).await,
             },
-            _ = sweep.tick() => ctx.sweep(&mut stream).await,
+            _ = sweep.tick() => {
+                ctx.sweep(&mut stream).await;
+                ctx.sweep_call(&mut stream).await;
+            }
             _ = async {
                 match &probe {
                     Some((_, d)) => tokio::time::sleep_until(*d).await,

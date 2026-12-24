@@ -120,6 +120,22 @@ tokens.
 - [ ] Privacy & security › Spacebar link previews › *Server only*: pictures of other sites show as links.
 - [ ] XMPP: tap the lock in a chat, turn encryption off and on, distrust and trust a device (another client confirms).
 
+### 0.5.3: dragging servers
+- [ ] Drag a server up and down the server bar, into an open folder and out again, and a
+      folder past a server. Another client shows the same order; it is kept after a restart.
+- [ ] Hold a server and let go without moving: its menu opens. A tap or click still opens it.
+- [ ] With more servers than fit, hold one at the end of the bar: the bar scrolls.
+
+### 0.5.3: calls
+
+- [ ] Spacebar voice channel with a second person: you hear each other, both for more than five minutes.
+- [ ] Direct message: call someone who also runs Arkta. It rings there; Answer connects, Decline stops it.
+- [ ] XMPP: call a contact, once on the same Wi-Fi and once with one phone on mobile data. Then with Conversations or Dino on the other end, both ways.
+- [ ] Turn someone down to 50 % and up to 150 %; it stays that way in the next call.
+- [ ] No echo on loudspeaker; the earpiece and a Bluetooth headset work (Android).
+- [ ] Android: with Arkta in the background, a call rings and its notification answers and declines.
+- [ ] Mac: macOS asks for the microphone at the first call; refusing it says so, and you still hear the others.
+
 ## Android (a phone or the emulator; build with `scripts/build-android.sh`)
 
 Sign-in and storage

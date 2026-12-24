@@ -7,6 +7,8 @@
 //! Diagnostics go to stderr and never include credentials or payloads.
 
 mod avatar;
+#[cfg(test)]
+mod heap;
 mod disco;
 mod ipc;
 mod keychain;
@@ -18,10 +20,11 @@ mod session;
 mod spacebar;
 mod store;
 mod tls;
+mod voice;
 
 use ipc::{Command, ConnState, Event};
 use session::{SessionCmd, SessionHandle};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 
 /// Describe a command parse error without echoing any input value (the raw
@@ -66,20 +69,22 @@ async fn run() {
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Event>();
 
-    // stdout writer: one JSON object per line.
-    let writer = tokio::spawn(async move {
-        let mut stdout = tokio::io::stdout();
-        while let Some(ev) = out_rx.recv().await {
+    // stdout writer: one JSON object per line, written as it is built (some are several MB).
+    // A thread of its own: leaving never has to wait for it.
+    let (written, writer) = tokio::sync::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        use std::io::Write;
+        let mut stdout = std::io::BufWriter::with_capacity(16 << 10, std::io::stdout().lock());
+        while let Some(ev) = out_rx.blocking_recv() {
             // XMPP history saved on this computer (when the user keeps it).
             store::observe(&ev);
-            if let Ok(mut line) = serde_json::to_string(&ev) {
-                line.push('\n');
-                if stdout.write_all(line.as_bytes()).await.is_err() {
-                    break;
-                }
-                let _ = stdout.flush().await;
+            // (An event that can't be written leaves a broken line, which the host skips.)
+            let _ = serde_json::to_writer(&mut stdout, &ev);
+            if stdout.write_all(b"\n").and_then(|()| stdout.flush()).is_err() {
+                break;
             }
         }
+        let _ = written.send(());
     });
 
     store::init(out_tx.clone());
@@ -515,7 +520,7 @@ async fn run() {
             | Command::SbVoiceJoin { .. }
             | Command::SbVoiceLeave
             | Command::SbVoiceMute { .. }
-            | Command::SbVoiceDevices
+            | Command::SbVoiceVolume { .. }
             | Command::SbVoiceUse { .. }
             | Command::SbSetCustomStatus { .. }
             | Command::SbSetFolders { .. }
@@ -590,6 +595,26 @@ async fn run() {
             }
             // ---- XMPP second round: owned by the XMPP work (session/extras.rs, store.rs) ----
             cmd @ (Command::HistorySettings { .. } | Command::ClearHistory) => store::on_command(cmd, &out_tx),
+            Command::CallSettings { noise, sounds } => {
+                voice::NOISE.store(noise, std::sync::atomic::Ordering::Relaxed);
+                voice::SOUNDS.store(sounds, std::sync::atomic::Ordering::Relaxed);
+            }
+            Command::CallRing { tone, output } => {
+                let tone = match tone.as_deref() {
+                    Some("in") => Some(voice::audio::Tone::Ring),
+                    Some("out") => Some(voice::audio::Tone::Ringback),
+                    _ => None,
+                };
+                voice::ring(tone, output);
+            }
+            // Both platforms' calls use the same ones. Asking the system can take a moment.
+            Command::SbVoiceDevices => {
+                let out = out_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let (inputs, outputs) = voice::devices::list();
+                    let _ = out.send(Event::SbVoiceDevices { inputs, outputs });
+                });
+            }
             Command::MediaSettings { any_site } => spacebar::api::set_media_any_site(any_site),
             Command::CacheSettings { keep } => spacebar::cache::set_on(keep),
             Command::SbCache { clear } => {
@@ -612,6 +637,11 @@ async fn run() {
             | Command::InviteToRoom { .. }
             | Command::Moderate { .. }
             | Command::SetSubject { .. }
+            | Command::XCallStart { .. }
+            | Command::XCallAnswer { .. }
+            | Command::XCallEnd
+            | Command::XCallMute { .. }
+            | Command::XCallUse { .. }
             | Command::OmemoChat { .. }
             | Command::OmemoSet { .. }
             | Command::OmemoTrust { .. }) => {
@@ -639,7 +669,7 @@ async fn run() {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     }
     // The history thread holds a sender too: stop it (it writes what's pending)
-    // so the writer sees the channel close and the process exits.
+    // so the writer sees the channel close and finishes.
     let _ = tokio::task::spawn_blocking(store::shutdown).await;
     #[cfg(target_os = "android")]
     keychain::android_set_host(None);

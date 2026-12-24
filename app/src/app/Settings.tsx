@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
+import { AudioPicks, type AudioChoice } from './SbVoice';
+import type { SbState } from './sbmodel';
 import { useEffect, useState } from '@lynx-js/react';
 import type { IconName } from './icons';
 import { Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
@@ -10,11 +12,12 @@ import { TermsText } from './Terms';
 import { sizeLabel } from './sbmodel';
 import { knownUpdate, onGlobal, updateCall, type ConnState, type Settings, type UpdateAnswer } from './xmpp';
 
-export type SettingsPage = 'appearance' | 'account' | 'privacy' | 'about';
+export type SettingsPage = 'appearance' | 'account' | 'calls' | 'privacy' | 'about';
 
 const PAGES: { id: SettingsPage; label: string; icon: IconName }[] = [
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
   { id: 'account', label: 'Account', icon: 'user' },
+  { id: 'calls', label: 'Calls', icon: 'call' },
   { id: 'privacy', label: 'Privacy & security', icon: 'shield' },
   { id: 'about', label: 'About', icon: 'info' },
 ];
@@ -37,6 +40,9 @@ const INDEX: { label: string; words: string; page: SettingsPage }[] = [
   { label: 'Switch account', words: 'accounts add another multiple', page: 'account' },
   { label: 'Sign out', words: 'log out logout leave', page: 'account' },
   { label: 'Disable or delete account', words: 'close remove', page: 'account' },
+  { label: 'Microphone and speakers', words: 'audio device input output headset calls voice', page: 'calls' },
+  { label: 'Noise suppression', words: 'background microphone calls voice', page: 'calls' },
+  { label: 'Call sounds', words: 'ringtone ring join leave calls voice', page: 'calls' },
   { label: 'Link previews', words: 'embeds pictures ip privacy sites', page: 'privacy' },
   { label: 'Encryption', words: 'omemo e2ee end-to-end keys fingerprint tls', page: 'privacy' },
   ...(IS_MOBILE ? [{ label: 'Updates', words: 'version new release download', page: 'about' as const }] : []),
@@ -247,7 +253,16 @@ export function SettingsSheet({
   onClearHistory,
   cacheBytes,
   onCache,
+  audio,
+  devices,
+  onAudio,
+  onDevices,
 }: {
+  /** Chosen for calls, and what there is to choose from. */
+  audio: AudioChoice;
+  devices: SbState['voiceDevices'];
+  onAudio: (a: AudioChoice) => void;
+  onDevices: () => void;
   exiting: boolean;
   initialPage?: SettingsPage;
   settings: Settings;
@@ -285,6 +300,9 @@ export function SettingsSheet({
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...settings, [k]: v });
   useEffect(() => onCache(false), []);
   useEffect(() => onList(navShown), [navShown]);
+  useEffect(() => {
+    if (page === 'calls') onDevices();
+  }, [page]);
   // Find a setting by its name or what it is about.
   const [query, setQuery] = useState('');
   const hits = findSettings(query);
@@ -442,6 +460,35 @@ export function SettingsSheet({
                       {cacheBytes ? <Btn label="Clear" kind="secondary" onTap={() => onCache(true)} /> : null}
                     </view>
                   ) : null}
+                </>
+              ) : null}
+
+              {page === 'calls' ? (
+                <>
+                  <AudioPicks devices={devices} audio={audio} onPick={onAudio} />
+                  <text className="SetHint">{IS_MOBILE ? 'Automatic uses a headset when one is connected, and the loudspeaker otherwise.' : 'Automatic follows what your system uses.'} A change counts from the next call; in a call, choose in its own window.</text>
+
+                  <text className="SetLabel">Noise suppression</text>
+                  <Tabs
+                    value={settings.noise ?? 'on'}
+                    onChange={(v) => set('noise', v)}
+                    options={[
+                      { value: 'on', label: 'On' },
+                      { value: 'off', label: 'Off' },
+                    ]}
+                  />
+                  <text className="SetHint">Takes fans, traffic and typing out of your microphone. Turn it off for music.</text>
+
+                  <text className="SetLabel">Call sounds</text>
+                  <Tabs
+                    value={settings.sounds ?? 'on'}
+                    onChange={(v) => set('sounds', v)}
+                    options={[
+                      { value: 'on', label: 'On' },
+                      { value: 'off', label: 'Off' },
+                    ]}
+                  />
+                  <text className="SetHint">Rings when someone calls, and plays a short sound when people join or leave your call. Calls only reach you while Arkta is running and connected.</text>
                 </>
               ) : null}
 
