@@ -6,8 +6,9 @@ The full list, with limits. What has and hasn't been tried on real servers is in
 ## New in 0.5.0
 
 - **Server order and folders:** drag servers on the server bar itself (with a finger, hold one
-  until it lifts; new in 0.5.3), into and out of open folders too. Or arrange them in a list and
-  group them in coloured folders. Saved on the instance, so your other devices follow. Hold a
+  until it lifts; new in 0.5.3), into and out of open folders too. Hold one over another
+  until it is ringed and let go, and they are a folder; over a closed folder, it goes in. Or
+  arrange them in a list and group them in coloured folders. Saved on the instance, so your other devices follow. Hold a
   server or folder on the bar and let go, or open the server menu, then *Arrange servers*.
 - **Custom status:** an emoji, some words, and when it clears (30 minutes to never).
 - **Kept on this device:** your servers, the newest messages of channels you opened, and

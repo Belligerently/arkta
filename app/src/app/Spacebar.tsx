@@ -109,9 +109,9 @@ import {
 import { ChannelSheet, ConfirmSheet, JoinSheet, NameSheet, RoleEditor, RolePicker, SheetFrame } from './SbSheets';
 import { BansTab, DevicesSheet, EmojiTab, FileTray, GifPicker, GuildPictures, InviteOptions, InvitesTab, NoteBox, NotifySheet, PollSheet, ProfileEditor, ReactorsSheet, TimeoutSheet, slowLabel, type Draft } from './SbExtras';
 import { FriendsPage } from './SbFriends';
-import { ArrangeSheet, FolderTile, folderColor, folderName, saveServers, type ArrangePage } from './SbServers';
-import { atRest, backAtRest, boxAtRest, useRailDrag, type RailDrag } from './raildrag';
-import { dropped, railRows } from './railorder';
+import { ArrangeSheet, FolderTile, folderColor, folderId, folderName, saveServers, type ArrangePage } from './SbServers';
+import { atRest, backAtRest, markAtRest, boxAtRest, useRailDrag, type RailDrag } from './raildrag';
+import { dropped, joined, railRows } from './railorder';
 import { accountPlace } from './SbAccount';
 import { StatusSheet, atLabel } from './SbStatus';
 import { CallBar, VoiceChannel, VoiceSheet, voiceCtl, type AudioChoice, type VoiceCtl } from './SbVoice';
@@ -245,7 +245,8 @@ function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, on
     <view className="RailFolder" style={boxAtRest(drag.turn)}>
       {open ? <view className={`RailFolderBg ${mo('enter-fade')}`} style={{ backgroundColor: `${color}33`, ...backAtRest(drag.turn) }} /> : null}
       <view className="RailRow" style={atRest(drag.turn)} {...drag.row(at)}>
-      <view className={`RailSlot ${mo('enter-row')}`} style={{ animationDelay: `${Math.min(index, 10) * 24}ms` }}>
+      <view className="RailMerge" style={markAtRest(drag.turn)} />
+      <view className={`RailSlot ${landed.includes(`f${folder.id}`) ? '' : mo('enter-row')}`} style={{ animationDelay: `${Math.min(index, 10) * 24}ms` }}>
         {open ? null : <view className={`RailPip ${inside ? 'RailPip-on' : unread ? 'RailPip-unread' : hover ? 'RailPip-hover' : ''}`} />}
         <view
           {...bind}
@@ -268,6 +269,7 @@ function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, on
       {open
         ? folder.guilds.map((g, i) => (
             <view key={g.id} className="RailRow" style={atRest(drag.turn)} {...drag.row(at + 1 + i)}>
+            <view className="RailMerge" style={markAtRest(drag.turn)} />
             <RailItem still={landed.includes(g.id)} id={g.id} label={g.name} src={s.images[`g:${g.id}`]} active={s.view === g.id} unread={unreadIn(s, g.id)} mentions={mentionsIn(s, g.id)} index={i} onTap={() => onView(g.id)} onHold={onHoldGuild && (() => onHoldGuild(g.id))} />
             </view>
           ))
@@ -299,6 +301,11 @@ function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, ope
       if (to.gap === i && to.home === rows[i].home) return;
       setLanded((l) => (l.includes(rows[i].id) ? l : [...l, rows[i].id]));
       onArrange(dropped(entries, rows, i, to));
+    },
+    onJoin: (i, onto) => {
+      const id = folderId();
+      setLanded((l) => [...l, rows[i].id, rows[onto].id, `f${id}`]);
+      onArrange(joined(entries, rows, i, onto, id));
     },
     onHold: holdRow,
   });
@@ -333,6 +340,7 @@ function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, ope
             />
           ) : (
             <view key={e.guild.id} className="RailRow" style={atRest(drag.turn)} {...drag.row(at)}>
+            <view className="RailMerge" style={markAtRest(drag.turn)} />
             <RailItem
               still={landed.includes(e.guild.id)}
               id={e.guild.id}
@@ -607,9 +615,6 @@ function ChannelPaneView({
                           <Icon name="chevronDown" color={p.text3} size={11} />
                         </view>
                       </view>
-                      {g.channels.some((c) => unreadHere(c.id) || threadsOf(guild, c.id).some((t) => unreadHere(t.id))) ? (
-                        <view className={`SbUnreadDot SbCatDot ${mo('enter-badge')}`} />
-                      ) : null}
                       {manage ? (
                         <view className="SectionAdd" bindtap={() => onChannelSettings(g.category!)}>
                           <Icon name="settings" color={p.text3} size={11} />

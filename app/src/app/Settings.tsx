@@ -5,7 +5,7 @@ import { AudioPicks, type AudioChoice } from './SbVoice';
 import type { SbState } from './sbmodel';
 import { useEffect, useState } from '@lynx-js/react';
 import type { IconName } from './icons';
-import { Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
+import { Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, Tick, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
 import { hideKeyboard } from './gestures';
 import { SbAccountPage, type SbAccountProps } from './SbAccount';
 import { TermsText } from './Terms';
@@ -136,12 +136,8 @@ function StyleCard({
           <text className="StyleName">{name}</text>
           <text className="StyleDesc">{desc}</text>
         </view>
-        <view className={`StyleCheck ${on ? 'StyleCheck-on' : ''}`}>
-          {on ? (
-            <view className={mo('enter-badge')}>
-              <Icon name="check" color={p.onAccent} size={11} stroke={3} />
-            </view>
-          ) : null}
+        <view className="StyleCheck">
+          <Tick on={on} round />
         </view>
       </view>
     </view>

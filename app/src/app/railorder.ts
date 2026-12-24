@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Arkta contributors
 
-// Where a server or folder dragged on the server bar can go. Plain sums, used while the finger moves
+// Where a server or folder dragged on the server bar can go, and what it can go together with. Plain sums, used while the finger moves
 // (on Lynx's main thread, imported as a shared module) and at the drop.
 // The bar is one column of equal rows: servers, folders, and an open folder's servers under it.
 
@@ -83,6 +83,46 @@ export function placeAt(rows: RailRow[], i: number, dy: number): Place {
   return best;
 }
 
+/** This near to the middle of a server or a closed folder (px) counts as on it. */
+const ONTO = 14;
+
+/** Whether what is held (row `i`) can go together with row `k`: two servers, or a server and a closed folder. */
+const takes = (rows: RailRow[], i: number, k: number) => !rows[i].folder && k !== i && rows[k].home < 0 && !rows[k].open;
+
+/**
+ * What the bar shows while row `i` is held, moved by `dy`: the room it makes (`to`) and what it is on
+ * (`onto`, or -1). `cur` is the room it made until now. What it could go together with stays where it
+ * is until the held one is past it; otherwise it would step aside before one gets there.
+ */
+export function hover(rows: RailRow[], i: number, dy: number, cur: Place): { to: Place; onto: number } {
+  const now = makeRoom(rows, i, cur);
+  const rest = restAt(rows, i, cur);
+  const way = dy < rest ? -1 : 1;
+  const early = (to: Place) => {
+    const then = makeRoom(rows, i, to);
+    return rows.some((_, k) => then[k] !== now[k] && takes(rows, i, k) && way * (dy - (k - i) * ROW - now[k]) < ONTO);
+  };
+  let to = placeAt(rows, i, dy);
+  if (early(to)) {
+    // Up to the one it is on, or about to be.
+    const before = placeAt(rows, i, dy - way * ROW);
+    to = way * (restAt(rows, i, before) - rest) > 0 && !early(before) ? before : cur;
+  }
+  const room = makeRoom(rows, i, to);
+  return { to, onto: rows.findIndex((_, k) => takes(rows, i, k) && Math.abs(dy - (k - i) * ROW - room[k]) <= ONTO) };
+}
+
+/** Row `i` goes: the room the others make, as if it were dropped past the end. */
+export const gone = (rows: RailRow[]): Place => ({ gap: rows.length, home: -1 });
+
+/** Calls `step` every frame until it says false. (Lynx's main thread has no timers.) */
+export function everyFrame(step: () => boolean) {
+  const next = () => {
+    if (step()) requestAnimationFrame(next);
+  };
+  requestAnimationFrame(next);
+}
+
 /** How far each row moves to make room for row `i` at `to`. The dragged rows themselves: 0. */
 export function makeRoom(rows: RailRow[], i: number, to: Place): number[] {
   const len = rows[i].span;
@@ -98,6 +138,23 @@ export function folderBack(rows: RailRow[], f: number, i: number, to: Place): { 
   const top = makeRoom(rows, i, to)[f];
   const grow = (to.home === f ? 1 : 0) - (rows[i].home === f ? 1 : 0);
   return { top, bottom: top + grow * ROW };
+}
+
+/** The list after the server at row `i` is let go on row `onto`: in that folder, or in a new one (`id`) where the other server was. */
+export function joined(entries: RailEntry[], rows: RailRow[], i: number, onto: number, id: number): RailEntry[] {
+  const me = rows[i].id;
+  const at = rows[onto];
+  const guild = entries.flatMap((e) => (e.kind === 'guild' ? [e.guild] : e.guilds)).find((g) => g.id === me);
+  if (!guild || !takes(rows, i, onto)) return entries;
+  return entries.flatMap((e): RailEntry[] => {
+    if (e.kind === 'guild') {
+      if (e.guild.id === me) return [];
+      return !at.folder && e.guild.id === at.id ? [{ kind: 'folder', id, name: '', color: null, guilds: [e.guild, guild] }] : [e];
+    }
+    const guilds = e.guilds.filter((g) => g.id !== me);
+    if (at.folder && String(e.id) === at.id) return [{ ...e, guilds: [...guilds, guild] }];
+    return guilds.length ? [{ ...e, guilds }] : [];
+  });
 }
 
 /** The list after the drop. A folder left empty goes. */

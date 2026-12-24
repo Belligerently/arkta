@@ -17,7 +17,7 @@ import { sbNotice, xmppNotice } from './notifications';
 import { IncomingCall, useCalls, XCallBar, XCallSheet } from './calls';
 import { CallBar } from './SbVoice';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
-import { Backdrop, Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch } from './ui';
+import { Backdrop, BarSheets, Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -1093,6 +1093,7 @@ export function App() {
         <Backdrop />
         {/* Settings fill a phone's screen: the bars go with the page, not with the dimmed app behind it. */}
         {compact && settingsP.mounted ? <view className={`SysBarFill ${mo(settingsP.state === 'exit' ? 'exit-fade' : 'enter-fade')}`} style={{ backgroundColor: (settingsList ? CHROME : CANVAS)[theme] }} /> : null}
+        {ref === bottomFill ? <BarSheets /> : null}
       </view>
     ) : null;
   const phoneFrame = !IS_MOBILE && preview.split(',').includes('phone');

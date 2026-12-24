@@ -280,6 +280,49 @@ export function Backdrop({ layer }: { layer?: string }) {
   return mounted ? <view className={`Backdrop ${mo(state === 'exit' ? 'exit-fade' : 'enter-fade')}`} /> : null;
 }
 
+// ---- Phones: the strip behind the system's navigation bar, under a bottom sheet ----
+//
+// The app's content ends above that bar, and so does the sheet. The strip takes the sheet's colour, so
+// the sheet looks as if it went on to the edge of the screen. As it would, the strip fills in first and
+// clears last.
+
+type BarSheetState = 'enter' | 'exit' | 'dragged';
+let barSheets: { id: number; state: BarSheetState }[] = [];
+const barSubs = new Set<() => void>();
+const setBarSheets = (next: typeof barSheets) => {
+  barSheets = next;
+  barSubs.forEach((f) => f());
+};
+function useBarSheet(state: BarSheetState | null) {
+  const id = useRef(0);
+  if (!id.current) id.current = ++scrimSeq;
+  useEffect(() => {
+    const at = barSheets.findIndex((x) => x.id === id.current);
+    if (state) setBarSheets(at < 0 ? [...barSheets, { id: id.current, state }] : barSheets.map((x, i) => (i === at ? { ...x, state } : x)));
+    else if (at >= 0) setBarSheets(barSheets.filter((x) => x.id !== id.current));
+  }, [state]);
+  useEffect(() => () => setBarSheets(barSheets.filter((x) => x.id !== id.current)), []);
+}
+/** Goes last in the bottom strip. */
+export function BarSheets() {
+  const [list, setList] = useState(barSheets);
+  useEffect(() => {
+    const f = () => setList(barSheets);
+    f();
+    barSubs.add(f);
+    return () => {
+      barSubs.delete(f);
+    };
+  }, []);
+  return (
+    <>
+      {list.map((x) => (
+        <view key={x.id} className={`SysBarFill SysBarSheet ${mo(x.state === 'enter' ? 'enter-bar' : x.state === 'exit' ? 'exit-bar' : 'exit-bar-q')}`} />
+      ))}
+    </>
+  );
+}
+
 /** Holds a centred sheet over the backdrop. A tap outside the sheet closes it. */
 export function Scrim({ exiting, onClose, children, full }: { exiting: boolean; onClose: () => void; children: any; /** It fills the screen: dimming what's behind would only flash dark as it fades in and out. */ full?: boolean }) {
   const layer = useContext(ScrimLayer);
@@ -1033,16 +1076,29 @@ export function Field({
   );
 }
 
+/**
+ * A tick that grows in when it goes on and shrinks away when it goes off. One that is on from the start
+ * is simply there.
+ */
+export function Tick({ on, round }: { on: boolean; /** In a style card's circle. */ round?: boolean }) {
+  const p = usePalette();
+  const { mounted } = usePresence(on, MOTION.fast);
+  const start = useRef(on);
+  if (!on) start.current = false;
+  if (!mounted) return null;
+  return (
+    <view className={`TickFill ${round ? 'TickFill-round' : ''} ${!on ? mo('exit-tick') : start.current ? '' : mo('enter-tick')}`}>
+      <Icon name="check" color={p.onAccent} size={11} stroke={3} />
+    </view>
+  );
+}
+
 export function Checkbox({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
   const p = usePalette();
   return (
     <view className="Check" bindtap={() => onChange(!on)}>
-      <view className={`CheckBox ${on ? 'CheckBox-on' : ''}`}>
-        {on ? (
-          <view className={mo('enter-badge')}>
-            <Icon name="check" color={p.onAccent} size={11} stroke={3} />
-          </view>
-        ) : null}
+      <view className="CheckBox">
+        <Tick on={on} />
       </view>
       <view className="CheckCopy">
         <text className="CheckLabel">{label}</text>
@@ -1068,12 +1124,25 @@ export function Tabs<T extends string>({
   /** Extra class for the strip (e.g. a fixed width). */
   className?: string;
 }) {
-  // Each option draws its own highlight, so the highlight and its label share
-  // one box and stay centred together. The highlight cross-fades between options.
+  // One highlight slides between the options. It takes each one's measured size, so it always sits
+  // exactly behind the label; until they are measured, the chosen option draws its own.
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const at = options.findIndex((o) => o.value === value);
+  const known = at >= 0 && options.every((o) => widths[o.value] > 0);
+  const x = known ? options.slice(0, at).reduce((n, o) => n + widths[o.value], 0) : 0;
   return (
     <view className={className ? `Tabs ${className}` : 'Tabs'}>
+      {known ? <view className={`TabThumb ${reducedMotion ? 'TabThumb-still' : ''}`} style={{ width: `${widths[value]}px`, transform: `translateX(${x}px)` }} /> : null}
       {options.map((o) => (
-        <view key={o.value} className={`Tab ${value === o.value ? 'Tab-on' : ''}`} bindtap={() => onChange(o.value)}>
+        <view
+          key={o.value}
+          className={`Tab ${value === o.value && !known ? 'Tab-on' : ''}`}
+          bindtap={() => onChange(o.value)}
+          bindlayoutchange={(e: any) => {
+            const w = e?.detail?.width;
+            if (typeof w === 'number' && w > 0) setWidths((all) => (Math.abs((all[o.value] ?? 0) - w) < 0.1 ? all : { ...all, [o.value]: w }));
+          }}
+        >
           <text className={`TabText ${value === o.value ? 'TabText-on' : ''}`}>{o.label}</text>
         </view>
       ))}
@@ -1128,8 +1197,9 @@ export function ActionSheet({
     },
   });
   useScrimOn('bars', open);
-  if (!mounted) return null;
   const leaving = state === 'exit';
+  useBarSheet(!mounted ? null : !leaving ? 'enter' : dragged ? 'dragged' : 'exit');
+  if (!mounted) return null;
   const out = leaving && dragged;
   const pick = (f: () => void) => () => {
     onClose(true);

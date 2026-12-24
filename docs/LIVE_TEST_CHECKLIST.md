@@ -120,6 +120,12 @@ tokens.
 - [ ] Privacy & security › Spacebar link previews › *Server only*: pictures of other sites show as links.
 - [ ] XMPP: tap the lock in a chat, turn encryption off and on, distrust and trust a device (another client confirms).
 
+### 0.5.4: folders by holding, menus and Settings
+- [ ] Hold a server over another one until the ring shows, let go: a folder of both, on other clients too. Over a closed folder: it goes in. Only passing over still reorders.
+- [ ] The strip behind the phone's home bar has the menu's colour (hold a server, a channel, a message).
+- [ ] Settings: the highlight slides between choices, and ticks grow in and shrink out.
+- [ ] Unread dots are on channels only, not on categories.
+
 ### 0.5.3: dragging servers
 - [ ] Drag a server up and down the server bar, into an open folder and out again, and a
       folder past a server. Another client shows the same order; it is kept after a restart.

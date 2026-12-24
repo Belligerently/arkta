@@ -5,7 +5,7 @@
 // clients show the same. The rail itself is in Spacebar.tsx.
 
 import { useRef, useState } from '@lynx-js/react';
-import { Avatar, Btn, Field, Icon, IconBtn, mo, usePalette } from './ui';
+import { Avatar, Btn, Field, Icon, IconBtn, Tick, mo, usePalette } from './ui';
 import { SheetFrame } from './SbSheets';
 import { DragList } from './DragList';
 import type { Command, SbGuild } from './xmpp';
@@ -33,6 +33,9 @@ export function FolderTile({ s, guilds, size }: { s: SbState; guilds: SbGuild[];
     </view>
   );
 }
+
+/** A new folder's id: any number other clients can hold exactly. */
+export const folderId = () => 1 + Math.floor(Math.random() * 0x7ffffffe);
 
 /** Save the server list. Shown at once; the backend says so again, or puts back what the instance has. */
 export function saveServers(s: SbState, next: RailEntry[], act: (a: SbAction) => void, command: (c: Command) => void) {
@@ -243,8 +246,7 @@ function NewFolder({ s, first, entries, save, back }: { s: SbState; first?: stri
   const [color, setColor] = useState(FOLDER_COLORS[0]);
   const [ids, setIds] = useState<string[]>(first ? [first] : []);
   const make = () => {
-    // Any number other clients can hold exactly.
-    save(newFolder(entries, 1 + Math.floor(Math.random() * 0x7ffffffe), name.current.trim(), color, ids));
+    save(newFolder(entries, folderId(), name.current.trim(), color, ids));
     back();
   };
   const all = entries.flatMap((e) => (e.kind === 'guild' ? [e.guild] : e.guilds));
@@ -265,7 +267,9 @@ function NewFolder({ s, first, entries, save, back }: { s: SbState; first?: stri
                 <text className="ArrangeLineText L1" text-maxline="1">
                   {g.name}
                 </text>
-                <view className={`CheckBox ${on ? 'CheckBox-on' : ''}`}>{on ? <Icon name="check" color={p.onAccent} size={11} stroke={3} /> : null}</view>
+                <view className="CheckBox">
+                  <Tick on={on} />
+                </view>
               </view>
             );
           })}

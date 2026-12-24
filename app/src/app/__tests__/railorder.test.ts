@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Arkta contributors
 
 import { describe, expect, test } from '@rstest/core';
-import { dropped, folderBack, makeRoom, placeAt, railRows, restAt, ROW } from '../railorder';
+import { dropped, folderBack, gone, hover, joined, makeRoom, placeAt, railRows, restAt, ROW } from '../railorder';
 import type { RailEntry } from '../sbmodel';
 
 const g = (id: string): any => ({ id, name: id });
@@ -89,5 +89,84 @@ describe('dragging on the server bar', () => {
           }
         });
       }
+  });
+});
+
+describe('holding a server over another one', () => {
+  const flat = [solo('a'), solo('b'), solo('c'), solo('d')];
+  const mixed = [solo('a'), box(1, 'x', 'y'), solo('b'), solo('c')];
+  /** Move `id` through these places (in rows), a few px at a time, or at once; what it ends up on. */
+  const over = (l: RailEntry[], open: number[], id: string, path: number[], step = 4) => {
+    const rows = railRows(l, (f) => open.includes(f));
+    const i = rows.findIndex((r) => r.id === id);
+    let to = { gap: i, home: rows[i].home };
+    let at = 0;
+    let onto = -1;
+    for (const n of path) {
+      const end = n * ROW;
+      const steps = Math.max(1, Math.ceil(Math.abs(end - at) / step));
+      for (let s = 1; s <= steps; s++) ({ to, onto } = hover(rows, i, at + ((end - at) * s) / steps, to));
+      at = end;
+    }
+    const room = makeRoom(rows, i, to);
+    const shown = rows.map((r, k) => ({ id: r.id, y: k === i ? k * ROW + restAt(rows, i, to) : k * ROW + room[k] })).sort((p, q) => p.y - q.y);
+    return { on: onto < 0 ? '' : rows[onto].id, shown: shown.map((r) => r.id).join(' '), after: onto < 0 ? '' : show(joined(l, rows, i, onto, 9)) };
+  };
+
+  test('the other server waits, and they make a folder where it was', () => {
+    expect(over(flat, [], 'a', [1])).toEqual({ on: 'b', shown: 'a b c d', after: '9(ba) c d' });
+    expect(over(flat, [], 'a', [2])).toEqual({ on: 'c', shown: 'b a c d', after: 'b 9(ca) d' });
+    expect(over(flat, [], 'd', [-3])).toEqual({ on: 'a', shown: 'a d b c', after: '9(ad) b c' });
+    // However fast it got there.
+    for (const step of [1, 13, 60, 500]) expect(over(flat, [], 'a', [3], step)).toEqual({ on: 'd', shown: 'b c a d', after: 'b c 9(da)' });
+  });
+
+  test('it steps aside once passed, and can be gone back to', () => {
+    expect(over(flat, [], 'a', [1.4])).toMatchObject({ on: '', shown: 'b a c d' });
+    expect(over(flat, [], 'a', [0.6])).toMatchObject({ on: '', shown: 'a b c d' });
+    expect(over(flat, [], 'a', [1.4, 1])).toMatchObject({ on: '', shown: 'b a c d' });
+    expect(over(flat, [], 'a', [1.4, 0])).toMatchObject({ on: 'b', shown: 'b a c d' });
+    expect(over(flat, [], 'a', [1.4, 0, -0.1, -0.4])).toMatchObject({ on: '', shown: 'a b c d' });
+  });
+
+  test('a closed folder takes it; an open one, a folder and its own servers are not held together', () => {
+    expect(over(mixed, [], 'a', [1])).toMatchObject({ on: '1', after: '1(xya) b c' });
+    expect(over(mixed, [], 'b', [-1])).toMatchObject({ on: '1', after: 'a 1(xyb) c' });
+    for (let n = -5; n <= 5; n += 0.1) {
+      expect(over(mixed, [], '1', [n]).on).toBe('');
+      expect(over(mixed, [1], '1', [n]).on).toBe('');
+      expect(['', 'b', 'c']).toContain(over(mixed, [1], 'a', [n]).on);
+      expect(['', 'a', 'b', 'c']).toContain(over(mixed, [1], 'x', [n]).on);
+    }
+    // Out of an open folder, onto a loose server; the last one to leave takes the folder with it.
+    expect(over(mixed, [1], 'y', [1])).toMatchObject({ on: 'b', after: 'a 1(x) 9(by) c' });
+    expect(over([box(1, 'x'), solo('b')], [1], 'x', [1])).toMatchObject({ on: 'b', after: '9(bx)' });
+  });
+
+  test('the bar never shows a place the server passed over or did not get to', () => {
+    for (const [l, open] of [[flat, []], [mixed, []], [mixed, [1]]] as [RailEntry[], number[]][]) {
+      const rows = railRows(l, (f) => open.includes(f));
+      rows.forEach((_, i) => {
+        for (const step of [2, 7, 31, 90]) {
+          let to = { gap: i, home: rows[i].home };
+          const top = -i * ROW;
+          const end = (rows.length - i - rows[i].span) * ROW;
+          const path: number[] = [];
+          for (let y = 0; y <= end; y += step) path.push(y);
+          for (let y = end; y >= top; y -= step) path.push(y);
+          for (let y = top; y <= 0; y += step) path.push(y);
+          for (const y of path) {
+            to = hover(rows, i, y, to).to;
+            // At most the row it is about to pass lies between it and its room.
+            expect(Math.abs(restAt(rows, i, to) - y)).toBeLessThan(1.5 * ROW + 1);
+          }
+        }
+      });
+    }
+  });
+
+  test('the others close up behind it', () => {
+    const rows = railRows(flat, () => false);
+    expect(makeRoom(rows, 1, gone(rows))).toEqual([0, 0, -ROW, -ROW]);
   });
 });

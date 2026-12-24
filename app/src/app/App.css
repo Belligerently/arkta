@@ -362,6 +362,7 @@
    ============================================================ */
 .SysBar { position: relative; flex-shrink: 0; width: 100%; overflow: hidden; }
 .SysBarFill { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
+.SysBarSheet { background-color: var(--canvas); }
 .RootBody { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0px; }
 .Root { display: flex; flex-direction: column; width: 100%; height: 100%; background-color: var(--chrome); transition: background-color 320ms cubic-bezier(0.2, 0, 0, 1); }
 .Col { display: flex; flex-direction: column; }
@@ -449,17 +450,24 @@
   border-style: solid;
   border-color: var(--field-border);
   background-color: var(--field);
-  transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1), border-color 180ms cubic-bezier(0.2, 0, 0, 1);
+  position: relative;
 }
-.CheckBox-on { background-color: var(--signal); border-color: var(--signal); }
+/* Over the box and its border. */
+.TickFill { position: absolute; top: -1px; left: -1px; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-check); background-color: var(--signal); }
+@keyframes kf-tick-in { 0% { opacity: 0; transform: scale(0.2); } 55% { opacity: 1; transform: scale(1.14); } 80% { opacity: 1; transform: scale(0.97); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes kf-tick-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(0.2); } }
+.enter-tick { animation: kf-tick-in 280ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
+.exit-tick { animation: kf-tick-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .CheckCopy { display: flex; flex-direction: column; flex: 1; margin-left: 9px; }
 .CheckLabel { color: var(--text); font-size: 13px; }
 .CheckHint { font-size: 12px; line-height: 17px; margin-top: 2px; }
 
 /* Tabs */
-.Tabs { display: flex; flex-direction: row; align-items: center; padding: 3px; border-radius: var(--r-tabs); background-color: var(--field-quiet); border-width: 1px; border-style: solid; border-color: var(--tabs-border); }
-.Tab { display: flex; flex: 1; flex-direction: row; align-items: center; justify-content: center; height: var(--tab-h); padding: 0px 12px; border-radius: var(--r-tab); cursor: pointer; transition: background-color 220ms cubic-bezier(0.2, 0, 0, 1); }
+.Tabs { position: relative; display: flex; flex-direction: row; align-items: center; padding: 3px; border-radius: var(--r-tabs); background-color: var(--field-quiet); border-width: 1px; border-style: solid; border-color: var(--tabs-border); }
+.Tab { display: flex; flex: 1; flex-direction: row; align-items: center; justify-content: center; height: var(--tab-h); padding: 0px 12px; border-radius: var(--r-tab); cursor: pointer; }
 .Tab-on { background-color: var(--tab-on); box-shadow: 0px 1px 2px var(--shadow-soft); }
+.TabThumb { position: absolute; top: 3px; left: 3px; height: var(--tab-h); border-radius: var(--r-tab); background-color: var(--tab-on); box-shadow: 0px 1px 2px var(--shadow-soft); transition: transform 300ms cubic-bezier(0.3, 1.25, 0.5, 1), width 300ms cubic-bezier(0.2, 0, 0, 1); }
+.TabThumb-still { transition: none; }
 .TabText { color: var(--text-2); font-size: 12px; line-height: 16px; font-weight: 500; text-align: center; transition: color 220ms cubic-bezier(0.2, 0, 0, 1); }
 .TabText-on { color: var(--text); font-weight: 600; }
 
@@ -883,8 +891,8 @@
 .StyleCopy { display: flex; flex-direction: column; flex: 1; }
 .StyleName { color: var(--text); font-size: 13px; font-weight: 650; }
 .StyleDesc { color: var(--text-2); font-size: 11.5px; line-height: 16px; margin-top: 2px; }
-.StyleCheck { display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9px; border-width: 1.5px; border-style: solid; border-color: var(--field-border); transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1), border-color 200ms cubic-bezier(0.2, 0, 0, 1); }
-.StyleCheck-on { background-color: var(--signal); border-color: var(--signal); }
+.StyleCheck { position: relative; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9px; border-width: 1.5px; border-style: solid; border-color: var(--field-border); }
+.TickFill-round { top: -1.5px; left: -1.5px; width: 18px; height: 18px; border-radius: 9px; }
 .SetAccount { display: flex; flex-direction: row; align-items: center; margin-top: 8px; padding: 16px; border-radius: var(--r-card); background-color: var(--sunken); }
 .SetAvatar { display: flex; cursor: pointer; }
 .SetAccountInfo { display: flex; flex-direction: column; flex: 1; margin-left: 14px; }
@@ -1219,7 +1227,7 @@
 .SbSheetNote { display: flex; flex-direction: row; align-items: flex-start; margin-top: 14px; }
 .SbSheetNoteText { flex: 1; margin-top: 0px; margin-left: 6px; }
 .SbPickRow { display: flex; flex-direction: row; flex-wrap: wrap; }
-.SbPick { display: flex; align-items: center; height: 26px; margin: 0px 6px 6px 0px; padding: 0px 10px; border-radius: 13px; background-color: var(--sunken); border-width: 1px; border-style: solid; border-color: var(--line); cursor: pointer; }
+.SbPick { display: flex; align-items: center; height: 26px; margin: 0px 6px 6px 0px; padding: 0px 10px; border-radius: 13px; background-color: var(--sunken); border-width: 1px; border-style: solid; border-color: var(--line); cursor: pointer; transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1), border-color 200ms cubic-bezier(0.2, 0, 0, 1); }
 .SbPick-on { background-color: var(--signal-tint); border-color: var(--signal); }
 .SbPickText { color: var(--text-2); font-size: 12px; max-width: 160px; }
 .SbPickText-on { color: var(--signal); font-weight: 700; }
@@ -1337,6 +1345,12 @@
 @keyframes kf-sheet-out { 0% { transform: translateY(0px); } 100% { transform: translateY(100%); } }
 .enter-sheet { animation: kf-sheet-in 280ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
 .exit-sheet { animation: kf-sheet-out 200ms cubic-bezier(0.3, 0, 0.8, 0.15) forwards; }
+/* The strip under it (BarSheets in ui.tsx): the first to fill, and the last to clear. */
+@keyframes kf-bar-in { 0% { transform: translateY(100%); } 100% { transform: translateY(0px); } }
+@keyframes kf-bar-out { 0% { transform: translateY(0px); } 85% { transform: translateY(0px); } 100% { transform: translateY(100%); } }
+.enter-bar { animation: kf-bar-in 50ms linear backwards; }
+.exit-bar { animation: kf-bar-out 210ms linear forwards; }
+.exit-bar-q { animation: kf-sheet-out 90ms linear forwards; }
 .ActScrimWrap { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; z-index: 50; }
 .ActScrim { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; background-color: var(--scrim); }
 .ActSheet {
@@ -1406,7 +1420,6 @@
 .SbPill-h3 { height: 20px; font-size: 15.5px; line-height: 20px; }
 .SbPill-sub { height: 16px; font-size: 11.5px; line-height: 16px; }
 .SbUnreadDot { width: 7px; height: 7px; border-radius: 4px; background-color: var(--text); margin-left: 6px; flex-shrink: 0; }
-.SbCatDot { margin-left: 4px; margin-right: 6px; }
 .SbChanIcon { width: 18px; height: 18px; border-radius: 5px; flex-shrink: 0; margin-left: -1px; }
 .SbChanIcon-quiet { opacity: 0.72; }
 .SbCatIcon { width: 14px; height: 14px; border-radius: 4px; margin-right: 6px; flex-shrink: 0; }
@@ -1611,6 +1624,8 @@
    Server folders on the rail, and arranging servers
    ============================================================ */
 .RailRow { position: relative; width: 72px; height: 52px; }
+/* Behind a server that another one is held over: let go, and they are a folder. */
+.RailMerge { position: absolute; left: 10px; top: 0px; width: 52px; height: 52px; border-radius: 18px; background-color: var(--signal-tint); border-width: 2px; border-style: solid; border-color: var(--signal); opacity: 0; }
 .RailFolder { position: relative; display: flex; flex-direction: column; width: 72px; }
 .RailFolderBg { position: absolute; left: 10px; right: 10px; top: 0px; bottom: 0px; border-radius: 20px; }
 .RailFolderBtn { border-radius: 14px; box-shadow: none; }
