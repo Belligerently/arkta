@@ -120,6 +120,12 @@ tokens.
 - [ ] Privacy & security › Spacebar link previews › *Server only*: pictures of other sites show as links.
 - [ ] XMPP: tap the lock in a chat, turn encryption off and on, distrust and trust a device (another client confirms).
 
+### 0.6.2: openings, holding, pins
+- [ ] Phone: opening a chat, Friends, the Inbox, Settings and any menu: nothing shows in place for a moment before it moves.
+- [ ] Phone: holding a message, channel, server or folder marks it, and the menu names it.
+- [ ] Pinned messages open from the pin at the top of a chat and from a channel's hold menu.
+- [ ] Custom status: the emoji panel opens and closes smoothly.
+
 ### 0.6.1: pages and their strips
 - [ ] Phone: leaving Friends, a thread or the Inbox, the colour behind the clock and the home bar moves with the page.
 - [ ] Phone: the Friends tabs show whole words, and the highlight stays inside the row.

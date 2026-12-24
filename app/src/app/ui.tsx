@@ -1200,6 +1200,34 @@ export function Chip({ label, tone: t = 'neutral' }: { label: string; tone?: 'ne
   );
 }
 
+/** Something of a known height that opens and closes in a form: the rest moves with it. */
+export function Fold({ open, height, children }: { open: boolean; height: number; children: any }) {
+  const { mounted, state } = usePresence(open, 200);
+  const [up, setUp] = useState(false);
+  useEffect(() => {
+    if (!mounted || state === 'exit') return setUp(false);
+    let live = true;
+    // Two frames: the first draws it closed, which is what the transition starts from.
+    nextFrame(() => nextFrame(() => live && setUp(true)));
+    return () => {
+      live = false;
+    };
+  }, [mounted, state]);
+  if (!mounted) return null;
+  const on = up && state !== 'exit';
+  return (
+    <view className="Fold" style={{ height: `${on ? height : 0}px`, opacity: on ? 1 : 0, transition: reducedMotion ? 'none' : 'height 200ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms linear' }}>
+      {children}
+    </view>
+  );
+}
+
+/** The heading of a message's menu: who, and how it starts. */
+export const heldTitle = (who: string, text?: string | null) => {
+  const line = (text ?? '').replace(/\s+/g, ' ').trim();
+  return line ? `${who}: ${line}` : who;
+};
+
 export type SheetAction = { icon: IconName; label: string; onTap: () => void; danger?: boolean; accent?: boolean };
 
 /**
@@ -1209,6 +1237,7 @@ export type SheetAction = { icon: IconName; label: string; onTap: () => void; da
  */
 export function ActionSheet({
   open,
+  title,
   reactions,
   onReact,
   onMoreEmoji,
@@ -1216,6 +1245,8 @@ export function ActionSheet({
   onClose,
 }: {
   open: boolean;
+  /** What it is for: the message, channel or server held down (the sheet may cover it). */
+  title?: string;
   reactions?: string[];
   onReact?: (emoji: string) => void;
   onMoreEmoji?: () => void;
@@ -1230,6 +1261,10 @@ export function ActionSheet({
   useEffect(() => {
     if (open) setDragged(false);
   }, [open]);
+  // What it showed stays while it leaves; callers have nothing for it by then.
+  const last = useRef({ title, reactions, more: !!onMoreEmoji, actions });
+  if (open) last.current = { title, reactions, more: !!onMoreEmoji, actions };
+  const shown = last.current;
   const drag = useSheetDrag({
     on: isTouch(),
     onClose: () => {
@@ -1243,7 +1278,8 @@ export function ActionSheet({
   useBarSheet(!mounted ? null : !leaving ? 'enter' : dragged ? 'dragged' : 'exit');
   if (!mounted) return null;
   const out = leaving && dragged;
-  const pick = (f: () => void) => () => {
+  const pick = (f?: () => void) => () => {
+    if (!open || !f) return;
     onClose(true);
     f();
   };
@@ -1252,14 +1288,19 @@ export function ActionSheet({
       <view {...drag.scrim} className={`ActScrim ${out ? '' : mo(leaving ? 'exit-fade' : 'enter-fade')}`} bindtap={() => onClose()} />
       <view {...drag.sheet} {...drag.wrap} className={`ActSheet ${out ? '' : mo(leaving ? 'exit-sheet' : 'enter-sheet')}`} catchtap={() => {}}>
         <view className="ActGrab" />
-        {reactions?.length && onReact ? (
+        {shown.title ? (
+          <text className="ActTitle L1" text-maxline="1">
+            {shown.title}
+          </text>
+        ) : null}
+        {shown.reactions?.length && onReact ? (
           <view className="ActReacts">
-            {reactions.map((e) => (
+            {shown.reactions.map((e) => (
               <view key={e} className="ActReact" accessibility-label={`React ${e}`} bindtap={pick(() => onReact(e))}>
                 <text className="ActReactEmoji">{e}</text>
               </view>
             ))}
-            {onMoreEmoji ? (
+            {shown.more ? (
               <view className="ActReact" accessibility-label="More emoji" bindtap={pick(onMoreEmoji)}>
                 <Icon name="plus" color={p.text2} size={20} />
               </view>
@@ -1267,7 +1308,7 @@ export function ActionSheet({
           </view>
         ) : null}
         <view className="ActList">
-          {actions.map((a, i) => (
+          {shown.actions.map((a, i) => (
             <view key={a.label} className={`ActRow ${i ? 'ActRow-sep' : ''}`} accessibility-label={a.label} bindtap={pick(a.onTap)}>
               <text className={`ActLabel ${a.danger ? 'ActLabel-danger' : ''}`}>{a.label}</text>
               <Icon name={a.icon} color={a.danger ? p.danger : a.accent ? p.accent : p.text2} size={20} />

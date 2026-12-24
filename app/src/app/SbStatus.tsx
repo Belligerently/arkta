@@ -5,7 +5,7 @@
 
 import { useRef, useState } from '@lynx-js/react';
 import { hideKeyboard } from './gestures';
-import { Btn, Field, Icon, isTouch, mo, usePalette } from './ui';
+import { Btn, Field, Fold, Icon, isTouch, usePalette } from './ui';
 import { SheetFrame } from './SbSheets';
 import { Picks } from './SbExtras';
 import type { Command } from './xmpp';
@@ -75,19 +75,19 @@ export function StatusSheet({ s, exiting, onClose, command, act, picker }: { s: 
               <Field id="sb-status" placeholder="What's going on?" defaultValue={old?.text} autoFocus={!old && !isTouch()} onInput={(v) => (text.current = v)} onConfirm={save} />
             </view>
           </view>
-          {picking ? (
-            <view className={`StatusPicker ${mo('enter-rise')}`}>
+          <Fold open={picking} height={312}>
+            <view className="StatusPicker">
               {picker(
                 (e) => (setEmoji(e), setPicking(false)),
                 () => setPicking(false)
               )}
             </view>
-          ) : null}
-          {picking && emoji ? (
+          </Fold>
+          <Fold open={picking && !!emoji} height={34}>
             <view className="LinkBtn StatusNoEmoji" bindtap={() => (setEmoji(''), setPicking(false))}>
               <text className="LinkText">Remove the emoji</text>
             </view>
-          ) : null}
+          </Fold>
           <text className="LoginLabel">Clear after</text>
           <Picks value={after} options={options} onPick={setAfter} />
           <text className="SetHint">Everyone who shares a server with you can see it, and your friends.</text>

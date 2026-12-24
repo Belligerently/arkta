@@ -94,7 +94,7 @@ function Person({ s, guildId, row, big, onTap, volume }: { s: SbState; volume?: 
 
 /** A voice channel in the list, with the people in it. */
 export const VoiceChannel = steady(VoiceChannelView);
-function VoiceChannelView({ s, guild, channel, shut, onJoin, onOpen, onPerson, onMenu, onSettings }: { s: SbState; guild: SbGuild; channel: SbChannel; /** Its category is collapsed: shown only while it's your call. */ shut: boolean; onJoin: () => void; /** It's the call you're in: show it. */ onOpen: () => void; onPerson: (id: string) => void; onMenu: () => void; onSettings?: () => void }) {
+function VoiceChannelView({ s, guild, channel, shut, onJoin, onOpen, onPerson, onMenu, held, onSettings }: { /** Held down: its menu is open. */ held?: boolean; s: SbState; guild: SbGuild; channel: SbChannel; /** Its category is collapsed: shown only while it's your call. */ shut: boolean; onJoin: () => void; /** It's the call you're in: show it. */ onOpen: () => void; onPerson: (id: string) => void; onMenu: () => void; onSettings?: () => void }) {
   const p = usePalette();
   const { hover, pressed, bind } = useHover();
   const mine = s.call?.channelId === channel.id;
@@ -103,7 +103,7 @@ function VoiceChannelView({ s, guild, channel, shut, onJoin, onOpen, onPerson, o
   const people = inVoice(s, guild.id, channel.id);
   return (
     <view className="SbChanGroup">
-      <view {...bind} className={`Row SbChan ${mine ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''}`} style={join ? {} : { opacity: 0.55 }} bindtap={mine ? onOpen : join ? onJoin : onMenu} bindlongpress={onMenu} accessibility-element accessibility-label={`${channel.name ?? 'Voice'}, voice channel, ${people.length} in it`}>
+      <view {...bind} className={`Row SbChan ${held ? 'Row-held' : mine ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''}`} style={join ? {} : { opacity: 0.55 }} bindtap={mine ? onOpen : join ? onJoin : onMenu} bindlongpress={onMenu} accessibility-element accessibility-label={`${channel.name ?? 'Voice'}, voice channel, ${people.length} in it`}>
         <Icon name={join ? 'speaker' : 'lock'} color={mine ? p.text : p.text3} size={15} />
         <text className={`RowTitle SbChanTitle ${mine ? 'RowTitle-active' : 'SbChanTitle-quiet'} L1`} text-maxline="1">
           {channel.name ?? 'Voice'}

@@ -7,7 +7,7 @@
 
 import { steady } from './steady';
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
-import { Backdrop, Scrim, ScrimLayer, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction } from './ui';
+import { Backdrop, Scrim, ScrimLayer, heldTitle, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
 import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
@@ -186,7 +186,10 @@ function RailItemView({
   onTap,
   onHold,
   still,
+  lit,
 }: {
+  /** Held down: its menu is open. */
+  lit?: boolean;
   id: string;
   label: string;
   src?: string | null;
@@ -217,14 +220,14 @@ function RailItemView({
       <view className={`RailPip ${active ? 'RailPip-on' : unread ? 'RailPip-unread' : hover ? 'RailPip-hover' : ''}`} />
       <view
         {...bind}
-        className={`RailBtn ${on ? 'RailBtn-on' : ''} ${active ? 'RailBtn-active' : ''} ${pressed ? 'Pressed-icon' : ''}`}
+        className={`RailBtn ${on || lit ? 'RailBtn-on' : ''} ${active ? 'RailBtn-active' : ''} ${pressed ? 'Pressed-icon' : ''}`}
         bindtap={onTap}
         bindlongpress={onHold}
         accessibility-element
         accessibility-label={label}
       >
         {src ? (
-          <image src={src} mode="aspectFill" className={`RailImg ${on ? 'RailImg-on' : ''}`} />
+          <image src={src} mode="aspectFill" className={`RailImg ${on || lit ? 'RailImg-on' : ''}`} />
         ) : icon ? (
           <Icon name={icon} color={active ? p.onAccent : p.text} size={19} />
         ) : (
@@ -232,6 +235,7 @@ function RailItemView({
             {letters || '?'}
           </text>
         )}
+        {lit ? <view className="RailHeld" /> : null}
       </view>
       {mentions && !active ? (
         <view className={`RailBadge ${mo('enter-badge')}`}>
@@ -244,7 +248,7 @@ function RailItemView({
 
 /** A folder of servers: a tile that opens to show them. */
 const RailFolder = steady(RailFolderView);
-function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, onView, onHold, onHoldGuild }: { /** Its row on the bar (railorder.ts). */ at: number; drag: RailDrag; /** Servers dropped somewhere: they do not come in again. */ landed: string[]; s: SbState; folder: Extract<RailEntry, { kind: 'folder' }>; open: boolean; index: number; onToggle: () => void; onView: (id: string) => void; onHold?: () => void; onHoldGuild?: (id: string) => void }) {
+function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, onView, onHold, onHoldGuild, lit }: { /** What is held down, as `s:<server>` or `f:<folder>`. */ lit: string | null; /** Its row on the bar (railorder.ts). */ at: number; drag: RailDrag; /** Servers dropped somewhere: they do not come in again. */ landed: string[]; s: SbState; folder: Extract<RailEntry, { kind: 'folder' }>; open: boolean; index: number; onToggle: () => void; onView: (id: string) => void; onHold?: () => void; onHoldGuild?: (id: string) => void }) {
   const p = usePalette();
   const { hover, pressed, bind } = useHover();
   const color = folderColor(folder.color, p.accent);
@@ -268,6 +272,7 @@ function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, on
           accessibility-label={`Folder ${folderName(folder)}, ${open ? 'open' : 'closed'}`}
         >
           {open ? <Icon name="folder" color={color} size={22} /> : <FolderTile s={s} guilds={folder.guilds} size={44} />}
+          {lit === `f:${folder.id}` ? <view className="RailHeld" /> : null}
         </view>
         {mentions && !open ? (
           <view className={`RailBadge ${mo('enter-badge')}`}>
@@ -280,7 +285,7 @@ function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, on
         ? folder.guilds.map((g, i) => (
             <view key={g.id} className="RailRow" style={atRest(drag.turn)} {...drag.row(at + 1 + i)}>
             <view className="RailMerge" style={markAtRest(drag.turn)} />
-            <RailItem still={landed.includes(g.id)} id={g.id} label={g.name} src={s.images[`g:${g.id}`]} active={s.view === g.id} unread={unreadIn(s, g.id)} mentions={mentionsIn(s, g.id)} index={i} onTap={() => onView(g.id)} onHold={onHoldGuild && (() => onHoldGuild(g.id))} />
+            <RailItem lit={lit === `s:${g.id}`} still={landed.includes(g.id)} id={g.id} label={g.name} src={s.images[`g:${g.id}`]} active={s.view === g.id} unread={unreadIn(s, g.id)} mentions={mentionsIn(s, g.id)} index={i} onTap={() => onView(g.id)} onHold={onHoldGuild && (() => onHoldGuild(g.id))} />
             </view>
           ))
         : null}
@@ -289,7 +294,7 @@ function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, on
 }
 
 const Rail = steady(RailView);
-function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, onHold }: { s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; xmppUnread: number; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void; /** Dragged into a new order. */ onArrange: (next: RailEntry[]) => void; held: MainThreadRef<boolean> }) {
+function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, onHold, lit }: { /** What is held down, as `s:<server>` or `f:<folder>`. */ lit: string | null; s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; xmppUnread: number; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void; /** Dragged into a new order. */ onArrange: (next: RailEntry[]) => void; held: MainThreadRef<boolean> }) {
   const p = usePalette();
   const sw = useHover();
   const add = useHover();
@@ -343,6 +348,7 @@ function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, ope
               at={at}
               drag={drag}
               landed={landed}
+              lit={lit}
               onToggle={() => onFolder(`f:${e.id}`)}
               onView={onView}
               onHold={taps ? () => onHold({ at: 'folder', id: e.id }) : undefined}
@@ -352,6 +358,7 @@ function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, ope
             <view key={e.guild.id} className="RailRow" style={atRest(drag.turn)} {...drag.row(at)}>
             <view className="RailMerge" style={markAtRest(drag.turn)} />
             <RailItem
+              lit={lit === `s:${e.guild.id}`}
               still={landed.includes(e.guild.id)}
               id={e.guild.id}
               label={e.guild.name}
@@ -401,7 +408,10 @@ function ChanRowView({
   img,
   muted,
   onMenu,
+  held,
 }: {
+  /** Held down: its menu is open. */
+  held?: boolean;
   /** Muted: dimmed, with no unread mark (mentions still show). */
   muted?: boolean;
   /** Long press, or the dots on hover: mark as read, notifications, … */
@@ -432,7 +442,7 @@ function ChanRowView({
   return (
     <view
       {...bind}
-      className={`Row SbChan ${thread ? 'SbChan-thread' : ''} ${active ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''} ${mo('enter-row')}`}
+      className={`Row SbChan ${thread ? 'SbChan-thread' : ''} ${held ? 'Row-held' : active ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''} ${mo('enter-row')}`}
       style={{ animationDelay: `${Math.min(index, 12) * 18}ms`, ...(muted && !active ? { opacity: 0.55 } : {}) }}
       bindtap={onTap}
       bindlongpress={onMenu}
@@ -525,6 +535,7 @@ function ChannelPaneView({
   onInbox,
   lit,
   onChanMenu,
+  heldChan,
   ctl,
   onCall,
   onPerson,
@@ -535,6 +546,8 @@ function ChannelPaneView({
   onCall: () => void;
   onPerson: (id: string) => void;
   onChanMenu: (c: SbChannel) => void;
+  /** The channel whose menu is open on a phone. */
+  heldChan: string | null;
   s: SbState;
   /** The highlighted channel: the open one, or on phones the one you came back from. */
   lit: string | null;
@@ -616,7 +629,7 @@ function ChannelPaneView({
                 <view key={key} className="Section">
                   {g.category ? (
                     <view className="SectionHead">
-                      <view className="SectionToggle" bindtap={() => onToggleCollapsed(`c:${key}`)} bindlongpress={() => onChanMenu(g.category!)}>
+                      <view className={`SectionToggle ${heldChan && heldChan === g.category.id ? 'Row-held' : ''}`} bindtap={() => onToggleCollapsed(`c:${key}`)} bindlongpress={() => onChanMenu(g.category!)}>
                         {s.images[`ci:${g.category.id}`] ? <image src={s.images[`ci:${g.category.id}`]} mode="aspectFill" className="SbCatIcon" /> : null}
                         <text className="SectionTitle L1" text-maxline="1">
                           {(g.category.name ?? '').toUpperCase()}
@@ -639,7 +652,7 @@ function ChannelPaneView({
                   ) : null}
                   {g.channels.map((c) => {
                         if (c.kind === VOICE)
-                          return <VoiceChannel key={c.id} s={s} guild={guild} channel={c} shut={shut} onJoin={() => ctl.join(guild, c)} onOpen={onCall} onPerson={onPerson} onMenu={() => onChanMenu(c)} onSettings={manage ? () => onChannelSettings(c) : undefined} />;
+                          return <VoiceChannel key={c.id} s={s} guild={guild} channel={c} shut={shut} onJoin={() => ctl.join(guild, c)} onOpen={onCall} onPerson={onPerson} onMenu={() => onChanMenu(c)} held={heldChan === c.id} onSettings={manage ? () => onChannelSettings(c) : undefined} />;
                         const all = threadsOf(guild, c.id);
                         // Hidden threads (the open thread always stays visible). A shut category hides them all.
                         const shutT = shut || shutSet.has(`t:${c.id}`);
@@ -662,6 +675,7 @@ function ChannelPaneView({
                             onTap={() => onOpen(c.id)}
                             muted={quiet(c.id)}
                             onMenu={() => onChanMenu(c)}
+                            held={heldChan === c.id}
                             onSettings={manage ? () => onChannelSettings(c) : undefined}
                             threads={all.length && !shut ? { count: all.length, open: !shutT, onToggle: () => onToggleCollapsed(`t:${c.id}`) } : undefined}
                           />
@@ -679,6 +693,7 @@ function ChannelPaneView({
                               onTap={() => onOpen(t.id)}
                               muted={quiet(t.id)}
                               onMenu={() => onChanMenu(t)}
+                              held={heldChan === t.id}
                             />
                           ))}
                         </view>
@@ -707,6 +722,7 @@ function ChannelPaneView({
                 onTap={() => onOpen(c.id)}
                 muted={quiet(c.id)}
                 onMenu={() => onChanMenu(c)}
+                held={heldChan === c.id}
               />
             ))}
           </view>
@@ -1319,7 +1335,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
       {...claimProps(ctx.claim, m.key, live && ctx.canWrite)}
       catchlongpress={isTouch() && live ? () => ctx.onHold?.(m.key) : undefined}
       id={m.id ? `sbm-${m.id}` : undefined}
-      className={`SbLine ${slow ? 'SbLine-pending' : ''} ${(hover && live && !isTouch()) || ctx.held === m.key ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
+      className={`SbLine ${slow ? 'SbLine-pending' : ''} ${ctx.held === m.key ? (isTouch() ? 'SbLine-held' : 'SbLine-hover') : hover && live && !isTouch() ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
     >
       {ctx.claim && live && ctx.canWrite ? (
         <view className="SwipeReply">
@@ -1413,7 +1429,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
                 <ToolBtn icon="thread" label="Start thread" onTap={() => ctx.onThread(m)} />
               ) : null}
               {ctx.canPin && (m.kind ?? 0) !== 6 ? (
-                <ToolBtn icon="bookmark" label={m.pinned ? 'Unpin' : 'Pin'} color={m.pinned ? p.accent : undefined} onTap={() => ctx.onPin(m)} />
+                <ToolBtn icon="pin" label={m.pinned ? 'Unpin' : 'Pin'} color={m.pinned ? p.accent : undefined} onTap={() => ctx.onPin(m)} />
               ) : null}
               {m.own && !m.poll ? (
                 <ToolBtn icon="pencil" label="Edit" onTap={() => ctx.onEdit(m)} />
@@ -1436,7 +1452,7 @@ function SysLine({ m, name, onProfile }: { m: SbMsg; name: string; onProfile: ()
   return (
     <view className={`SbSys ${mo('enter-fade')}`}>
       <view className="SbSysIcon">
-        <Icon name={m.kind === 7 ? 'plus' : m.kind === 6 ? 'bookmark' : m.kind === 18 ? 'thread' : 'info'} color={m.kind === 7 ? p.ok : p.text2} size={13} />
+        <Icon name={m.kind === 7 ? 'plus' : m.kind === 6 ? 'pin' : m.kind === 18 ? 'thread' : 'info'} color={m.kind === 7 ? p.ok : p.text2} size={13} />
       </view>
       <text className="SbSysText" bindtap={onProfile}>
         {say(name, m.content)}
@@ -1537,13 +1553,14 @@ function MsgGroupView({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: S
 const heightOf = (e: any): number => Number(e?.detail?.height ?? e?.params?.height ?? 0) || 0;
 
 /** The channel's pinned messages, newest pin first. */
-function PinsPanel({ s, ctx, pins, onClose, onJump }: { s: SbState; ctx: MsgCtx; pins: NonNullable<SbState['pins']>; onClose: () => void; onJump: (id: string) => void }) {
+function PinsPanel({ s, ctx, pins, exiting, onClose, onJump }: { exiting: boolean; s: SbState; ctx: MsgCtx; pins: NonNullable<SbState['pins']>; onClose: () => void; onJump: (id: string) => void }) {
   const p = usePalette();
   const list = pins.messages;
+  useBackClose(!exiting, onClose);
   return (
-    <view className={`SbPins ${mo('enter-pop')}`}>
+    <view className={`SbPins ${mo(exiting ? 'exit-pop' : 'enter-pop')}`}>
       <view className="SbPinsHead">
-        <Icon name="bookmark" color={p.text2} size={14} />
+        <Icon name="pin" color={p.text2} size={14} />
         <text className="SbPinsTitle">Pinned messages</text>
         <IconBtn icon="x" title="Close" onTap={onClose} />
       </view>
@@ -1555,7 +1572,7 @@ function PinsPanel({ s, ctx, pins, onClose, onJump }: { s: SbState; ctx: MsgCtx;
           <text className="SbPinsEmpty">Loading pins…</text>
         </view>
       ) : list.length === 0 ? (
-        <text className="SbPinsEmpty">No pinned messages here yet.{ctx.canPin ? ' Hover a message and choose the bookmark to pin it.' : ''}</text>
+        <text className="SbPinsEmpty">No pinned messages here yet.{ctx.canPin ? isTouch() ? ' Hold a message and choose Pin message.' : ' Hover a message and choose the pin.' : ''}</text>
       ) : (
         <scroll-view className="SbPinsList" scroll-orientation="vertical">
           {list.map((m) => (
@@ -1980,6 +1997,9 @@ function SbConvoView({
 
   // Pinned messages: fetch when the panel opens or the pins change; close it when the channel changes.
   const pinsOpen = s.pins?.channel === id;
+  const pinsP = usePresence(pinsOpen);
+  const lastPins = useRef(s.pins);
+  if (pinsOpen) lastPins.current = s.pins;
   const pinsVersion = pinsOpen ? s.pins!.version : 0;
   useEffect(() => {
     if (!pinsOpen) return;
@@ -2214,7 +2234,7 @@ function SbConvoView({
           />
         ) : null}
         {onCall ? <CallBtn on={s.call?.channelId === id} onTap={onCall} /> : null}
-        <IconBtn icon="bookmark" active={pinsOpen} onTap={() => (act({ t: 'search', guild: guild?.id ?? '', query: null }), act({ t: 'pins', channel: pinsOpen ? null : id }))} title="Pinned messages" />
+        <IconBtn icon="pin" active={pinsOpen} onTap={() => (act({ t: 'search', guild: guild?.id ?? '', query: null }), act({ t: 'pins', channel: pinsOpen ? null : id }))} title="Pinned messages" />
         {onNotify && !isCompact() ? <IconBtn icon={isMuted(s, id, guild?.id ?? HOME) ? 'bellOff' : 'bell'} onTap={onNotify} title="Notifications" /> : null}
         {guild ? <IconBtn icon="users" active={membersOpen} onTap={onToggleMembers} title="Members" /> : null}
       </view>
@@ -2229,11 +2249,12 @@ function SbConvoView({
           onOpen={openAt}
         />
       ) : null}
-      {pinsOpen && s.pins ? (
+      {pinsP.mounted && lastPins.current ? (
         <PinsPanel
           s={s}
           ctx={ctx}
-          pins={s.pins}
+          exiting={pinsP.state === 'exit'}
+          pins={lastPins.current}
           onClose={() => act({ t: 'pins', channel: null })}
           onJump={(mid) => {
             act({ t: 'pins', channel: null });
@@ -2463,6 +2484,7 @@ function SbConvoView({
       ) : null}
       <ActionSheet
         open={!!heldMsg}
+        title={heldMsg ? heldTitle(memberName(s, guild?.id, heldMsg.author), heldMsg.content ? ctx.render(heldMsg.content, s) : heldMsg.attachments[0]?.filename) : undefined}
         reactions={heldMsg && ctx.canReact ? QUICK.slice(0, 6) : undefined}
         onReact={(e) => {
           if (!heldMsg) return;
@@ -2493,7 +2515,7 @@ function sbActions(m: SbMsg, ctx: MsgCtx): SheetAction[] {
   if (ctx.canWrite) out.push({ icon: 'reply', label: 'Reply', onTap: () => ctx.onReply(m) });
   if (m.own && !m.poll) out.push({ icon: 'pencil', label: 'Edit message', onTap: () => ctx.onEdit(m) });
   if (ctx.canThread && !m.thread) out.push({ icon: 'thread', label: 'Start a thread', onTap: () => ctx.onThread(m) });
-  if (ctx.canPin && (m.kind ?? 0) !== 6) out.push({ icon: 'bookmark', label: m.pinned ? 'Unpin message' : 'Pin message', accent: m.pinned, onTap: () => ctx.onPin(m) });
+  if (ctx.canPin && (m.kind ?? 0) !== 6) out.push({ icon: 'pin', label: m.pinned ? 'Unpin message' : 'Pin message', accent: m.pinned, onTap: () => ctx.onPin(m) });
   if (m.reactions?.length) out.push({ icon: 'users', label: 'Who reacted', onTap: () => ctx.onReactors(m, m.reactions![0].emoji_id ? `${m.reactions![0].emoji}:${m.reactions![0].emoji_id}` : m.reactions![0].emoji) });
   if (m.content) out.push({ icon: 'copy', label: 'Copy text', onTap: () => void copyText(m.content) });
   if (m.id) out.push({ icon: 'key', label: 'Copy message ID', onTap: () => void copyText(m.id!) });
@@ -3922,6 +3944,7 @@ function SbShellView({
     const rows = unreadRows(s, g?.id ?? HOME, c.id);
     if (c.kind === VOICE) out.push({ icon: 'chat', label: 'Open chat', onTap: () => onOpen(c.id) });
     if (rows.length) out.push({ icon: 'checks', label: 'Mark as read', onTap: () => ackRows(rows, true) });
+    if (c.kind !== 4 && c.kind !== VOICE) out.push({ icon: 'pin', label: 'Pinned messages', onTap: () => (onOpen(c.id), act({ t: 'pins', channel: c.id })) });
     if (g) {
       out.push({ icon: isMuted(s, c.id, g.id) ? 'bellOff' : 'bell', label: 'Notifications', onTap: () => setNotifyFor({ guildId: g.id, channelId: c.id }) });
       if (!isThread(c.kind) && can(s, g, null, P.MANAGE_CHANNELS)) out.push({ icon: 'settings', label: c.kind === 4 ? 'Category settings' : 'Channel settings', onTap: () => setChanSheet({ guildId: g.id, channel: c, parentId: null }) });
@@ -3947,7 +3970,7 @@ function SbShellView({
       {(() => {
         const list = (
         <>
-      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} held={railHeld} onArrange={(next) => saveServers(s, next, act, command)} />
+      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} lit={held?.at === 'server' ? `s:${held.id}` : held?.at === 'folder' ? `f:${held.id}` : null} held={railHeld} onArrange={(next) => saveServers(s, next, act, command)} />
       <ChannelPane
         s={s}
         ctl={ctl}
@@ -3963,6 +3986,7 @@ function SbShellView({
         onGuildMenu={() => setGuildMenu((v) => !v)}
         onFriends={() => (act({ t: 'friends' }), setFriendsShown(true))}
         onChanMenu={setChanMenu}
+        heldChan={isTouch() ? chanMenu?.id ?? null : null}
         onChannelSettings={(c) => viewGuild && setChanSheet({ guildId: viewGuild.id, channel: c, parentId: null })}
         onCreateChannel={(parentId) => viewGuild && setChanSheet({ guildId: viewGuild.id, channel: null, parentId })}
         collapsed={collapsed}
@@ -4215,6 +4239,7 @@ function SbShellView({
       ) : null}
       <ActionSheet
         open={!!held}
+        title={heldGuild?.name ?? (heldAt?.at === 'folder' ? 'Folder' : undefined)}
         onClose={() => setHeld(null)}
         actions={[
           ...(heldGuild
@@ -4239,7 +4264,7 @@ function SbShellView({
           picker={(onPick, onClose) => <EmojiPicker s={s} media={(key, url) => command({ type: 'sb_media', key, url })} plain onPick={(e) => onPick(e)} onClose={onClose} />}
         />
       ) : null}
-      <ActionSheet open={!!chanMenu} actions={chanMenu ? chanActions(chanMenu) : []} onClose={() => setChanMenu(null)} />
+      <ActionSheet open={!!chanMenu} title={chanMenu ? (viewGuild ? `${chanMenu.kind === 4 || chanMenu.kind === VOICE ? '' : '#'}${chanMenu.name ?? 'channel'}` : dmTitle(chanMenu)) : undefined} actions={chanMenu ? chanActions(chanMenu) : []} onClose={() => setChanMenu(null)} />
       {profileP.mounted ? (
         <ProfileCard
           s={s}

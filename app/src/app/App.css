@@ -25,6 +25,7 @@
   --text-2: #6b665e;
   --text-3: #a39d93;
   --signal: #327ba5;
+  --held: rgba(50, 123, 165, 0.20);
   --signal-hover: #205278;
   --signal-tint: rgba(50, 123, 165, 0.1);
   --ink: #24221f;
@@ -88,6 +89,7 @@
   --text-2: #a8a197;
   --text-3: #6f6a62;
   --signal: #4d9fc0;
+  --held: rgba(77, 159, 192, 0.24);
   --signal-hover: #64adcb;
   --signal-tint: rgba(77, 159, 192, 0.14);
   --ink: #ece6db;
@@ -157,6 +159,7 @@
   --text-2: #3f484f;
   --text-3: #6f7880;
   --signal: #1b6489;
+  --held: rgba(27, 100, 137, 0.18);
   --signal-hover: #01587c;
   --signal-tint: rgba(27, 100, 137, 0.12);
   --on-signal: #ffffff;
@@ -219,6 +222,7 @@
   --text-2: #bec8d0;
   --text-3: #89929a;
   --signal: #92cdf7;
+  --held: rgba(146, 205, 247, 0.24);
   --signal-hover: #a9daff;
   --signal-tint: rgba(146, 205, 247, 0.14);
   --on-signal: #01344b;
@@ -273,163 +277,77 @@
    Colour changes (hover, theme switch) cross-fade.
    Reduced motion: `Calm`, below.
    ============================================================ */
-/* Where moving parts start or end. Animations: Reduced (`Calm` on the root) puts them all in place,
-   which leaves only the fades. The animation classes stay the same either way: giving a part another
-   animation plays it again, which closed and opened Settings as you changed the setting. */
-.Root {
-  --k-hide: 1;
-  --k-pop-in: scale(0.92);
-  --k-pop-in-45: scale(1.016);
-  --k-pop-in-75: scale(0.997);
-  --k-pop-out: scale(0.95);
-  --k-drop-in: translateY(10px) scale(0.97);
-  --k-drop-in-50: translateY(-2px) scale(1.004);
-  --k-drop-in-78: translateY(0.5px) scale(1);
-  --k-drop-out: translateY(8px) scale(0.98);
-  --k-rise-in: translateY(12px);
-  --k-rise-in-55: translateY(-2px);
-  --k-rise-in-80: translateY(0.5px);
-  --k-slide-in: translateX(28px);
-  --k-slide-in-55: translateX(-3px);
-  --k-slide-in-80: translateX(1px);
-  --k-slide-out: translateX(24px);
-  --k-item-own: translateX(10px) translateY(10px) scale(0.9);
-  --k-item-own-55: translateX(-1px) translateY(-1px) scale(1.02);
-  --k-item-own-80: translateX(0px) translateY(0px) scale(0.997);
-  --k-item-in: translateX(-10px) translateY(10px) scale(0.9);
-  --k-item-in-55: translateX(1px) translateY(-1px) scale(1.02);
-  --k-item-in-80: translateX(0px) translateY(0px) scale(0.997);
-  --k-row-in: translateX(-10px);
-  --k-row-in-60: translateX(1px);
-  --k-badge: scale(0.3);
-  --k-badge-55: scale(1.18);
-  --k-badge-80: scale(0.95);
-  --k-swap: translateY(6px);
-  --k-shell: scale(0.985);
-  --k-tick-in: scale(0.2);
-  --k-tick-in-55: scale(1.14);
-  --k-tick-in-80: scale(0.97);
-  --k-tick-out: scale(0.2);
-  --k-sheet-in: translateY(100%);
-  --k-sheet-out: translateY(100%);
-  --k-bar-in: translateY(100%);
-  --k-bar-out: translateY(100%);
-  --k-page-in: translateX(100%);
-  --k-panel-in: translateY(18px) scale(0.98);
-  --k-panel-out: translateY(12px) scale(0.98);
-  --k-tab-right: translateX(22px);
-  --k-tab-left: translateX(-22px);
-}
-.Calm {
-  --k-hide: 0;
-  --k-pop-in: scale(1);
-  --k-pop-in-45: scale(1);
-  --k-pop-in-75: scale(1);
-  --k-pop-out: scale(1);
-  --k-drop-in: translateY(0px) scale(1);
-  --k-drop-in-50: translateY(0px) scale(1);
-  --k-drop-in-78: translateY(0px) scale(1);
-  --k-drop-out: translateY(0px) scale(1);
-  --k-rise-in: translateY(0px);
-  --k-rise-in-55: translateY(0px);
-  --k-rise-in-80: translateY(0px);
-  --k-slide-in: translateX(0px);
-  --k-slide-in-55: translateX(0px);
-  --k-slide-in-80: translateX(0px);
-  --k-slide-out: translateX(0px);
-  --k-item-own: translateX(0px) translateY(0px) scale(1);
-  --k-item-own-55: translateX(0px) translateY(0px) scale(1);
-  --k-item-own-80: translateX(0px) translateY(0px) scale(1);
-  --k-item-in: translateX(0px) translateY(0px) scale(1);
-  --k-item-in-55: translateX(0px) translateY(0px) scale(1);
-  --k-item-in-80: translateX(0px) translateY(0px) scale(1);
-  --k-row-in: translateX(0px);
-  --k-row-in-60: translateX(0px);
-  --k-badge: scale(1);
-  --k-badge-55: scale(1);
-  --k-badge-80: scale(1);
-  --k-swap: translateY(0px);
-  --k-shell: scale(1);
-  --k-tick-in: scale(1);
-  --k-tick-in-55: scale(1);
-  --k-tick-in-80: scale(1);
-  --k-tick-out: scale(1);
-  --k-sheet-in: translateY(0px);
-  --k-sheet-out: translateY(0px);
-  --k-bar-in: translateY(0px);
-  --k-bar-out: translateY(0px);
-  --k-page-in: translateX(0px);
-  --k-panel-in: translateY(0px) scale(1);
-  --k-panel-out: translateY(0px) scale(1);
-  --k-tab-right: translateX(0px);
-  --k-tab-left: translateX(0px);
-}
+/* Never use var() inside keyframes: on Android the first frame is then drawn as if there were no
+   animation, so whatever opens shows in its final place for a moment and jumps (0.6.0, 0.6.1).
+   Animations: Reduced (`Calm` on the root) changes only how long the entrances take, not which ones
+   they are: another animation plays again, which closed and opened Settings as you changed the
+   setting. The first of two is the fade, the second the movement. */
 @keyframes kf-fade-in { 0% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes kf-fade-out { 0% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes kf-pop-in {
-  0% { opacity: 0; transform: var(--k-pop-in); }
-  45% { opacity: 1; transform: var(--k-pop-in-45); }
-  75% { opacity: 1; transform: var(--k-pop-in-75); }
-  100% { opacity: 1; transform: scale(1); }
+  0% { transform: scale(0.92); }
+  45% { transform: scale(1.016); }
+  75% { transform: scale(0.997); }
+  100% { transform: scale(1); }
 }
-@keyframes kf-pop-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: var(--k-pop-out); } }
+@keyframes kf-pop-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(0.95); } }
 @keyframes kf-drop-in {
-  0% { opacity: 0; transform: var(--k-drop-in); }
-  50% { opacity: 1; transform: var(--k-drop-in-50); }
-  78% { opacity: 1; transform: var(--k-drop-in-78); }
-  100% { opacity: 1; transform: translateY(0px) scale(1); }
+  0% { transform: translateY(10px) scale(0.97); }
+  50% { transform: translateY(-2px) scale(1.004); }
+  78% { transform: translateY(0.5px) scale(1); }
+  100% { transform: translateY(0px) scale(1); }
 }
-@keyframes kf-drop-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: var(--k-drop-out); } }
+@keyframes kf-drop-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: translateY(8px) scale(0.98); } }
 @keyframes kf-rise-in {
-  0% { opacity: 0; transform: var(--k-rise-in); }
-  55% { opacity: 1; transform: var(--k-rise-in-55); }
-  80% { opacity: 1; transform: var(--k-rise-in-80); }
+  0% { opacity: 0; transform: translateY(12px); }
+  55% { opacity: 1; transform: translateY(-2px); }
+  80% { opacity: 1; transform: translateY(0.5px); }
   100% { opacity: 1; transform: translateY(0px); }
 }
 @keyframes kf-slide-in {
-  0% { opacity: 0; transform: var(--k-slide-in); }
-  55% { opacity: 1; transform: var(--k-slide-in-55); }
-  80% { opacity: 1; transform: var(--k-slide-in-80); }
-  100% { opacity: 1; transform: translateX(0px); }
+  0% { transform: translateX(28px); }
+  55% { transform: translateX(-3px); }
+  80% { transform: translateX(1px); }
+  100% { transform: translateX(0px); }
 }
 @keyframes kf-dock-in { 0% { width: 0px; } 100% { width: 260px; } }
 @keyframes kf-dock-out { 0% { width: 260px; } 100% { width: 0px; } }
-@keyframes kf-slide-out { 0% { opacity: 1; transform: translateX(0px); } 100% { opacity: 0; transform: var(--k-slide-out); } }
+@keyframes kf-slide-out { 0% { opacity: 1; transform: translateX(0px); } 100% { opacity: 0; transform: translateX(24px); } }
 @keyframes kf-item-own {
-  0% { opacity: 0; transform: var(--k-item-own); }
-  55% { opacity: 1; transform: var(--k-item-own-55); }
-  80% { opacity: 1; transform: var(--k-item-own-80); }
+  0% { opacity: 0; transform: translateX(10px) translateY(10px) scale(0.9); }
+  55% { opacity: 1; transform: translateX(-1px) translateY(-1px) scale(1.02); }
+  80% { opacity: 1; transform: translateX(0px) translateY(0px) scale(0.997); }
   100% { opacity: 1; transform: translateX(0px) translateY(0px) scale(1); }
 }
 @keyframes kf-item-in {
-  0% { opacity: 0; transform: var(--k-item-in); }
-  55% { opacity: 1; transform: var(--k-item-in-55); }
-  80% { opacity: 1; transform: var(--k-item-in-80); }
+  0% { opacity: 0; transform: translateX(-10px) translateY(10px) scale(0.9); }
+  55% { opacity: 1; transform: translateX(1px) translateY(-1px) scale(1.02); }
+  80% { opacity: 1; transform: translateX(0px) translateY(0px) scale(0.997); }
   100% { opacity: 1; transform: translateX(0px) translateY(0px) scale(1); }
 }
 @keyframes kf-row-in {
-  0% { opacity: 0; transform: var(--k-row-in); }
-  60% { opacity: 1; transform: var(--k-row-in-60); }
+  0% { opacity: 0; transform: translateX(-10px); }
+  60% { opacity: 1; transform: translateX(1px); }
   100% { opacity: 1; transform: translateX(0px); }
 }
 @keyframes kf-badge {
-  0% { opacity: 0; transform: var(--k-badge); }
-  55% { opacity: 1; transform: var(--k-badge-55); }
-  80% { opacity: 1; transform: var(--k-badge-80); }
+  0% { opacity: 0; transform: scale(0.3); }
+  55% { opacity: 1; transform: scale(1.18); }
+  80% { opacity: 1; transform: scale(0.95); }
   100% { opacity: 1; transform: scale(1); }
 }
-@keyframes kf-swap { 0% { opacity: 0; transform: var(--k-swap); } 100% { opacity: 1; transform: translateY(0px); } }
-@keyframes kf-shell { 0% { opacity: 0; transform: var(--k-shell); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes kf-swap { 0% { transform: translateY(6px); } 100% { transform: translateY(0px); } }
+@keyframes kf-shell { 0% { transform: scale(0.985); } 100% { transform: scale(1); } }
 @keyframes kf-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
 .enter-fade { animation: kf-fade-in 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 .exit-fade { animation: kf-fade-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-.enter-pop { animation: kf-pop-in 340ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
+.enter-pop { animation: kf-fade-in 150ms linear backwards, kf-pop-in 340ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
 .exit-pop { animation: kf-pop-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-.enter-drop { animation: kf-drop-in 320ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
+.enter-drop { animation: kf-fade-in 160ms linear backwards, kf-drop-in 320ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
 .exit-drop { animation: kf-drop-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .enter-rise { animation: kf-rise-in 360ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
-.enter-slide { animation: kf-slide-in 420ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
+.enter-slide { animation: kf-fade-in 230ms linear backwards, kf-slide-in 420ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
 .exit-slide { animation: kf-slide-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .dock-in { animation: kf-dock-in 340ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 .dock-out { animation: kf-dock-out 280ms cubic-bezier(0.3, 0, 0.8, 0.15) forwards; }
@@ -439,8 +357,8 @@
 .enter-item-in { animation: kf-item-in 380ms cubic-bezier(0.33, 0, 0.3, 1) backwards; transform-origin: left bottom; }
 .enter-row { animation: kf-row-in 300ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
 .enter-badge { animation: kf-badge 380ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
-.enter-swap { animation: kf-swap 220ms cubic-bezier(0.2, 0, 0, 1) backwards; }
-.enter-shell { animation: kf-shell 380ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+.enter-swap { animation: kf-fade-in 220ms linear backwards, kf-swap 220ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+.enter-shell { animation: kf-fade-in 380ms linear backwards, kf-shell 380ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 
 /* Press feedback: scale down while held, spring back on release. */
 .Pressed { transform: scale(0.96); transition-duration: 60ms; }
@@ -544,8 +462,8 @@
 }
 /* Over the box and its border. */
 .TickFill { position: absolute; top: -1px; left: -1px; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-check); background-color: var(--signal); }
-@keyframes kf-tick-in { 0% { opacity: 0; transform: var(--k-tick-in); } 55% { opacity: 1; transform: var(--k-tick-in-55); } 80% { opacity: 1; transform: var(--k-tick-in-80); } 100% { opacity: 1; transform: scale(1); } }
-@keyframes kf-tick-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: var(--k-tick-out); } }
+@keyframes kf-tick-in { 0% { opacity: 0; transform: scale(0.2); } 55% { opacity: 1; transform: scale(1.14); } 80% { opacity: 1; transform: scale(0.97); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes kf-tick-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(0.2); } }
 .enter-tick { animation: kf-tick-in 280ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
 .exit-tick { animation: kf-tick-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .CheckCopy { display: flex; flex-direction: column; flex: 1; margin-left: 9px; }
@@ -1450,13 +1368,13 @@
 .LoginScroll-full { flex: 1; }
 
 /* Phones: the long-press sheet for a message (ActionSheet in ui.tsx). */
-@keyframes kf-sheet-in { 0% { opacity: var(--k-hide); transform: var(--k-sheet-in); } 100% { opacity: 1; transform: translateY(0px); } }
-@keyframes kf-sheet-out { 0% { opacity: 1; transform: translateY(0px); } 100% { opacity: var(--k-hide); transform: var(--k-sheet-out); } }
-.enter-sheet { animation: kf-sheet-in 280ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
+@keyframes kf-sheet-in { 0% { transform: translateY(100%); } 100% { transform: translateY(0px); } }
+@keyframes kf-sheet-out { 0% { transform: translateY(0px); } 100% { transform: translateY(100%); } }
+.enter-sheet { animation: kf-fade-in 1ms linear backwards, kf-sheet-in 280ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
 .exit-sheet { animation: kf-sheet-out 200ms cubic-bezier(0.3, 0, 0.8, 0.15) forwards; }
 /* The strip under it (BarSheets in ui.tsx): the first to fill, and the last to clear. */
-@keyframes kf-bar-in { 0% { opacity: var(--k-hide); transform: var(--k-bar-in); } 100% { opacity: 1; transform: translateY(0px); } }
-@keyframes kf-bar-out { 0% { opacity: 1; transform: translateY(0px); } 85% { opacity: 1; transform: translateY(0px); } 100% { opacity: var(--k-hide); transform: var(--k-bar-out); } }
+@keyframes kf-bar-in { 0% { transform: translateY(100%); } 100% { transform: translateY(0px); } }
+@keyframes kf-bar-out { 0% { transform: translateY(0px); } 85% { transform: translateY(0px); } 100% { transform: translateY(100%); } }
 .enter-bar { animation: kf-bar-in 50ms linear backwards; }
 .exit-bar { animation: kf-bar-out 210ms linear forwards; }
 .exit-bar-q { animation: kf-sheet-out 90ms linear forwards; }
@@ -1502,8 +1420,8 @@
 .PhoneList { display: flex; flex-direction: row; flex: 1; height: 100%; }
 /* The chat over the list it slides away to show. */
 .Main-over { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
-@keyframes kf-page-in { 0% { opacity: var(--k-hide); transform: var(--k-page-in); } 100% { opacity: 1; transform: translateX(0px); } }
-.enter-page { animation: kf-page-in 260ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+@keyframes kf-page-in { 0% { transform: translateX(100%); } 100% { transform: translateX(0px); } }
+.enter-page { animation: kf-fade-in 1ms linear backwards, kf-page-in 260ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 /* Leaves as the bar strips do (SLIDE in gestures.tsx), so the page and its strips stay one. */
 @keyframes kf-page-out { 0% { transform: translateX(0px); } 100% { transform: translateX(100%); } }
 .exit-page { animation: kf-page-out 200ms cubic-bezier(0.2, 0, 0, 1) forwards; }
@@ -1701,14 +1619,14 @@
 .SbFoldedText { color: var(--text-3); font-size: 12px; margin-left: 7px; }
 
 /* Pickers above the message box: they float over the chat (0.5.0). */
-@keyframes kf-panel-in { 0% { opacity: 0; transform: var(--k-panel-in); } 100% { opacity: 1; transform: translateY(0px) scale(1); } }
-@keyframes kf-panel-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: var(--k-panel-out); } }
-.enter-panel { animation: kf-panel-in 240ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
+@keyframes kf-panel-in { 0% { transform: translateY(18px) scale(0.98); } 100% { transform: translateY(0px) scale(1); } }
+@keyframes kf-panel-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: translateY(12px) scale(0.98); } }
+.enter-panel { animation: kf-fade-in 240ms linear backwards, kf-panel-in 240ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
 .exit-panel { animation: kf-panel-out 150ms cubic-bezier(0.3, 0, 0.8, 0.15) forwards; }
-@keyframes kf-tab-right { 0% { opacity: 0; transform: var(--k-tab-right); } 100% { opacity: 1; transform: translateX(0px); } }
-@keyframes kf-tab-left { 0% { opacity: 0; transform: var(--k-tab-left); } 100% { opacity: 1; transform: translateX(0px); } }
-.enter-tab-right { animation: kf-tab-right 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
-.enter-tab-left { animation: kf-tab-left 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+@keyframes kf-tab-right { 0% { transform: translateX(22px); } 100% { transform: translateX(0px); } }
+@keyframes kf-tab-left { 0% { transform: translateX(-22px); } 100% { transform: translateX(0px); } }
+.enter-tab-right { animation: kf-fade-in 200ms linear backwards, kf-tab-right 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+.enter-tab-left { animation: kf-fade-in 200ms linear backwards, kf-tab-left 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 .SbPanel { position: absolute; left: 16px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; z-index: 6; }
 .SbPanel-left { align-items: flex-start; }
 .SbFoot { display: flex; flex-direction: column; flex-shrink: 0; }
@@ -1859,3 +1777,18 @@
 .RingBtnText { color: #ffffff; font-size: 14px; font-weight: 600; margin-left: 8px; }
 .XMissed { display: flex; flex-direction: row; align-items: center; }
 .XMissedText { color: var(--text); font-size: 14px; margin-left: 8px; }
+
+/* Animations: Reduced. Short fades, nothing travels. Last in the file, so that it wins. */
+.Calm .enter-pop, .Calm .enter-drop, .Calm .enter-slide, .Calm .enter-swap, .Calm .enter-shell, .Calm .enter-panel, .Calm .enter-tab-right, .Calm .enter-tab-left, .Calm .enter-sheet, .Calm .enter-page { animation-duration: 120ms, 1ms; }
+.Calm .enter-rise, .Calm .enter-item-own, .Calm .enter-item-in, .Calm .enter-row, .Calm .enter-badge, .Calm .enter-tick, .Calm .enter-bar { animation-duration: 1ms; }
+.Calm .exit-pop, .Calm .exit-drop, .Calm .exit-slide, .Calm .exit-panel, .Calm .exit-sheet, .Calm .exit-page, .Calm .exit-tick, .Calm .exit-bar, .Calm .exit-bar-q { animation: kf-fade-out 120ms linear forwards; }
+
+/* Phones: the page itself slides in; its contents don't fade on top of that. */
+.Main-compact .enter-swap { animation: none; }
+
+/* What a long press holds, while its menu is open. */
+.SbLine-held, .XRow-held, .Row-held { background-color: var(--held); }
+.RailHeld { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; border-width: 3px; border-style: solid; border-color: var(--signal); border-radius: 14px; }
+.ActTitle { color: var(--text-2); font-size: 13px; line-height: 18px; font-weight: 500; text-align: center; padding: 0px 12px; margin-bottom: 12px; }
+/* Opens and closes by its height, so what is under it moves along. */
+.Fold { overflow: hidden; }

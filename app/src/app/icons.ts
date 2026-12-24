@@ -38,6 +38,7 @@ const P: Record<string, string> = {
   plug: '<path d="M9 2.5v5M15 2.5v5"/><path d="M6 7.5h12v3a6 6 0 0 1-12 0z"/><path d="M12 16.5v5"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.8v.3"/>',
   user: '<circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
+  pin: '<path d="M8.5 3.5h7"/><path d="M9.5 3.5v6.5L6 14.5h12L14.5 10V3.5"/><path d="M12 14.5V21"/>',
   bookmark: '<path d="M6.5 3.5h11v17L12 16l-5.5 4.5z"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/>',

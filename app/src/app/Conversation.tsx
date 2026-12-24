@@ -6,7 +6,7 @@ import { CallBtn } from './calls';
 import { useEffect, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
 import { claimProps, type Claim, type GestureProps } from './gestures';
 import { viewImage, viewerReady } from './viewer';
-import { Avatar, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
+import { Avatar, heldTitle, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
 import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
 import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
 import { sizeLabel } from './sbmodel';
@@ -242,7 +242,7 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
   const showTools = (isTouch() ? !IS_MOBILE && ctx.toolsFor === m.key && !ctx.held : hov.hover || picking || ctx.toolsFor === m.key) && tools > 0 && !m.retracted;
   return (
     // The row is the message on a phone: a hold or a swipe beside the bubble counts too.
-    <view id={`xm-${m.key}`} className={`XRow XRow-${side}`} {...claimProps(ctx.claim, m.key, reply)} catchlongpress={holdOf(m, ctx)}>
+    <view id={`xm-${m.key}`} className={`XRow XRow-${side} ${isTouch() && ctx.held === m.key ? 'XRow-held' : ''}`} {...claimProps(ctx.claim, m.key, reply)} catchlongpress={holdOf(m, ctx)}>
       {ctx.claim && reply ? (
         <view className="SwipeReply">
           <Icon name="reply" color={p.text2} size={18} />
@@ -1380,6 +1380,7 @@ function ConversationView(props: ConvoProps) {
       )}
       <ActionSheet
         open={!!heldMsg}
+        title={heldMsg ? heldTitle(heldMsg.own ? 'You' : heldMsg.sender, heldMsg.body) : undefined}
         reactions={heldMsg && ctx.canReact(heldMsg) ? QUICK.slice(0, 6) : undefined}
         onReact={(e) => heldMsg && ctx.onReact(heldMsg, toggleReaction(heldMsg, ctx.me, e))}
         actions={heldMsg ? xmppActions(heldMsg, ctx) : []}
