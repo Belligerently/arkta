@@ -585,7 +585,7 @@ export function Composer({
         <textarea
           id="composer"
           className="ComposerInput"
-          placeholder={placeholder}
+          placeholder={isCompact() && placeholder && placeholder.length > 30 ? `${placeholder.slice(0, 29).trimEnd()}…` : placeholder}
           confirm-type="send"
           confirm-enter={IS_MOBILE}
           maxlines={6}

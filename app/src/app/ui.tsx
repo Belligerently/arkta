@@ -1172,7 +1172,7 @@ export function Tabs<T extends string>({
   const known = at >= 0 && options.every((o) => widths[o.value] > 0);
   const x = known ? options.slice(0, at).reduce((n, o) => n + widths[o.value], 0) : 0;
   return (
-    <view className={className ? `Tabs ${className}` : 'Tabs'}>
+    <view className={`Tabs ${options.length > 3 && isCompact() ? 'Tabs-many' : ''} ${className ?? ''}`}>
       {known ? <view className={`TabThumb ${reducedMotion ? 'TabThumb-still' : ''}`} style={{ width: `${widths[value]}px`, transform: `translateX(${x}px)` }} /> : null}
       {options.map((o) => (
         <view
@@ -1184,7 +1184,7 @@ export function Tabs<T extends string>({
             if (typeof w === 'number' && w > 0) setWidths((all) => (Math.abs((all[o.value] ?? 0) - w) < 0.1 ? all : { ...all, [o.value]: w }));
           }}
         >
-          <text className={`TabText ${value === o.value ? 'TabText-on' : ''}`}>{o.label}</text>
+          <text className={`TabText L1 ${value === o.value ? 'TabText-on' : ''}`} text-maxline="1">{o.label}</text>
         </view>
       ))}
     </view>

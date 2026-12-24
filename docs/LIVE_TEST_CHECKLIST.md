@@ -120,6 +120,10 @@ tokens.
 - [ ] Privacy & security › Spacebar link previews › *Server only*: pictures of other sites show as links.
 - [ ] XMPP: tap the lock in a chat, turn encryption off and on, distrust and trust a device (another client confirms).
 
+### 0.6.1: pages and their strips
+- [ ] Phone: leaving Friends, a thread or the Inbox, the colour behind the clock and the home bar moves with the page.
+- [ ] Phone: the Friends tabs show whole words, and the highlight stays inside the row.
+
 ### 0.6.0: roles, badges, counts
 - [ ] Member count and online count match another client; someone joining or leaving changes them.
 - [ ] Server settings › Roles: a gradient set here shows on another client, and the other way round. Members per role are right.

@@ -127,7 +127,7 @@ export function InboxPanel({
   }, [tab]);
   const msgs = list?.messages;
   return (
-    <view className={`SbInbox ${full ? 'SbInbox-full' : ''} ${exiting ? mo(full ? 'exit-slide' : 'exit-pop') : mo(full ? 'enter-slide' : 'enter-pop')}`} catchtap={() => {}}>
+    <view className={`SbInbox ${full ? 'SbInbox-full' : ''} ${exiting ? mo(full ? 'exit-page' : 'exit-pop') : mo(full ? 'enter-page' : 'enter-pop')}`} catchtap={() => {}}>
       <view className="SbPinsHead SbInboxHead">
         <Icon name="bell" color={p.text2} size={15} />
         <text className="SbPinsTitle SbInboxTitle">Inbox</text>

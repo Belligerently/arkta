@@ -556,6 +556,8 @@
 .Tabs { position: relative; display: flex; flex-direction: row; align-items: center; padding: 3px; border-radius: var(--r-tabs); background-color: var(--field-quiet); border-width: 1px; border-style: solid; border-color: var(--tabs-border); }
 .Tab { display: flex; flex: 1; flex-direction: row; align-items: center; justify-content: center; height: var(--tab-h); padding: 0px 12px; border-radius: var(--r-tab); cursor: pointer; }
 .Tab-on { background-color: var(--tab-on); box-shadow: 0px 1px 2px var(--shadow-soft); }
+/* Phones, four or more: room by the length of the word, not the same for all. */
+.Tabs-many .Tab { flex: 1 1 auto; padding: 0px 8px; }
 .TabThumb { position: absolute; top: 3px; left: 3px; height: var(--tab-h); border-radius: var(--r-tab); background-color: var(--tab-on); box-shadow: 0px 1px 2px var(--shadow-soft); transition: transform 300ms cubic-bezier(0.3, 1.25, 0.5, 1), width 300ms cubic-bezier(0.2, 0, 0, 1); }
 .TabThumb-still { transition: none; }
 .TabText { color: var(--text-2); font-size: 12px; line-height: 16px; font-weight: 500; text-align: center; transition: color 220ms cubic-bezier(0.2, 0, 0, 1); }
@@ -1433,11 +1435,13 @@
 .SbPins { max-width: 92%; }
 .SbEmojiPicker { max-width: 100%; }
 .SbSearch { max-width: 92%; }
-.SbFriendsTabs { max-width: 100%; flex-shrink: 1; }
+.SbFriendsTabsRow .SbFriendsTabs { width: auto; min-width: 100%; }
+/* Each as wide as its word needs, so none is cut; the row scrolls if they don't fit. */
+.SbFriendsTabsRow .Tab { flex: 1 0 auto; }
 .Settings-full { width: 100%; height: 100%; border-radius: 0px; border-width: 0px; box-shadow: none; }
 .SetNav-full { width: 100%; }
 .LoginPane-compact { padding: 28px 22px 18px 22px; }
-.SbFriendsTabsRow { height: 44px; padding: 8px 12px 4px 12px; flex-shrink: 0; }
+.SbFriendsTabsRow { height: 48px; padding: 8px 12px 4px 12px; flex-shrink: 0; }
 .SetNav-full { padding: 0px 10px; }
 .SetTop-nav { padding-left: 12px; padding-right: 6px; }
 .SetNavItem-big { height: 46px; }
@@ -1500,6 +1504,9 @@
 .Main-over { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
 @keyframes kf-page-in { 0% { opacity: var(--k-hide); transform: var(--k-page-in); } 100% { opacity: 1; transform: translateX(0px); } }
 .enter-page { animation: kf-page-in 260ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+/* Leaves as the bar strips do (SLIDE in gestures.tsx), so the page and its strips stay one. */
+@keyframes kf-page-out { 0% { transform: translateX(0px); } 100% { transform: translateX(100%); } }
+.exit-page { animation: kf-page-out 200ms cubic-bezier(0.2, 0, 0, 1) forwards; }
 /* Revealed as a message slides left to reply. */
 .SwipeReply { position: absolute; top: 0px; bottom: 0px; right: -20px; width: 36px; display: flex; align-items: center; justify-content: center; opacity: 0; }
 /* Phones: a picture full screen (viewer.tsx). */

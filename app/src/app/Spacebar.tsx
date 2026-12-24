@@ -3859,7 +3859,24 @@ function SbShellView({
     gestures && !mainShown && lastHere && (s.view === HOME ? s.dms.some((d) => d.id === lastHere) : s.guilds.find((g) => g.id === s.view)?.channels?.some((c) => c.id === lastHere))
       ? lastHere
       : null;
-  const convoId = s.active ?? standby;
+  // Going back to the list: what was open stays while it slides away, together with the bar strips.
+  // (A channel often goes on as the stand-in; the Friends page and threads have none.)
+  const page = s.active ?? (compact && mainShown ? 'friends' : null);
+  const lastPage = useRef(page);
+  if (page) lastPage.current = page;
+  const [, pageGone] = useState(0);
+  useEffect(() => {
+    if (page || !lastPage.current) return;
+    const t = setTimeout(() => {
+      lastPage.current = null;
+      pageGone((n) => n + 1);
+    }, 240);
+    return () => clearTimeout(t);
+  }, [page]);
+  const leaving = gestures && !page ? lastPage.current : null;
+  /** The page is off to the right (or on its way there), with the list in front. */
+  const aside = !!standby || !!leaving;
+  const convoId = s.active ?? (leaving ? (leaving === 'friends' ? null : leaving) : standby);
   const [membersSwiped, setMembersSwiped] = useState(false);
   useEffect(() => {
     if (showMembers) setMembersSwiped(false);
@@ -3968,11 +3985,11 @@ function SbShellView({
       {compact && !mainShown ? (
         <Toasts notices={s.notices} onDismiss={onDismiss} onUpdate={onUpdate} />
       ) : null}
-      {compact && !mainShown && !standby ? null : (
+      {compact && !mainShown && !aside ? null : (
       <view
-        {...(standby ? { 'main-thread:ref': peekRef } : mainSwipe)}
-        className={`Main ${compact ? `Main-compact Main-over ${slidIn || standby ? '' : mo('enter-page')}` : ''}`}
-        style={compact && gestures ? { transform: `translateX(${standby ? width : 0}px)`, transition: SLIDE } : undefined}
+        {...(aside ? { 'main-thread:ref': peekRef } : mainSwipe)}
+        className={`Main ${compact ? `Main-compact Main-over ${slidIn || aside ? '' : mo('enter-page')}` : ''}`}
+        style={compact && gestures ? { transform: `translateX(${aside ? width : 0}px)`, transition: SLIDE } : undefined}
       >
         {preview ? (
           <view className="PreviewBar">
@@ -4012,7 +4029,7 @@ function SbShellView({
               onCall={s.dms.some((d) => d.id === convoId && !isSelfDm(d, s.me?.id)) ? () => (s.call?.channelId === convoId ? setCallOpen(true) : ctl.join(null, s.dms.find((d) => d.id === convoId)!)) : undefined}
               onNotify={() => (activeGuild && s.active ? setNotifyFor({ guildId: activeGuild.id, channelId: s.active }) : s.active && onToggleCollapsed(`m:${s.active}`))}
             />
-          ) : s.view === HOME ? (
+          ) : s.view === HOME || leaving === 'friends' ? (
             <FriendsPage
               s={s}
               command={command}
@@ -4048,7 +4065,7 @@ function SbShellView({
             )
           ) : null}
         </view>
-        {standby ? null : <Toasts notices={s.notices} onDismiss={onDismiss} onUpdate={onUpdate} />}
+        {aside ? null : <Toasts notices={s.notices} onDismiss={onDismiss} onUpdate={onUpdate} />}
       </view>
       )}
       {inboxP.mounted ? (
