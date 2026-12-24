@@ -966,6 +966,10 @@
 .Opening { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .OpeningRow { display: flex; flex-direction: row; align-items: center; }
 .OpeningText { color: var(--text-2); font-size: 14px; margin-left: 10px; }
+/* Covers the whole app while it goes to another platform or account (`cross` in App.tsx). */
+.Veil { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.enter-veil { animation: kf-fade-in 140ms linear backwards; }
+.exit-veil { animation: kf-fade-out 220ms linear forwards; }
 .enter-late { animation: kf-fade-in 260ms linear 500ms backwards; }
 .LoginPlatforms { display: flex; flex-direction: column; margin: -18px 0px 26px 0px; }
 

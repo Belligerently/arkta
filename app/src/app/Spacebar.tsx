@@ -9,7 +9,7 @@ import { HARMONY_HOST, SIDE_NAME, sideName, sideOf, type SbSide } from './accoun
 import { SIDE_ICON, SideButton, otherSides, type SideLink } from './Sides';
 import { steady } from './steady';
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
-import { Backdrop, Collapse, Scrim, ScrimLayer, heldTitle, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction } from './ui';
+import { Backdrop, Collapse, Scrim, ScrimLayer, heldTitle, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction, veil } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
 import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
@@ -3557,6 +3557,8 @@ function SbShellView({
   onDismiss: (id: number) => void;
   onUpdate: () => void;
 }) {
+  // Coming from another platform the cover fades away instead.
+  const [enters] = useState(() => !veil.up);
   const sideW = Math.round(Math.min(260, Math.max(200, width * 0.2)));
   const viewGuild = s.view === HOME ? undefined : s.guilds.find((g) => g.id === s.view);
   const activeGuild = guildOf(s, s.active);
@@ -4010,7 +4012,7 @@ function SbShellView({
 
   return (
     <ScrimLayer.Provider value="sb">
-    <view className={`Shell ${compact ? 'Shell-phone' : ''} ${mo('enter-shell')}`}>
+    <view className={`Shell ${compact ? 'Shell-phone' : ''} ${enters ? mo('enter-shell') : ''}`}>
       {(() => {
         const list = (
         <>

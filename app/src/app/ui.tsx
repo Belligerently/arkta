@@ -128,6 +128,8 @@ export const usePalette = (): Palette => useContext(ThemeCtx);
  *   slow  340 ms  panels
  */
 export const MOTION = { fast: 140, base: 280, slow: 340 };
+/** `up` while the cover of a change of platform or account hides the screen: what mounts then doesn't fade in as well. */
+export const veil = { up: false };
 /** How long a phone's page takes to slide away (`exit-page`). */
 export const PAGE_OUT = 200;
 

@@ -21,7 +21,7 @@ import { CallBar } from './SbVoice';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
 import { BASE_VARS } from './themebase';
 import { readSkin, skinMode, themePalette, themeVars } from './themes';
-import { Backdrop, BarSheets, Btn, Dock, MOTION, PAGE_OUT, PALETTE, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch, closeLastBack, useBacks } from './ui';
+import { Backdrop, BarSheets, Btn, Dock, MOTION, PAGE_OUT, PALETTE, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch, closeLastBack, useBacks, veil } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -39,6 +39,9 @@ let sessionCreds: Creds | null = null;
 // password for a token, which the backend holds; the UI never sees it).
 let sbCreds: SbCreds | null = null;
 let previewMode = '';
+// The cover of a change of platform: `enter-veil` and `exit-veil`, and a little for them to start.
+const COVER_IN = 190;
+const COVER_OUT = 280;
 
 function send(cmd: Command) {
   // The design preview never talks to the backend.
@@ -495,6 +498,22 @@ export function App() {
     sbDispatch({ t: 'signout' });
   }, []);
 
+  // Going to another platform or account: the screen fades to a plain cover, the change happens under
+  // it, and it clears once the new screen (its pictures included) is there. Swapped in the open, the
+  // old screen vanished, the bars changed colour and the new one was built in view.
+  const [cover, setCover] = useState<{ to: 'app' | 'login'; name: string; state: 'in' | 'hold' | 'out' } | null>(null);
+  const crossing = useRef(false);
+  const cross = useCallback((to: 'app' | 'login', name: string, run: () => void) => {
+    if (crossing.current) return;
+    crossing.current = true;
+    setCover({ to, name, state: 'in' });
+    setTimeout(() => {
+      veil.up = true;
+      run();
+      setCover({ to, name, state: 'hold' });
+    }, COVER_IN);
+  }, []);
+
   const sbUse = useCallback((a: Pick<SavedSbAccount, 'instance' | 'login'>) => {
     setSbMenu(false);
     setSettingsOpen(null);
@@ -503,6 +522,9 @@ export function App() {
     setBoot(true);
     sbSignIn({ instance: a.instance, login: a.login, password: '', remember: true, useSaved: true });
   }, []);
+
+  const sbUseCovered = useCallback((a: Pick<SavedSbAccount, 'instance' | 'login'>) => cross('app', sideName(a.instance), () => sbUse(a)), []);
+  const sbAddCovered = useCallback(() => cross('login', '', sbAdd), []);
 
   const sbSignOut = useCallback(() => {
     // Ends the session on the instance and removes the saved token; the
@@ -654,9 +676,27 @@ export function App() {
     dispatch({ t: 'visible', on: xmppShowing });
   }, [xmppShowing]);
   const sbShowing = platform !== 'xmpp' && sbSide === platform;
+  // A saved sign-in is on its way: neither the app nor the sign-in page yet.
+  const opening = boot && platform !== 'xmpp' && sb.busy && !sb.signedIn && !sb.loginError;
+  const covered = cover?.state === 'hold';
+  useEffect(() => {
+    if (!covered || opening) return;
+    // What the last session kept arrives in one go, pictures last: they get a moment to be drawn.
+    const t = setTimeout(
+      () => {
+        veil.up = false;
+        crossing.current = false;
+        setCover((c) => c && { ...c, state: 'out' });
+        setTimeout(() => setCover((c) => (c?.state === 'out' ? null : c)), COVER_OUT);
+      },
+      sbShowing ? 180 : 60
+    );
+    return () => clearTimeout(t);
+  }, [covered, opening]);
   useEffect(() => {
     sbDispatch({ t: 'visible', on: sbShowing });
   }, [sbShowing]);
+  const onLogin = platform !== 'xmpp' ? !sbShowing && !opening : !s.signedIn;
   // The page an attempt to sign in was made from: its progress and errors show only there.
   const loginFrom = useRef<Platform | null>(null);
   const setPlatform = (p: Platform) => {
@@ -667,18 +707,21 @@ export function App() {
       updateSettings({ ...settingsRef.current, platform: p });
     };
     const at = sb.signedIn ? sb.instance : sb.busy ? sbCreds?.instance : null;
-    if (p === 'xmpp' || (at && sideOf(at) === p)) return show();
+    const there = p === 'xmpp' ? s.signedIn : !!at && sideOf(at) === p;
     // Another connection: sign in with the account used last there, if it can without a password.
-    const acct = accountsOn(sbSavedRef.current, p).find((a) => a.remember);
-    if (!acct) return show();
+    const acct = p === 'xmpp' || there ? undefined : accountsOn(sbSavedRef.current, p).find((a) => a.remember);
+    // From one sign-in form to another only the form changes.
+    if (!acct && !there && onLogin) return show();
+    if (!acct) return cross(there ? 'app' : 'login', SIDE_NAME[p], show);
     const go = () => {
       show();
       loginFrom.current = p;
       if (previewMode) sbDispatch({ t: 'replace', state: previewSbState(p) });
       else sbUse(acct);
     };
-    if (sb.call) setConfirm({ title: `Switch to ${SIDE_NAME[p]}?`, body: `You're in a call on ${sideName(sb.instance)}. Switching ends it.`, action: 'Switch', safe: true, run: go });
-    else go();
+    const start = () => cross('app', SIDE_NAME[p], go);
+    if (sb.call) setConfirm({ title: `Switch to ${SIDE_NAME[p]}?`, body: `You're in a call on ${sideName(sb.instance)}. Switching ends it.`, action: 'Switch', safe: true, run: start });
+    else start();
   };
   // Signed in from the page of the other side (Harmony's address typed as a Spacebar instance): go where the account is.
   useEffect(() => {
@@ -1109,7 +1152,6 @@ export function App() {
   // Phones: status and navigation bars match the screen behind them (the
   // canvas in a chat, the chrome on the lists).
   const inChat = compact && (platform !== 'xmpp' ? sbShowing && sbInChat : s.signedIn && !!s.active);
-  const onLogin = platform !== 'xmpp' ? !sbShowing : !s.signedIn;
   const barColor = inChat || onLogin ? palette.canvas : palette.ring;
   useEffect(() => {
     // Not before the settings are here: until then the window keeps the colour the host picked from them.
@@ -1212,13 +1254,13 @@ export function App() {
                 if (sbCreds) sbCreds = { ...sbCreds, remember: false };
               },
               onSignOut: () => askSbOut(),
-              onUse: sbUse,
+              onUse: sbUseCovered,
               onRemove: (a) => {
                 const acct = sbSavedRef.current;
                 send({ type: 'sb_forget_token', instance: a.instance, login: a.login });
                 if (acct) setSbSaved(patchAccount(acct, a, { remember: false }));
               },
-              onAdd: sbAdd,
+              onAdd: sbAddCovered,
             }
           : null
       }
@@ -1264,11 +1306,13 @@ export function App() {
       />
     ) : null;
 
+  const shellEnters = useMemo(() => !veil.up, [xmppShowing]);
+
   let body;
   if (!loaded) {
     // Nothing to show for a moment: the settings are being read.
     body = <view style={{ flex: 1 }} />;
-  } else if (boot && platform !== 'xmpp' && sb.busy && !sb.signedIn && !sb.loginError) {
+  } else if (opening) {
     // Usually over before the words fade in: what is kept of the account shows at once.
     body = (
       <view className="Opening">
@@ -1352,7 +1396,7 @@ export function App() {
       mfa: here && sb.mfa,
       saved: adding ? null : mine[0] ?? null,
       accounts: mine.filter((a) => a.remember),
-      onUse: sbUse,
+      onUse: sbUseCovered,
       ready: sbReady as Platform[],
       onSubmit: (c: SbCreds) => {
         // The other side's account was still connected: this one takes its place.
@@ -1451,7 +1495,7 @@ export function App() {
       ((kind === 'dm' && !isPm(active)) || (room?.status === 'joined' && !!room.info?.archived));
 
     body = (
-      <view className={`Shell ${compact ? 'Shell-phone' : ''} ${mo('enter-shell')}`}>
+      <view className={`Shell ${compact ? 'Shell-phone' : ''} ${shellEnters ? mo('enter-shell') : ''}`}>
         {/* Phones keep the list under the chat, so sliding the chat away shows it. */}
         {((list: JSX.Element) => (compact ? <view {...listSwipe} className="PhoneList">{list}</view> : list))(
         <Sidebar
@@ -1761,6 +1805,16 @@ export function App() {
         </>
       )}
       {IS_MOBILE ? strip(insets.bottom, bottomFill) : null}
+      {cover ? (
+        <view className={`Veil ${mo(cover.state === 'out' ? 'exit-veil' : 'enter-veil')}`} style={{ backgroundColor: cover.to === 'login' ? palette.canvas : palette.ring }} catchtap={() => {}}>
+          {cover.state === 'hold' && opening ? (
+            <view className={`OpeningRow ${mo('enter-late')}`}>
+              <Spinner size={16} />
+              <text className="OpeningText">Opening {cover.name}…</text>
+            </view>
+          ) : null}
+        </view>
+      ) : null}
       <IncomingCall ring={calls.ring} top={IS_MOBILE ? insets.top : 0} onAnswer={calls.answer} onDecline={calls.decline} />
     </view>
   );

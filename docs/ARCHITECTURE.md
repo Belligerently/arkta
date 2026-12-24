@@ -298,6 +298,7 @@ Audit fixes (2026-12-17):
 
 - `platform` in the settings is `xmpp`, `spacebar` or `harmony`. Harmony uses all of the Spacebar code; `accounts.ts` says which side an instance is on (`sideOf`: melodychat.org and below is Harmony), what to call it (`sideName`), and which saved accounts belong to each side (`accountsOn`). Text the user sees must use `sideName`, not "Spacebar".
 - The backend keeps one Spacebar-type connection. Going to the other side (`setPlatform` in `App.tsx`) signs in there with the account used last, from its saved token; without one, the sign-in page of that side shows and the current connection stays until you sign in. Only the connected side brings notifications.
+- Every change of platform or account goes through `cross` in `App.tsx`: the screen fades to a plain cover (`.Veil`), the change happens under it, and it clears once the new screen has been drawn. What mounts under the cover skips its own entrance (`veil.up`).
 - `Sides.tsx` draws the buttons to the other platforms (server rail, XMPP sidebar) and names their icons.
 
 ### Calls (0.5.3)
