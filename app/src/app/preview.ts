@@ -253,6 +253,13 @@ function withFeatureFixtures(s: State, which: string, f: { now: number; me: stri
   if (which.includes('xreact')) {
     theoMsgs = theoMsgs.map((m, i) => (i === 4 ? { ...m, reactions: { [f.theo]: ['👍'], [f.me]: ['👍', '🎉'] } } : i === 2 ? { ...m, reactions: { [f.theo]: ['❤️'] } } : m));
   }
+  if (which.includes('xmd')) {
+    // Formatting, as other XMPP apps write it (*bold*) and as Discord does (**bold**).
+    extra.push(
+      { key: 'p-md-in', sender: f.theo, own: false, ts: f.now - 5 * MIN, status: 'received', id: 'p-md-in', body: '# Release\n*bold*, **bold**, _italic_, ~struck~, `code` and ||a secret||\n> quoted line\n- one\n- two\n```rust\nfn main() {\n    // greet\n    println!("hi {}", 42);\n}\n```' },
+      { key: 'p-md-own', sender: f.me, own: true, ts: f.now - 4 * MIN, status: 'sent', id: 'p-md-own', body: '## Mine\nSee [the notes](https://docs.example/x) or https://lynxjs.org\n> quoted\n1. first\n-# small print', edited: true }
+    );
+  }
   if (which.includes('xretract')) {
     theoMsgs = theoMsgs.map((m, i) => (i === 1 ? { ...m, retracted: true, body: '' } : m));
   }

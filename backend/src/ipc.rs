@@ -50,6 +50,20 @@ pub enum Command {
     GetContacts,
     /// Health check: the backend answers with `pong`.
     Ping,
+    /// The open source libraries in this build (the licences page).
+    GetLicenses,
+    GetLicenseText {
+        id: usize,
+    },
+    /// The plugins on this device (Settings). Answered by `plugins`.
+    GetPlugins,
+    /// From the host, never the UI: a plugin file someone chose.
+    PluginAdd {
+        path: String,
+    },
+    PluginRemove {
+        id: String,
+    },
     /// From the host, never the UI: the app came back to the foreground or the
     /// network changed, so connections that went quiet may be dead. Spacebar checks
     /// its gateway at once instead of waiting for the next heartbeat.
@@ -216,6 +230,9 @@ pub enum Command {
     SbMedia {
         key: String,
         url: String,
+        /// Tried when `url` gives nothing (the site's own copy, or the instance's).
+        #[serde(default)]
+        alt: Option<String>,
     },
     /// Send a friend request to `username#discriminator`.
     SbFriendRequest {
@@ -768,6 +785,15 @@ pub enum Command {
         key: String,
         path: String,
     },
+    /// Servers anyone may find on the instance, a page at a time. Answered by `sb_discover`.
+    SbDiscover {
+        #[serde(default)]
+        offset: u32,
+    },
+    /// Join one of them, without an invite.
+    SbJoinGuild {
+        guild_id: String,
+    },
     /// Search the instance's GIF service, or list popular ones (empty query). Answered by `sb_gifs`.
     SbGifs {
         query: String,
@@ -1123,6 +1149,21 @@ pub struct SbNotifyChan {
     pub level: u8,
 }
 
+/// A server in the instance's public list.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbPublicGuild {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub members: u64,
+    pub online: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Anyone can join. Some instances also list servers that still need an invite.
+    pub open: bool,
+}
+
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct SbGif {
     pub id: String,
@@ -1307,6 +1348,9 @@ pub struct SbEmbed {
     pub media: bool,
     /// Image or thumbnail URL (https), the instance's proxy copy when there is one.
     pub image: Option<String>,
+    /// Where else the picture is, when `image` can't be loaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_alt: Option<String>,
     /// Its size, when the instance gives it (for the shape of the preview).
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -1319,6 +1363,8 @@ pub struct SbEmbed {
     /// A small picture beside the text (a link preview's thumbnail), when `image` isn't used for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumb: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb_alt: Option<String>,
     /// It's a video: the picture is its still, and tapping opens `url`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub video: bool,
@@ -1328,6 +1374,16 @@ pub struct SbEmbed {
 pub struct SbEmbedField {
     pub name: String,
     pub value: String,
+}
+
+/// A sticker on a message. Its picture is asked for as `st:<id>`.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbSticker {
+    pub id: String,
+    pub name: String,
+    /// It is drawn from an animation file (Lottie), which Arkta can't show.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub drawn: bool,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -1447,8 +1503,7 @@ pub struct SbMessage {
     /// Message type: 0 default, 19 reply, 7 member join, 6 pin, …
     pub kind: u8,
     pub embeds: Vec<SbEmbed>,
-    /// Sticker names.
-    pub stickers: Vec<String>,
+    pub stickers: Vec<SbSticker>,
     pub reply: Option<SbReply>,
     /// Content came from a forwarded message.
     pub forwarded: bool,
@@ -1518,6 +1573,22 @@ pub enum Event {
     },
     Pong {
         version: &'static str,
+    },
+    Licenses {
+        groups: Vec<crate::notices::Group>,
+    },
+    Plugins {
+        plugins: Vec<crate::plugins::Plugin>,
+        /// The one just added.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        added: Option<String>,
+        /// Why a file wasn't added, or a plugin not removed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    LicenseText {
+        id: usize,
+        text: String,
     },
     /// One step of signing in (DNS, TCP, TLS, SASL), for the sign-in log.
     /// Never contains credentials.
@@ -1837,6 +1908,14 @@ pub enum Event {
     SbEmojis {
         guild_id: String,
         emojis: Vec<SbEmoji>,
+    },
+    SbDiscover {
+        offset: u32,
+        guilds: Vec<SbPublicGuild>,
+        /// There may be another page after this one.
+        more: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     SbGifs {
         query: String,

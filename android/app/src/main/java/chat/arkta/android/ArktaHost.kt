@@ -45,6 +45,10 @@ class ArktaHost(private val app: Context) {
             "send_message",
             "get_contacts",
             "ping",
+            "get_licenses",
+            "get_plugins",
+            "plugin_remove",
+            "get_license_text",
             "join_room",
             "leave_room",
             "send_room_message",
@@ -94,6 +98,8 @@ class ArktaHost(private val app: Context) {
             "sb_react",
             "sb_typing",
             "sb_media",
+            "sb_discover",
+            "sb_join_guild",
             "sb_friend_request",
             "sb_set_relationship",
             "sb_remove_relationship",
@@ -175,6 +181,8 @@ class ArktaHost(private val app: Context) {
         private val CONTROL = Regex("[\\u0000-\\u001f]")
         private val PICTURES = setOf("png", "jpg", "jpeg", "gif", "webp")
         private const val SB_FILE_LIMIT = 25L * 1024 * 1024
+        // plugins.rs MAX_FILE.
+        private const val PLUGIN_LIMIT = 64L * 1024
         private const val XMPP_FILE_LIMIT = 100L * 1024 * 1024
         // The backend's own avatar limit (avatar.rs MAX_FILE_BYTES).
         private const val AVATAR_LIMIT = 10L * 1024 * 1024
@@ -555,6 +563,8 @@ class ArktaHost(private val app: Context) {
                     pick(Pick(Pick.Kind.XMPP_FILE, args, reply))
                 }
             }
+            // Add a plugin: the user picks its file; the backend reads and checks it.
+            "app:pickPlugin" -> pick(Pick(Pick.Kind.PLUGIN, args, reply))
             // Mobile only.
             "app:backState" -> {
                 canGoBack = args.opt("canGoBack") == true
@@ -721,7 +731,7 @@ class ArktaHost(private val app: Context) {
     // ---- file pickers -----------------------------------------------------------
 
     class Pick(val kind: Kind, val args: JSONObject, val callback: (JavaOnlyMap) -> Unit) {
-        enum class Kind { AVATAR, SB_FILES, SB_PICTURE, XMPP_FILE }
+        enum class Kind { AVATAR, SB_FILES, SB_PICTURE, XMPP_FILE, PLUGIN }
 
         val mimeTypes: Array<String>
             get() = if (kind == Kind.AVATAR || kind == Kind.SB_PICTURE) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp") else arrayOf("*/*")
@@ -817,7 +827,10 @@ class ArktaHost(private val app: Context) {
             Pick.Kind.AVATAR -> AVATAR_LIMIT
             Pick.Kind.SB_FILES, Pick.Kind.SB_PICTURE -> SB_FILE_LIMIT
             Pick.Kind.XMPP_FILE -> XMPP_FILE_LIMIT
+            Pick.Kind.PLUGIN -> PLUGIN_LIMIT
         }
+        // This copy too, once it is old, even if Arkta stays open for days.
+        main.postDelayed({ io.execute { files.cleanOld() } }, OutgoingFiles.KEEP_MS + 60_000)
         val copied = when (val r = files.copyIn(uri, limit)) {
             is OutgoingFiles.Result.TooBig -> {
                 p.callback(Json.reply(false, "tooBig" to true))
@@ -849,6 +862,7 @@ class ArktaHost(private val app: Context) {
                     cmd.put("name", if (name.length >= 2) name else "emoji")
                 }
             }
+            Pick.Kind.PLUGIN -> cmd.put("type", "plugin_add").put("path", copied.file.absolutePath)
             Pick.Kind.XMPP_FILE -> {
                 cmd.put("type", "send_file")
                     .put("to", str("to"))

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::ipc::{
     SbAttachment, SbChannel, SbEmbed, SbEmoji, SbEmbedField, SbGuild, SbListEntry, SbListGroup, SbMember, SbMessage, SbOverwrite, SbPoll,
-    SbBadge, SbBanEntry, SbGif, SbInviteEntry, SbNotify, SbNotifyChan, SbPollAnswer, SbReaction, SbRelationship, SbReply, SbRole, SbSession, SbThreadRef, SbUser,
+    SbBadge, SbBanEntry, SbGif, SbInviteEntry, SbNotify, SbNotifyChan, SbPollAnswer, SbPublicGuild, SbReaction, SbRelationship, SbReply, SbRole, SbSession, SbThreadRef, SbUser,
 };
 
 /// Spacebar snowflakes use Discord's epoch.
@@ -42,6 +42,19 @@ pub struct Origin {
     pub base: Url,
     /// `host` or `host:port`; names the instance in the UI and the Keychain.
     pub key: String,
+}
+
+impl Origin {
+    /// The same address with `api.` in front, for a name that could have one.
+    fn api_host(&self) -> Option<Origin> {
+        let d = self.base.host_str()?;
+        if d.starts_with("api.") || d.starts_with('[') || !d.contains('.') || d.parse::<IpAddr>().is_ok() || is_loopback_host(d) {
+            return None;
+        }
+        let mut base = self.base.clone();
+        base.set_host(Some(&format!("api.{d}"))).ok()?;
+        Some(Origin { base, key: format!("api.{}", self.key) })
+    }
 }
 
 pub fn is_loopback_host(host: &str) -> bool {
@@ -461,7 +474,22 @@ async fn read_capped(mut resp: reqwest::Response, host: &str) -> Result<Vec<u8>,
 }
 
 /// Find the API, CDN and gateway for an instance address.
+///
+/// Some instances only publish it on their API's host (Harmony: `api.harmony.melodychat.org`, while
+/// `harmony.melodychat.org` isn't a web address at all), so that is tried when the plain one has nothing.
 pub async fn discover(http: &Client, origin: &Origin) -> Result<Endpoints, SbError> {
+    let first = match discover_at(http, origin).await {
+        Ok(ep) => return Ok(ep),
+        Err(e) => e,
+    };
+    let nothing_there = first.code == "sb_instance" || first.message.starts_with("Could not find ");
+    match origin.api_host().filter(|_| nothing_there) {
+        Some(api) => discover_at(http, &api).await.map_err(|_| first),
+        None => Err(first),
+    }
+}
+
+async fn discover_at(http: &Client, origin: &Origin) -> Result<Endpoints, SbError> {
     let host = origin.key.as_str();
     let join = |p: &str| origin.base.join(p).expect("static path");
     if let Some(v) = get_doc(http, join(".well-known/spacebar/client"), host).await? {
@@ -635,24 +663,17 @@ impl Rest {
         is_snowflake(id).then(|| self.ep.cdn.join(&format!("emojis/{id}")).ok().map(String::from)).flatten()
     }
 
+    /// Where a sticker's picture is.
+    pub fn sticker_url(&self, id: &str) -> Option<String> {
+        is_snowflake(id).then(|| self.ep.cdn.join(&format!("stickers/{id}")).ok().map(String::from)).flatten()
+    }
+
     pub async fn media(&self, url: &str, cap: usize) -> Option<Vec<u8>> {
         if !self.media_allowed(url) {
             return None;
         }
         let client = if self.media_trusted(url) { self.media.as_ref()? } else { self.media_open.as_ref()? };
-        let resp = client.get(url).send().await.ok()?;
-        if !resp.status().is_success() || resp.content_length().is_some_and(|n| n as usize > cap) {
-            return None;
-        }
-        let mut resp = resp;
-        let mut out = Vec::new();
-        while let Some(chunk) = resp.chunk().await.ok()? {
-            if out.len() + chunk.len() > cap {
-                return None;
-            }
-            out.extend_from_slice(&chunk);
-        }
-        Some(out)
+        picture_body(client.get(url).send().await.map_err(|_| "no answer"), cap).await.ok()
     }
 
     pub async fn delete(&self, path: &str) -> Result<Value, SbError> {
@@ -698,11 +719,11 @@ impl Rest {
 
     /// Fetch an avatar, guild icon or banner from the CDN.
     /// `kind`: "avatars" | "icons" | "banners" | "channel-icons".
-    pub async fn image(&self, kind: &str, id: &str, hash: &str) -> Option<Vec<u8>> {
+    pub async fn image(&self, kind: &str, id: &str, hash: &str) -> Result<Vec<u8>, &'static str> {
         // Badge pictures have no owner: their address is the hash alone.
         let badge = kind == "badge-icons";
         if !(badge || is_snowflake(id)) || !is_hash(hash) {
-            return None;
+            return Err("bad address");
         }
         let (size, cap) = if kind == "banners" {
             (600, crate::avatar::MAX_BANNER_BYTES)
@@ -710,21 +731,46 @@ impl Rest {
             (128, crate::avatar::MAX_SB_IMAGE_BYTES)
         };
         let path = if badge { format!("{kind}/{hash}") } else { format!("{kind}/{id}/{hash}.png?size={size}") };
-        let url = self.ep.cdn.join(&path).ok()?;
-        let resp = self.http.get(url).send().await.ok()?;
-        if !resp.status().is_success() || resp.content_length().is_some_and(|n| n as usize > cap) {
-            return None;
-        }
-        let mut resp = resp;
-        let mut out = Vec::new();
-        while let Some(chunk) = resp.chunk().await.ok()? {
-            if out.len() + chunk.len() > cap {
-                return None;
-            }
-            out.extend_from_slice(&chunk);
-        }
-        Some(out)
+        let url = self.ep.cdn.join(&path).map_err(|_| "bad address")?;
+        picture_body(self.http.get(url).send().await.map_err(|_| "no answer"), cap).await
     }
+}
+
+/// A picture's bytes, up to `cap`. A GIF that is longer, or that stops arriving part-way, is
+/// cut off instead of refused: its first frame is at the front, and that is enough to show it.
+async fn picture_body(resp: Result<reqwest::Response, &'static str>, cap: usize) -> Result<Vec<u8>, &'static str> {
+    let mut resp = resp?;
+    if !resp.status().is_success() {
+        return Err(if resp.status().is_server_error() || resp.status().as_u16() == 429 { "server trouble" } else { "not there" });
+    }
+    let long = resp.content_length().is_some_and(|n| n as usize > cap);
+    let gif = |b: &[u8]| b.starts_with(b"GIF8");
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                let room = cap - out.len();
+                let over = chunk.len() > room;
+                out.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                if (over || long) && out.len() >= 4 && !gif(&out) {
+                    return Err("too large");
+                }
+                if over {
+                    return Ok(out);
+                }
+            }
+            Ok(None) => return Ok(out),
+            Err(_) if gif(&out) && out.len() > 64 * 1024 => return Ok(out),
+            Err(_) => return Err("cut short"),
+        }
+    }
+}
+
+/// An address at one of the GIF services Spacebar's picker uses.
+fn is_gif_service(url: &str) -> bool {
+    Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).is_some_and(|h| {
+        GIF_HOSTS.iter().any(|g| h.strip_suffix(g).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
+    })
 }
 
 pub fn login_result(status: StatusCode, v: &Value, host: &str) -> Result<LoginResult, SbError> {
@@ -1157,6 +1203,26 @@ pub fn notify_list(v: Option<&Value>) -> Vec<SbNotify> {
 }
 
 /// The instance's GIF search answer (a list, or `{gifs: [...]}`).
+/// The instance's public servers, with their icons' hashes.
+pub fn public_guilds(v: &Value) -> Vec<(SbPublicGuild, Option<String>)> {
+    let num = |g: &Value, k: &str| g.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let one = |g: &Value| {
+        Some((
+            SbPublicGuild {
+                id: s(g, "id").filter(|i| is_snowflake(i))?,
+                name: clip(s(g, "name")?.trim(), 100),
+                description: s(g, "description").map(|d| clip(d.trim(), 300)).filter(|d| !d.is_empty()),
+                members: num(g, "approximate_member_count"),
+                online: num(g, "approximate_presence_count"),
+                category: g.get("primary_category").and_then(|c| s(c, "name")).map(|n| clip(&n, 40)),
+                open: g.get("features").and_then(Value::as_array).is_some_and(|f| f.iter().any(|x| x == "DISCOVERABLE")),
+            },
+            s(g, "icon"),
+        ))
+    };
+    v.get("guilds").and_then(Value::as_array).map(|a| a.iter().take(100).filter_map(one).collect()).unwrap_or_default()
+}
+
 pub fn gifs_from(v: &Value) -> Vec<SbGif> {
     let list = v.as_array().or_else(|| v.get("gifs").and_then(Value::as_array));
     let dim = |g: &Value, k: &str| g.get(k).and_then(Value::as_u64).unwrap_or(0).clamp(1, 4096) as u32;
@@ -1281,7 +1347,18 @@ pub fn message_from(v: &Value, me: Option<&str>) -> Option<SbMessage> {
     let stickers = ["sticker_items", "stickers"]
         .iter()
         .find_map(|k| v.get(*k).and_then(Value::as_array))
-        .map(|a| a.iter().filter_map(|x| s(x, "name")).take(3).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    Some(crate::ipc::SbSticker {
+                        id: s(x, "id").filter(|i| is_snowflake(i))?,
+                        name: clip(&s(x, "name")?, 100),
+                        drawn: x.get("format_type").and_then(Value::as_u64) == Some(3),
+                    })
+                })
+                .take(3)
+                .collect()
+        })
         .unwrap_or_default();
     let kind = v.get("type").and_then(Value::as_u64).unwrap_or(0).min(255) as u8;
     let reply = if v.get("message_reference").is_some_and(|r| r.get("message_id").is_some()) && !forwarded {
@@ -1467,7 +1544,16 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
             let text = |k: &str| e.get(k).and_then(Value::as_str).filter(|t| !t.trim().is_empty());
             let sub = |k: &str, f: &str| e.get(k).and_then(|x| x.get(f)).and_then(Value::as_str).filter(|t| !t.trim().is_empty());
             let pic = |k: &str| e.get(k).filter(|m| m.is_object());
-            let pic_url = |m: &Value| s(m, "proxy_url").and_then(|u| safe_url(&u)).or_else(|| s(m, "url").and_then(|u| safe_url(&u)));
+            // The instance's own copy first, the site's as a spare. GIF services the other way
+            // round: a resized copy may have lost its movement.
+            let pic_urls = |m: &Value| {
+                let (copy, own) = (s(m, "proxy_url").and_then(|u| safe_url(&u)), s(m, "url").and_then(|u| safe_url(&u)));
+                let (first, spare) = if own.as_deref().is_some_and(is_gif_service) { (own, copy) } else { (copy, own) };
+                match first {
+                    Some(f) => (Some(f.clone()), spare.filter(|x| *x != f)),
+                    None => (spare, None),
+                }
+            };
             let dim = |m: &Value, k: &str| m.get(k).and_then(Value::as_u64).map(|n| n.min(10_000) as u32).filter(|n| *n > 0);
             let kind = text("type").filter(|t| t.len() <= 16 && t.bytes().all(|b| b.is_ascii_lowercase())).map(str::to_string);
             let video = kind.as_deref() == Some("video") || pic("video").is_some() && kind.as_deref() != Some("gifv");
@@ -1477,7 +1563,9 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
             // preview with no text; beside the text otherwise (an article's).
             let thumb_big = matches!(kind.as_deref(), Some("image" | "gifv" | "video")) || video || title.is_none() && description.is_none();
             let big = pic("image").or_else(|| pic("thumbnail").filter(|_| thumb_big));
-            let thumb = if big.is_none() || pic("image").is_some() && !thumb_big { pic("thumbnail").filter(|_| !thumb_big).and_then(pic_url) } else { None };
+            let thumb = if big.is_none() || pic("image").is_some() && !thumb_big { pic("thumbnail").filter(|_| !thumb_big) } else { None };
+            let (thumb, thumb_alt) = thumb.map_or((None, None), pic_urls);
+            let (image, image_alt) = big.map_or((None, None), pic_urls);
             let embed = SbEmbed {
                 color: e.get("color").and_then(Value::as_u64).map(|c| c.min(0xFF_FFFF) as u32),
                 author: sub("author", "name").map(|t| clip(t, 256)),
@@ -1501,11 +1589,13 @@ fn embeds_from(v: &Value) -> Vec<SbEmbed> {
                     .unwrap_or_default(),
                 footer: sub("footer", "text").map(|t| clip(t, 2048)),
                 media: ["image", "video", "thumbnail"].iter().any(|k| e.get(*k).is_some_and(Value::is_object)),
-                image: big.and_then(pic_url),
+                image,
+                image_alt,
                 width: big.and_then(|m| dim(m, "width")),
                 height: big.and_then(|m| dim(m, "height")),
                 provider: sub("provider", "name").map(|t| clip(t, 256)),
                 thumb,
+                thumb_alt,
                 video,
                 kind,
             };
@@ -1581,6 +1671,26 @@ mod tests {
 
 
     use super::*;
+
+    #[test]
+    fn the_api_host_of_an_instance() {
+        let api = |s: &str| parse_instance(s).unwrap().api_host().map(|o| (o.base.to_string(), o.key));
+        assert_eq!(api("harmony.melodychat.org"), Some(("https://api.harmony.melodychat.org/".into(), "api.harmony.melodychat.org".into())));
+        assert_eq!(api("chat.example:8443"), Some(("https://api.chat.example:8443/".into(), "api.chat.example:8443".into())));
+        for s in ["api.chat.example", "localhost:3001", "127.0.0.1:3001", "192.168.1.4", "[::1]:80"] {
+            assert_eq!(api(s), None, "{s}");
+        }
+    }
+
+    /// Asks the real Harmony where its API is. Signs in to nothing.
+    #[tokio::test]
+    #[ignore = "uses the network"]
+    async fn finds_harmony() {
+        let ep = discover(&http_client().unwrap(), &parse_instance("harmony.melodychat.org").unwrap()).await.unwrap();
+        assert_eq!((ep.api.as_str(), ep.gateway.host_str()), ("https://api.harmony.melodychat.org/api/v9/", Some("gateway.harmony.melodychat.org")));
+        let e = discover(&http_client().unwrap(), &parse_instance("example.com").unwrap()).await.unwrap_err();
+        assert!(e.message.starts_with("example.com"), "{}", e.message);
+    }
 
     #[test]
     fn notification_settings_from_ready_and_rest() {
@@ -1801,6 +1911,11 @@ mod tests {
             "embeds": [{"title": "T", "thumbnail": {"url": "https://other.example/t.png", "proxy_url": "https://cdn.example/proxy/t.png"}}]
         });
         let m = message_from(&v, Some("1")).unwrap();
+        // The instance's copy first, except at GIF services (a copy may have stopped moving).
+        assert_eq!((m.embeds[0].thumb.as_deref(), m.embeds[0].thumb_alt.as_deref()), (Some("https://cdn.example/proxy/t.png"), Some("https://other.example/t.png")));
+        let g = json!([{"type": "image", "url": "https://klipy.com/gifs/a", "thumbnail": {"url": "https://static.klipy.com/a.gif", "proxy_url": "https://cdn.example/proxy/a.gif"}}]);
+        let e = &embeds_from(&json!({ "embeds": g }))[0];
+        assert_eq!((e.image.as_deref(), e.image_alt.as_deref()), (Some("https://static.klipy.com/a.gif"), Some("https://cdn.example/proxy/a.gif")));
         assert_eq!(m.author.discriminator, None, "0000 means no discriminator");
         assert_eq!(m.reactions.len(), 2);
         assert!(m.reactions[0].me && m.reactions[0].count == 2);
@@ -2000,7 +2115,7 @@ mod tests {
             "sticker_items": [{"id": "6", "name": "wave"}], "mentions": [{"id": "4", "username": "ana"}]}), None).unwrap();
         let r = m.reply.unwrap();
         assert_eq!((r.author.unwrap().username.as_str(), r.content.as_str(), m.kind), ("ana", "coffee?", 19));
-        assert_eq!((m.stickers.clone(), m.mentions[0].id.as_str()), (vec!["wave".to_string()], "4"));
+        assert_eq!((m.stickers[0].name.as_str(), m.stickers[0].id.as_str(), m.mentions[0].id.as_str()), ("wave", "6", "4"));
         let m = message_from(&json!({"id": "4", "channel_id": "5", "author": author, "content": "",
             "poll": {"question": {"text": "Lunch?"}, "answers": [{"poll_media": {"text": "Pizza"}}, {"poll_media": {"text": "Soup"}}]}}), None).unwrap();
         assert_eq!(m.poll.unwrap().answers.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Pizza", "Soup"]);

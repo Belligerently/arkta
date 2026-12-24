@@ -174,7 +174,9 @@ pub fn media_to_data_uri(bytes: &[u8]) -> Result<String, String> {
     // GIFs are passed on as they are so they keep moving (re-encoding keeps one
     // frame). Only once the first frame decoded, and only modest ones: Lynx keeps
     // the frames in memory. Bigger GIFs fall through to a still picture.
-    if bytes.starts_with(b"GIF8") && bytes.len() <= GIF_PASS_BYTES && w <= GIF_PASS_SIDE && h <= GIF_PASS_SIDE {
+    // One that arrived cut short (no end mark) is only safe as a still picture.
+    let whole = bytes[bytes.len().saturating_sub(16)..].contains(&0x3B);
+    if bytes.starts_with(b"GIF8") && whole && bytes.len() <= GIF_PASS_BYTES && w <= GIF_PASS_SIDE && h <= GIF_PASS_SIDE {
         return Ok(format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
     }
     let scale = (480.0 / w as f64).min(360.0 / h as f64).min(1.0);
@@ -361,6 +363,11 @@ mod tests {
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(&uri[22..]).unwrap(), small, "passed on unchanged");
         // Wider than 1024: a still picture.
         assert!(!media_to_data_uri(&gif(1100, 40, 2)).unwrap().starts_with("data:image/gif"));
+        // Cut off part-way: its first frame still shows, as a picture and as an icon.
+        let long = gif(160, 100, 40);
+        let cut = &long[..long.len() / 3];
+        assert!(media_to_data_uri(cut).unwrap().starts_with("data:image/jpeg"));
+        assert!(incoming_to_data_uri_up_to(cut, MAX_SB_IMAGE_BYTES).unwrap().starts_with("data:image/"));
         // Bytes that only claim to be a GIF are refused.
         assert!(media_to_data_uri(b"GIF89a not really").is_err());
     }

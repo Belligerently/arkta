@@ -4,6 +4,7 @@
 // UI state model. Pure reducer: every backend event and user action goes
 // through `reduce`, which keeps the view logic testable.
 
+import { mdPlain } from './markdown';
 import {
   bare,
   type AddressInfo,
@@ -99,7 +100,7 @@ export function toggleReaction(m: Msg, me: string, emoji: string): string[] {
 export function msgText(m: Pick<Msg, 'body' | 'attachment' | 'retracted'>): string {
   if (m.retracted) return 'Message deleted';
   if (m.attachment && (!m.body.trim() || m.body.trim() === m.attachment.url)) return `📎 ${m.attachment.name ?? 'File'}`;
-  return m.body;
+  return mdPlain(m.body, true);
 }
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp)$/i;

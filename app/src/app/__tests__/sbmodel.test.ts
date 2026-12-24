@@ -784,6 +784,7 @@ describe('channels without a read state', () => {
       { ...g.channels![2], last_message_id: recent },
       { id: '20', guild_id: '7', kind: 0, name: 'empty', position: 6, recipients: [], overwrites: [] },
       { id: '21', guild_id: '7', kind: 11, name: 'a thread', position: 0, parent_id: '10', recipients: [], overwrites: [], last_message_id: recent },
+      { id: '22', guild_id: '7', kind: 11, name: 'put away', position: 0, parent_id: '10', recipients: [], overwrites: [], last_message_id: recent, archived: true },
     ],
   };
   const start = (guilds: SbGuild[], read_states: { channel_id: string; last_read?: string | null; mentions: number }[] = [], members = [mine]) =>
@@ -792,11 +793,18 @@ describe('channels without a read state', () => {
   it('are unread when something was written since you joined', () => {
     const s = start([club]);
     expect(s.chans['10']?.unread).toBe(1);
-    // Older than your joining, empty, or a thread you never opened: nothing.
-    for (const id of ['11', '20', '21']) expect(s.chans[id]?.unread ?? 0).toBe(0);
+    // A thread too, though you never opened it.
+    expect(s.chans['21']?.unread).toBe(1);
+    // Older than your joining, empty, or an archived thread: nothing.
+    for (const id of ['11', '20', '22']) expect(s.chans[id]?.unread ?? 0).toBe(0);
     // The server shows its dot, without the channel you can't see.
-    expect(unreadIn(s, '7')).toBe(1);
+    expect(unreadIn(s, '7')).toBe(2);
     expect(mentionsIn(s, '7')).toBe(0);
+  });
+
+  it('stay unread when another device read only part of the way', () => {
+    const s = ev(start([club]), { type: 'sb_ack', channel_id: '10', message_id: old });
+    expect(s.chans['10']).toMatchObject({ unread: 1, lastRead: old });
   });
 
   it('stay quiet when it is not known when you joined', () => {
@@ -804,7 +812,8 @@ describe('channels without a read state', () => {
   });
 
   it('are read once acknowledged, also after a reconnect', () => {
-    let s = ev(start([club]), { type: 'sb_ack', channel_id: '10', message_id: recent });
+    let s = start([club]);
+    for (const id of ['10', '21']) s = ev(s, { type: 'sb_ack', channel_id: id, message_id: recent });
     expect(unreadIn(s, '7')).toBe(0);
     s = ev(s, { type: 'sb_ready', user: me, guilds: [club], dms: [], members: [mine], read_states: [] });
     expect(unreadIn(s, '7')).toBe(0);
@@ -815,10 +824,10 @@ describe('channels without a read state', () => {
     let s = start([{ ...g, channels: null }], rs);
     expect(unreadIn(s, '7')).toBe(0);
     s = ev(s, { type: 'sb_guild', guild: club });
-    expect(unreadIn(s, '7')).toBe(2);
+    expect(unreadIn(s, '7')).toBe(3);
     expect(mentionsIn(s, '7')).toBe(2);
     // The same list again after reading them brings nothing back.
-    for (const id of ['10', '11']) s = ev(s, { type: 'sb_ack', channel_id: id, message_id: recent });
+    for (const id of ['10', '11', '21']) s = ev(s, { type: 'sb_ack', channel_id: id, message_id: recent });
     s = ev(s, { type: 'sb_guild', guild: club });
     expect(unreadIn(s, '7')).toBe(0);
   });

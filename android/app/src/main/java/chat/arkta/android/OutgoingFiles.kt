@@ -26,9 +26,13 @@ class OutgoingFiles(private val context: Context) {
     private val dir get() = File(context.cacheDir, "outgoing")
     private val random = SecureRandom()
 
+    companion object {
+        const val KEEP_MS = 60 * 60 * 1000L
+    }
+
     /** Removes copies older than an hour (the backend has long finished with them). */
     fun cleanOld() {
-        val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
+        val cutoff = System.currentTimeMillis() - KEEP_MS
         dir.listFiles()?.forEach { f ->
             if (f.lastModified() < cutoff) f.deleteRecursively()
         }

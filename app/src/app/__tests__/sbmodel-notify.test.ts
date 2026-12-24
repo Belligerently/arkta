@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from '@rstest/core';
 import { sbNotice } from '../notifications';
-import { applyEmoji, findPerson, HOME, inboxUnread, isMuted, mentionsIn, muteLabel, muteOn, notifies, notifyLevel, parseDay, pingsMe, readableParts, sbInitial, sbReduce, unreadIn, unreadRows, type SbState } from '../sbmodel';
+import { findPublic, sbPlace, applyEmoji, findPerson, HOME, inboxUnread, isMuted, mentionsIn, muteLabel, muteOn, notifies, notifyLevel, parseDay, pingsMe, readableParts, sbInitial, sbReduce, unreadIn, unreadRows, type SbState } from '../sbmodel';
 import type { SbChannel, SbMessage, SbNotify } from '../xmpp';
 
 const me = { id: '1', username: 'me' };
@@ -155,5 +155,41 @@ describe('answers', () => {
     const s = sbReduce(state(), { t: 'event', ev: { type: 'error', code: 'sb_profile_edit', message: 'Wrong password.' } });
     expect(s.failed.sb_profile_edit).toEqual({ n: 1, message: 'Wrong password.' });
     expect(s.notices).toHaveLength(0);
+  });
+});
+
+describe('Links into the instance', () => {
+  const s = { me: null, dms: [{ id: '50', kind: 1, recipients: [{ id: '2', username: 'ana' }] }], guilds: [{ id: '7', name: 'Club', channels: [{ id: '10', kind: 0, name: 'general', recipients: [] }] }] } as any;
+  it('channels and messages you can see, nothing else', () => {
+    expect(sbPlace(s, 'https://spacebar.chat/channels/7/10/99')).toEqual({ guild: '7', channel: '10', message: '99', label: '#general' });
+    expect(sbPlace(s, 'https://spacebar.chat/channels/@me/50')).toEqual({ guild: null, channel: '50', message: null, label: 'ana' });
+    expect(sbPlace(s, 'https://spacebar.chat/channels/7/11')).toBeNull();
+    expect(sbPlace(s, 'https://spacebar.chat/x/channels/7/10')).toBeNull();
+  });
+  it('slash commands and server places read as Discord shows them', () => {
+    expect(readableParts('use </play song:12> in <id:customize>', s).map((p) => [p.text, p.kind])).toEqual([['use ', undefined], ['/play song', 'command'], [' in ', undefined], ['Channels & Roles', 'place']]);
+  });
+});
+
+
+describe('Public servers', () => {
+  const g = (id: string, name: string, description?: string) => ({ id, name, description, members: 1, online: 0, open: true });
+  const ev = (s: any, offset: number, guilds: any[], more: boolean, error?: string) => sbReduce(s, { t: 'event', ev: { type: 'sb_discover', offset, guilds, more, error } as any });
+  it('pages add up without repeats, and a failed page can be asked for again', () => {
+    let s = sbReduce(sbInitial, { t: 'discover' });
+    expect(s.discover).toEqual({ guilds: null, more: false, loading: true });
+    s = ev(s, 0, [g('1', 'A')], true);
+    s = sbReduce(s, { t: 'discover', more: true });
+    expect(s.discover?.guilds?.length).toBe(1);
+    const failed = ev(s, 1, [], false, 'no');
+    expect(failed.discover).toMatchObject({ more: true, loading: false, error: 'no' });
+    s = ev(s, 1, [g('1', 'A'), g('2', 'B')], false);
+    expect(s.discover?.guilds?.map((x) => x.id)).toEqual(['1', '2']);
+    expect(sbReduce(s, { t: 'discover', close: true }).discover).toBeNull();
+    // An answer after the window closed changes nothing.
+    expect(ev(sbInitial, 0, [g('1', 'A')], false)).toBe(sbInitial);
+  });
+  it('search looks at names, descriptions and categories', () => {
+    expect(findPublic([g('1', 'Garden'), g('2', 'Trains', 'night garden')], 'GARD').map((x) => x.id)).toEqual(['1', '2']);
   });
 });

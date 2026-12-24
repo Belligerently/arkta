@@ -7,7 +7,7 @@
 
 import { steady } from './steady';
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
-import { Backdrop, Scrim, ScrimLayer, heldTitle, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction } from './ui';
+import { Backdrop, Collapse, Scrim, ScrimLayer, heldTitle, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
 import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
@@ -32,6 +32,7 @@ import {
   type SbListEntry,
   type SbRelationship,
   type SbRole,
+  type SbSticker,
   type SbUser,
   type Show,
 } from './xmpp';
@@ -93,6 +94,7 @@ import {
   typingLine,
   typingNames,
   mentionsIn,
+  myStatus,
   imageOnly,
   linkShownAsImage,
   unreadIn,
@@ -101,11 +103,13 @@ import {
   type SbAction,
   type SbMsg,
   type SbState,
-  EMOJI_GROUPS,
   SEARCH_PAGE,
   emojiOnly,
   overwriteName,
   applyEmoji,
+  emojiHints,
+  sbPlace,
+  type EmojiHint,
   findPerson,
   isMuted,
   isSpoiler,
@@ -117,7 +121,7 @@ import {
   type SearchFilters,
 } from './sbmodel';
 import { ChannelSheet, ConfirmSheet, JoinSheet, NameSheet, RoleEditor, RolePicker, SheetFrame } from './SbSheets';
-import { BansTab, DevicesSheet, EmojiTab, FileTray, GifPicker, GuildPictures, InviteOptions, InvitesTab, NoteBox, NotifySheet, PollSheet, ProfileEditor, ReactorsSheet, TimeoutSheet, slowLabel, type Draft } from './SbExtras';
+import { Pick, BansTab, DevicesSheet, EmojiTab, FileTray, GifPicker, GuildPictures, InviteOptions, InvitesTab, NoteBox, NotifySheet, PollSheet, ProfileEditor, ReactorsSheet, TimeoutSheet, slowLabel, type Draft } from './SbExtras';
 import { FriendsPage } from './SbFriends';
 import { ArrangeSheet, FolderTile, folderColor, folderId, folderName, saveServers, type ArrangePage } from './SbServers';
 import { atRest, backAtRest, markAtRest, boxAtRest, useRailDrag, type RailDrag } from './raildrag';
@@ -127,7 +131,9 @@ import { StatusSheet, atLabel } from './SbStatus';
 import { CallBar, VoiceChannel, VoiceSheet, voiceCtl, type AudioChoice, type VoiceCtl } from './SbVoice';
 import { CallBtn } from './calls';
 import { InboxPanel } from './SbInbox';
-import { inlinePlain, mayHaveMarkdown, parseMd, type Block, type Inline } from './markdown';
+import { Markdown, MdLine, linkHost, mdInline, type MdCtx } from './Md';
+import { EmojiHints } from './EmojiHints';
+import { emojiGroups, emojiQuery, findEmoji, withEmoji, type StdEmoji } from './emoji';
 
 const STATE_LABEL: Record<ConnState, string> = {
   disconnected: 'Offline',
@@ -294,10 +300,11 @@ function RailFolderView({ s, folder, open, index, at, drag, landed, onToggle, on
 }
 
 const Rail = steady(RailView);
-function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, openFolders, onFolder, onHold, lit }: { /** What is held down, as `s:<server>` or `f:<folder>`. */ lit: string | null; s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; xmppUnread: number; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void; /** Dragged into a new order. */ onArrange: (next: RailEntry[]) => void; held: MainThreadRef<boolean> }) {
+function RailView({ s, onArrange, held, onView, onSwitch, onAdd, onDiscover, xmppUnread, openFolders, onFolder, onHold, lit }: { /** What is held down, as `s:<server>` or `f:<folder>`. */ lit: string | null; s: SbState; onView: (id: string) => void; onSwitch: () => void; onAdd: () => void; onDiscover: () => void; xmppUnread: number; /** Open folders, as `f:<id>` (kept on this device). */ openFolders: string[]; onFolder: (key: string) => void; /** Held down: a server, or a folder. */ onHold: (at: ArrangePage) => void; /** Dragged into a new order. */ onArrange: (next: RailEntry[]) => void; held: MainThreadRef<boolean> }) {
   const p = usePalette();
   const sw = useHover();
   const add = useHover();
+  const find = useHover();
   const entries = railEntries(s.guilds, s.settings?.folders);
   const rows = railRows(entries, (id) => openFolders.includes(`f:${id}`));
   // Kept: one that lost its mark would come in again at the next drop.
@@ -379,6 +386,12 @@ function RailView({ s, onArrange, held, onView, onSwitch, onAdd, xmppUnread, ope
             <Icon name="plus" color={add.hover ? p.onAccent : p.ok} size={20} stroke={2.2} />
           </view>
         </view>
+        <view className="RailSlot">
+          <view className="RailPip" />
+          <view {...find.bind} className={`RailBtn RailAdd ${find.hover ? 'RailAdd-on' : ''} ${find.pressed ? 'Pressed-icon' : ''}`} bindtap={onDiscover} accessibility-element accessibility-label="Discover servers">
+            <Icon name="compass" color={find.hover ? p.onAccent : p.ok} size={20} />
+          </view>
+        </view>
       </scroll-view>
       <view className="RailSep" />
       <view {...sw.bind} className={`RailSwitch ${sw.hover ? 'RailSwitch-hover' : ''} ${sw.pressed ? 'Pressed-icon' : ''}`} bindtap={onSwitch}>
@@ -409,7 +422,10 @@ function ChanRowView({
   muted,
   onMenu,
   held,
+  still,
 }: {
+  /** It unfolds with its list: no entrance of its own. */
+  still?: boolean;
   /** Held down: its menu is open. */
   held?: boolean;
   /** Muted: dimmed, with no unread mark (mentions still show). */
@@ -442,8 +458,8 @@ function ChanRowView({
   return (
     <view
       {...bind}
-      className={`Row SbChan ${thread ? 'SbChan-thread' : ''} ${held ? 'Row-held' : active ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''} ${mo('enter-row')}`}
-      style={{ animationDelay: `${Math.min(index, 12) * 18}ms`, ...(muted && !active ? { opacity: 0.55 } : {}) }}
+      className={`Row SbChan ${thread ? 'SbChan-thread' : ''} ${held ? 'Row-held' : active ? 'Row-active' : hover ? 'Row-hover' : ''} ${pressed ? 'Pressed-row' : ''} ${still ? '' : mo('enter-row')}`}
+      style={{ ...(still ? {} : { animationDelay: `${Math.min(index, 12) * 18}ms` }), ...(muted && !active ? { opacity: 0.55 } : {}) }}
       bindtap={onTap}
       bindlongpress={onMenu}
     >
@@ -581,7 +597,9 @@ function ChannelPaneView({
       ? all.map((g) => ({ ...g, channels: g.channels.filter((c) => !quiet(c.id) || lit === c.id || !!s.chans[c.id]?.mentions) })).filter((g) => g.channels.length)
       : all;
   const shutSet = useMemo(() => new Set(collapsed), [collapsed]);
-  const dot = s.conn === 'online' ? p.ok : s.conn === 'disconnected' ? p.text3 : p.away;
+  // Your own status; without a connection, how that is going (the text beside it says so).
+  const mine = myStatus(s);
+  const dot = s.conn === 'online' ? (mine === 'online' ? p.ok : mine === 'idle' ? p.away : mine === 'dnd' ? p.dnd : p.text3) : s.conn === 'disconnected' ? p.text3 : p.away;
   const bell = useHover();
   const pings = totalMentions(s);
   // Channel icons: fetched when their server is opened (the backend skips ones it has).
@@ -651,54 +669,70 @@ function ChannelPaneView({
                     </view>
                   ) : null}
                   {g.channels.map((c) => {
-                        if (c.kind === VOICE)
-                          return <VoiceChannel key={c.id} s={s} guild={guild} channel={c} shut={shut} onJoin={() => ctl.join(guild, c)} onOpen={onCall} onPerson={onPerson} onMenu={() => onChanMenu(c)} held={heldChan === c.id} onSettings={manage ? () => onChannelSettings(c) : undefined} />;
-                        const all = threadsOf(guild, c.id);
-                        // Hidden threads (the open thread always stays visible). A shut category hides them all.
-                        const shutT = shut || shutSet.has(`t:${c.id}`);
-                        const shown = shutT ? all.filter((t) => t.id === lit) : all;
-                        // Hidden threads still count toward the parent's bold name and badge.
-                        const hiddenUnread = shutT ? all.reduce((n, t) => n + (unreadHere(t.id) ? s.chans[t.id].unread : 0), 0) : 0;
-                        const hiddenPings = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.mentions ?? 0), 0) : 0;
-                        // A shut category still shows the open channel and channels with something unread.
-                        if (shut && lit !== c.id && !shown.length && !((quiet(c.id) ? s.chans[c.id]?.mentions : s.chans[c.id]?.unread) ?? 0) && !hiddenUnread && !hiddenPings) return null;
-                        return (
-                        <view key={c.id} className="SbChanGroup">
-                          <ChanRow
-                            label={c.name ?? 'channel'}
-                            icon={c.kind === 5 ? 'info' : 'hash'}
-                            img={c.icon ? s.images[`ci:${c.id}`] : null}
-                            active={lit === c.id}
-                            unread={(s.chans[c.id]?.unread ?? 0) + hiddenUnread}
-                            badge={(s.chans[c.id]?.mentions ?? 0) + hiddenPings}
-                            index={i++}
-                            onTap={() => onOpen(c.id)}
-                            muted={quiet(c.id)}
-                            onMenu={() => onChanMenu(c)}
-                            held={heldChan === c.id}
-                            onSettings={manage ? () => onChannelSettings(c) : undefined}
-                            threads={all.length && !shut ? { count: all.length, open: !shutT, onToggle: () => onToggleCollapsed(`t:${c.id}`) } : undefined}
-                          />
-                          {shown.map((t) => (
+                    if (c.kind === VOICE) {
+                      const inIt = s.call?.channelId === c.id;
+                      return (
+                        <Collapse key={c.id} open={!shut || inIt}>
+                          {() => <VoiceChannel s={s} guild={guild} channel={c} shut={false} onJoin={() => ctl.join(guild, c)} onOpen={onCall} onPerson={onPerson} onMenu={() => onChanMenu(c)} held={heldChan === c.id} onSettings={manage ? () => onChannelSettings(c) : undefined} />}
+                        </Collapse>
+                      );
+                    }
+                    const all = threadsOf(guild, c.id);
+                    // Hidden threads (the open thread always stays visible). A shut category hides them all.
+                    const shutT = shut || shutSet.has(`t:${c.id}`);
+                    // Hidden threads still count toward the parent's bold name and badge.
+                    const hiddenUnread = shutT ? all.reduce((n, t) => n + (unreadHere(t.id) ? s.chans[t.id].unread : 0), 0) : 0;
+                    const hiddenPings = shutT ? all.reduce((n, t) => n + (t.id === s.active ? 0 : s.chans[t.id]?.mentions ?? 0), 0) : 0;
+                    // A shut category still shows the open channel and channels with something unread.
+                    const stays = !shut || lit === c.id || all.some((t) => t.id === lit) || !!((quiet(c.id) ? s.chans[c.id]?.mentions : s.chans[c.id]?.unread) ?? 0) || !!hiddenUnread || !!hiddenPings;
+                    const at = i;
+                    i += stays ? 1 + (shutT ? all.filter((t) => t.id === lit).length : all.length) : 0;
+                    return (
+                      <view key={c.id} className="SbChanGroup">
+                        <Collapse open={stays}>
+                          {(still) => (
                             <ChanRow
-                              key={t.id}
-                              label={t.name ?? 'thread'}
-                              icon="thread"
-                              img={t.icon ? s.images[`ci:${t.id}`] : null}
-                              thread
-                              active={lit === t.id}
-                              unread={s.chans[t.id]?.unread ?? 0}
-                              badge={s.chans[t.id]?.mentions ?? 0}
-                              index={i++}
-                              onTap={() => onOpen(t.id)}
-                              muted={quiet(t.id)}
-                              onMenu={() => onChanMenu(t)}
-                              held={heldChan === t.id}
+                              still={still}
+                              label={c.name ?? 'channel'}
+                              icon={c.kind === 5 ? 'info' : 'hash'}
+                              img={c.icon ? s.images[`ci:${c.id}`] : null}
+                              active={lit === c.id}
+                              unread={(s.chans[c.id]?.unread ?? 0) + hiddenUnread}
+                              badge={(s.chans[c.id]?.mentions ?? 0) + hiddenPings}
+                              index={at}
+                              onTap={() => onOpen(c.id)}
+                              muted={quiet(c.id)}
+                              onMenu={() => onChanMenu(c)}
+                              held={heldChan === c.id}
+                              onSettings={manage ? () => onChannelSettings(c) : undefined}
+                              threads={all.length && !shut ? { count: all.length, open: !shutT, onToggle: () => onToggleCollapsed(`t:${c.id}`) } : undefined}
                             />
-                          ))}
-                        </view>
-                        );
-                      })}
+                          )}
+                        </Collapse>
+                        {all.map((t, n) => (
+                          <Collapse key={t.id} open={!shutT || t.id === lit}>
+                            {(still) => (
+                              <ChanRow
+                                still={still}
+                                label={t.name ?? 'thread'}
+                                icon="thread"
+                                img={t.icon ? s.images[`ci:${t.id}`] : null}
+                                thread
+                                active={lit === t.id}
+                                unread={s.chans[t.id]?.unread ?? 0}
+                                badge={s.chans[t.id]?.mentions ?? 0}
+                                index={at + 1 + n}
+                                onTap={() => onOpen(t.id)}
+                                muted={quiet(t.id)}
+                                onMenu={() => onChanMenu(t)}
+                                held={heldChan === t.id}
+                              />
+                            )}
+                          </Collapse>
+                        ))}
+                      </view>
+                    );
+                  })}
                 </view>
               );
             })
@@ -813,6 +847,8 @@ interface MsgCtx {
   rich: (t: string, s: SbState, size?: string) => any;
   /** Open a link; `masked` when its text hides where it goes, which is asked first. */
   onLink: (url: string, masked: boolean) => void;
+  /** A link to a channel or message you can see here: its name, and how to go there. */
+  place: MdCtx['place'];
   /** Whether a message mentions you (its group is highlighted). */
   ping: (m: SbMsg, s: SbState) => boolean;
   onReply: (m: SbMsg) => void;
@@ -832,7 +868,7 @@ interface MsgCtx {
   /** A message that failed to send: send it again, or remove it. */
   onRetry: (m: SbMsg) => void;
   onDiscard: (m: SbMsg) => void;
-  media: (key: string, url: string) => void;
+  media: (key: string, url: string, alt?: string) => void;
   /** Open the full emoji picker for this message. */
   onMoreEmoji: (m: SbMsg) => void;
   /** Show who reacted. */
@@ -875,7 +911,7 @@ function InlineEmoji({ s, media, id, name }: { s: SbState; media: (key: string, 
 }
 
 /** Every emoji to react with or write: this server's own, then your other servers' (writing only), then common ones by group. */
-function EmojiPicker({ s, guild, media, onPick: pick, onClose, others, plain }: { s: SbState; /** No servers' own emoji. */ plain?: boolean; guild?: SbGuild; media: (key: string, url: string) => void; onPick: (emoji: string, id: string | null) => void; onClose: () => void; others?: boolean }) {
+function EmojiPicker({ preview, s, guild, media, onPick: pick, onClose, others, plain }: { preview?: string; s: SbState; /** No servers' own emoji. */ plain?: boolean; guild?: SbGuild; media: (key: string, url: string) => void; onPick: (emoji: string, id: string | null) => void; onClose: () => void; others?: boolean }) {
   const p = usePalette();
   const onPick = (name: string, id: string | null) => {
     used(name, id);
@@ -884,13 +920,16 @@ function EmojiPicker({ s, guild, media, onPick: pick, onClose, others, plain }: 
   const elsewhere = others ? s.guilds.filter((g) => g.id !== guild?.id).flatMap((g) => g.emojis ?? []) : [];
   const [start] = useState(() => recent.filter((e) => !plain || !e.id));
   const own = guild?.emojis ?? [];
-  const tabs = [...(start.length ? ['Recent'] : []), ...(own.length ? ['Server'] : []), ...(elsewhere.length ? ['Other servers'] : []), ...EMOJI_GROUPS.map((g) => g.label)];
+  const tabs = [...(start.length ? ['Recent'] : []), ...(own.length ? ['Server'] : []), ...(elsewhere.length ? ['Other servers'] : []), ...emojiGroups().map((g) => g.label)];
   const [tab, setTab] = useState(tabs[0]);
   const custom = tab === 'Other servers' ? elsewhere : own;
   const isCustom = tab === 'Server' || tab === 'Other servers';
   // A server can have hundreds: show them a page at a time so they aren't all fetched at once.
   const [shown, setShown] = useState(96);
-  const group = EMOJI_GROUPS.find((g) => g.label === tab);
+  const group = emojiGroups().find((g) => g.label === tab);
+  // Looking one up by name shows matches from everywhere instead of a tab.
+  const [query, setQuery] = useState(preview?.includes('sbfind') ? 'cat' : '');
+  const found = useMemo(() => (query ? (plain ? findEmoji(query, 60).map((e) => ({ name: e.names[0], emoji: e.emoji }) as EmojiHint) : emojiHints(query, others ? s.guilds : guild ? [guild] : [], guild?.id, 60)) : []), [query]);
   // The new tab comes in from its side.
   const moved = useRef(0);
   const pickTab = (next: typeof tab) => {
@@ -913,9 +952,24 @@ function EmojiPicker({ s, guild, media, onPick: pick, onClose, others, plain }: 
         </scroll-view>
         <IconBtn icon="x" title="Close" size={26} onTap={onClose} />
       </view>
-      <scroll-view key={tab} className={`SbEmojiGrid ${moved.current ? mo(moved.current > 0 ? 'enter-tab-right' : 'enter-tab-left') : ''}`} scroll-orientation="vertical">
+      <view className="SbEmojiFind">
+        <Field id="sb-emoji-q" icon="search" placeholder="Search emoji" defaultValue={query} onInput={(v) => setQuery(v.trim().toLowerCase().replace(/^:|:$/g, '').replace(/\s+/g, '_'))} />
+      </view>
+      <scroll-view
+        key={query ? 'find' : tab}
+        className={`SbEmojiGrid ${!query && moved.current ? mo(moved.current > 0 ? 'enter-tab-right' : 'enter-tab-left') : ''}`}
+        scroll-orientation="vertical"
+        lower-threshold={300}
+        bindscrolltolower={() => (query ? 0 : isCustom ? custom.length : group?.list.length ?? 0) > shown && setShown(shown + 96)}
+      >
         <view className="SbEmojiWrap">
-          {tab === 'Recent'
+          {query
+            ? found.map((h) => (
+                <view key={h.id ?? h.emoji} className="SbEmojiCell" accessibility-element accessibility-label={`:${h.name}:`} bindtap={() => onPick(h.emoji ?? h.name, h.id ?? null)}>
+                  {h.emoji ? <text className="SbEmojiCellText">{h.emoji}</text> : <EmojiImg s={s} media={media} id={h.id!} name={h.name} size={26} />}
+                </view>
+              ))
+            : tab === 'Recent'
             ? start.map((e) => (
                 <view key={`${e.name}${e.id}`} className="SbEmojiCell" bindtap={() => onPick(e.name, e.id)}>
                   {e.id ? <EmojiImg s={s} media={media} id={e.id} name={e.name} size={26} /> : <text className="SbEmojiCellText">{e.name}</text>}
@@ -927,19 +981,15 @@ function EmojiPicker({ s, guild, media, onPick: pick, onClose, others, plain }: 
                   <EmojiImg s={s} media={media} id={e.id} name={e.name} size={26} />
                 </view>
               ))
-            : (group?.list ?? []).map((e) => (
-                <view key={e} className="SbEmojiCell" bindtap={() => onPick(e, null)}>
-                  <text className="SbEmojiCellText">{e}</text>
+            : (group?.list ?? []).slice(0, shown).map((e: StdEmoji) => (
+                <view key={e.emoji} className="SbEmojiCell" accessibility-element accessibility-label={`:${e.names[0]}:`} bindtap={() => onPick(e.emoji, null)}>
+                  <text className="SbEmojiCellText">{e.emoji}</text>
                 </view>
               ))}
         </view>
-        {isCustom && custom.length > shown ? (
-          <view className="SbEmojiMore">
-            <Btn label={`Show ${Math.min(96, custom.length - shown)} more`} kind="plain" onTap={() => setShown(shown + 96)} />
-          </view>
-        ) : null}
+        {query && !found.length ? <text className="SbEmojiNone">{`No emoji called “${query}”.`}</text> : null}
       </scroll-view>
-      {isCustom ? (
+      {isCustom && !query ? (
         <view className="SbEmojiFoot">
           <Icon name="info" color={p.text3} size={11} />
           <text className="SbEmojiFootText">{custom.length} custom emoji in {tab === 'Server' ? guild?.name ?? 'this server' : 'your other servers'}</text>
@@ -958,6 +1008,7 @@ function MediaImage({
   h,
   name,
   open,
+  alt,
   play,
   spoiler,
 }: {
@@ -970,6 +1021,8 @@ function MediaImage({
   h?: number | null;
   name?: string;
   open?: string | null;
+  /** Where else the picture is, if `url` gives nothing. */
+  alt?: string;
   /** A video's still: a play button on top, and a tap opens `open`. */
   play?: boolean;
 }) {
@@ -979,8 +1032,10 @@ function MediaImage({
   // Also asks again if the image was dropped to save memory while this stayed on screen.
   const missing = data === undefined;
   useEffect(() => {
-    if (missing) ctx.media(k, url);
+    if (missing) ctx.media(k, url, alt);
   }, [k, missing]);
+  // It couldn't be loaded: a line with the link, not an empty box of the picture's size.
+  if (data === '' && shown) return <NoPicture name={name} open={open ?? url} video={play} />;
   // Fit within 360×260, keeping the shape when the size is known.
   const ratio = w && h ? w / h : 16 / 10;
   // On a phone, no wider than the message column (the avatar takes about 80px).
@@ -1006,11 +1061,6 @@ function MediaImage({
         </view>
       ) : data ? (
         <image src={data} mode="aspectFill" className={`SbMediaImg ${mo('enter-fade')}`} />
-      ) : data === '' ? (
-        <view className="SbMediaNote">
-          <Icon name="alert" color={p.text3} size={14} />
-          <text className="SbMediaNoteText">{name ? `${name}: no preview` : 'No preview'}</text>
-        </view>
       ) : (
         <view className="SbMediaNote">
           <Spinner size={12} />
@@ -1025,14 +1075,51 @@ function MediaImage({
   );
 }
 
+function NoPicture({ name, open, video }: { name?: string; open?: string | null; video?: boolean }) {
+  const p = usePalette();
+  const { hover, bind } = useHover();
+  return (
+    <view {...bind} className={`SbNoPic ${hover && open ? 'SbNoPic-hover' : ''}`} bindtap={open ? () => openUrl(open) : undefined} accessibility-element accessibility-label={`${video ? 'Video' : 'Picture'} that didn't load${name ? `, ${name}` : ''}`}>
+      <Icon name="alert" color={p.text3} size={13} />
+      <text className="SbNoPicText L1" text-maxline="1">
+        {`${video ? 'Video' : 'Picture'} didn't load${name ? ` · ${name}` : ''}`}
+      </text>
+      {open ? <Icon name="external" color={hover ? p.text : p.text3} size={12} /> : null}
+    </view>
+  );
+}
+
+/** A sticker: its picture, or its name when there is none to show. */
+function Sticker({ st, ctx }: { st: SbSticker; ctx: MsgCtx }) {
+  const p = usePalette();
+  const k = `st:${st.id}`;
+  const data = ctx.s.images[k];
+  const ask = data === undefined && !st.drawn;
+  useEffect(() => {
+    if (ask) ctx.media(k, `sticker:${st.id}`);
+  }, [k, ask]);
+  if (st.drawn || data === '')
+    return (
+      <view className="SbSticker">
+        <Icon name="sparkle" color={p.text2} size={12} />
+        <text className="SbStickerText">Sticker: {st.name}</text>
+      </view>
+    );
+  return (
+    <view className="SbStickerPic" accessibility-element accessibility-label={`Sticker: ${st.name}`}>
+      {data ? <image src={data} mode="aspectFit" className={`SbStickerImg ${mo('enter-fade')}`} /> : <Spinner size={12} />}
+    </view>
+  );
+}
+
 function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
   const p = usePalette();
   const host = e.url ? e.url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0] : undefined;
   if (imageOnly(e) && !e.provider) {
-    return <MediaImage ctx={ctx} k={k} url={e.image!} w={e.width} h={e.height} name={host} open={e.url ?? e.image} play={e.video && !!e.url} />;
+    return <MediaImage ctx={ctx} k={k} url={e.image!} alt={e.image_alt} w={e.width} h={e.height} name={host} open={e.url ?? e.image} play={e.video && !!e.url} />;
   }
   const blocked = e.media && !e.image && !e.thumb;
-  const side = e.thumb ? <SideThumb ctx={ctx} k={`${k}:t`} url={e.thumb} open={e.url} /> : null;
+  const side = e.thumb ? <SideThumb ctx={ctx} k={`${k}:t`} url={e.thumb} alt={e.thumb_alt} open={e.url} /> : null;
   return (
     <view className={`SbEmbed ${e.video ? 'SbEmbed-video' : ''}`} style={{ borderLeftColor: e.color ? hex(e.color) : p.text3 }}>
       <view className="SbEmbedRow">
@@ -1049,7 +1136,7 @@ function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
           ) : null}
           {e.title ? (
             <text className={`SbEmbedTitle ${e.url ? 'SbEmbedTitle-link' : ''}`} bindtap={e.url ? () => openUrl(e.url!) : undefined}>
-              {e.url ? ctx.render(e.title, ctx.s) : inlineNodes(mdLine(e.title), ctx)}
+              {e.url ? ctx.render(e.title, ctx.s) : mdInline(e.title, mdCtx(ctx))}
             </text>
           ) : null}
           {e.url && !e.title && !e.description ? (
@@ -1069,7 +1156,7 @@ function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
       </view>
       {e.image ? (
         <view className="SbEmbedMedia">
-          <MediaImage ctx={ctx} k={k} url={e.image} w={e.width} h={e.height} name={host} open={e.url ?? e.image} play={e.video && !!e.url} />
+          <MediaImage ctx={ctx} k={k} url={e.image} alt={e.image_alt} w={e.width} h={e.height} name={host} open={e.url ?? e.image} play={e.video && !!e.url} />
         </view>
       ) : blocked ? (
         <text className="SbEmbedNote">{e.video ? 'Video' : 'Picture'} from another site. Arkta loads these only from {ctx.s.instance} and GIF services; Settings › Privacy & security can allow any site.</text>
@@ -1083,18 +1170,12 @@ function Embed({ e, ctx, k }: { e: SbEmbed; ctx: MsgCtx; k: string }) {
   );
 }
 
-/** One line of markdown (an embed's title): its inline spans. */
-function mdLine(t: string): Inline[] {
-  const b = mayHaveMarkdown(t) ? parseMd(t) : [];
-  return b.length === 1 && b[0].t === 'p' ? b[0].kids : [{ t: 'text', text: t }];
-}
-
 /** A link preview's small picture, beside its text. */
-function SideThumb({ ctx, k, url, open }: { ctx: MsgCtx; k: string; url: string; open?: string | null }) {
+function SideThumb({ ctx, k, url, alt, open }: { ctx: MsgCtx; k: string; url: string; alt?: string; open?: string | null }) {
   const data = ctx.s.images[k];
   const missing = data === undefined;
   useEffect(() => {
-    if (missing) ctx.media(k, url);
+    if (missing) ctx.media(k, url, alt);
   }, [k, missing]);
   if (data === '') return null;
   return (
@@ -1197,121 +1278,11 @@ function richNodes(parts: TextPart[], onUser?: (id: string) => void, emoji?: (id
 }
 
 
-/** A spoiler: hidden until tapped. */
-function Spoiler({ plain, children }: { plain: string; children: any }) {
-  const [open, setOpen] = useState(false);
-  return open ? (
-    <text className="SbSpoiler SbSpoiler-open">{children}</text>
-  ) : (
-    <text className="SbSpoiler" accessibility-label="Spoiler, tap to show" bindtap={() => setOpen(true)}>
-      {plain}
-    </text>
-  );
-}
-
-/** Inline markdown as nested text; plain runs go through `leaf` (mentions, emoji). */
-function inlineNodes(kids: Inline[], ctx: MsgCtx, k = '', size?: string): any[] {
-  return kids.map((n, i) => {
-    const key = `${k}${i}`;
-    if (n.t === 'text') return ctx.rich(n.text, ctx.s, size);
-    if (n.t === 'code')
-      return (
-        <text key={key} className="SbCode" style={MONO}>
-          {n.text}
-        </text>
-      );
-    if (n.t === 'link') {
-      const shown = inlinePlain(n.kids);
-      const masked = shown.trim().replace(/\/$/, '') !== n.url.replace(/\/$/, '');
-      return (
-        <text key={key} className="SbLink" bindtap={() => ctx.onLink(n.url, masked)}>
-          {inlineNodes(n.kids, ctx, `${key}.`, size)}
-        </text>
-      );
-    }
-    if (n.t === 'spoiler')
-      return (
-        <Spoiler key={key} plain={ctx.render(inlinePlain(n.kids), ctx.s)}>
-          {inlineNodes(n.kids, ctx, `${key}.`, size)}
-        </Spoiler>
-      );
-    return (
-      <text key={key} className={`SbMd-${n.t}`}>
-        {inlineNodes(n.kids, ctx, `${key}.`, size)}
-      </text>
-    );
-  });
-}
-
-function CopyCode({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const t = setTimeout(() => setDone(false), 1600);
-    return () => clearTimeout(t);
-  }, [done]);
-  // The host copies at most 2,000 characters.
-  if (text.length > 2000) return null;
-  return (
-    <text className="SbCodeCopy" bindtap={() => copyText(text).then(setDone)} accessibility-label="Copy this code">
-      {done ? 'Copied' : 'Copy'}
-    </text>
-  );
-}
-
-function MdBlocks({ blocks, ctx, cls }: { blocks: Block[]; ctx: MsgCtx; cls: string }) {
-  return (
-    <>
-      {blocks.map((b, i) => {
-        if (b.t === 'p') return <text key={i} className={cls}>{inlineNodes(b.kids, ctx)}</text>;
-        if (b.t === 'h') return <text key={i} className={`${cls} SbH SbH${b.level}`}>{inlineNodes(b.kids, ctx, '', `SbPill-h${b.level}`)}</text>;
-        if (b.t === 'sub') return <text key={i} className={`${cls} SbSub`}>{inlineNodes(b.kids, ctx, '', 'SbPill-sub')}</text>;
-        if (b.t === 'code')
-          return (
-            <view key={i} className="SbCodeBlock">
-              <view className="SbCodeTop">
-                <text className="SbCodeLang" style={MONO}>
-                  {b.lang ?? ''}
-                </text>
-                <CopyCode text={b.text} />
-              </view>
-              <text className="SbCodeBlockText" style={MONO}>
-                {b.text}
-              </text>
-            </view>
-          );
-        if (b.t === 'quote')
-          return (
-            <view key={i} className="SbQuote">
-              <MdBlocks blocks={b.blocks} ctx={ctx} cls={cls} />
-            </view>
-          );
-        return (
-          <view key={i} className="SbList">
-            {b.items.map((x, j) => (
-              <view key={j} className="SbLi" style={{ paddingLeft: `${x.depth * 18}px` }}>
-                <text className={`${cls} SbLiMark`}>{x.mark}</text>
-                <text className={`${cls} SbLiText`}>{inlineNodes(x.kids, ctx)}</text>
-              </view>
-            ))}
-          </view>
-        );
-      })}
-    </>
-  );
-}
+const mdCtx = (ctx: MsgCtx): MdCtx => ({ leaf: (t, size) => ctx.rich(t, ctx.s, size), plain: (t) => ctx.render(t, ctx.s), onLink: ctx.onLink, place: ctx.place });
 
 /** Message (or embed) text with Spacebar's markdown. */
 function Md({ text, ctx, cls }: { text: string; ctx: MsgCtx; cls: string }) {
-  const blocks = useMemo(() => (mayHaveMarkdown(text) ? parseMd(text) : null), [text]);
-  if (!blocks) return <text className={cls}>{ctx.rich(text, ctx.s)}</text>;
-  if (!blocks.length) return null;
-  if (blocks.length === 1 && blocks[0].t === 'p') return <text className={cls}>{inlineNodes(blocks[0].kids, ctx)}</text>;
-  return (
-    <view className="SbMd">
-      <MdBlocks blocks={blocks} ctx={ctx} cls={cls} />
-    </view>
-  );
+  return <Markdown text={text} cls={cls} ctx={mdCtx(ctx)} />;
 }
 
 function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
@@ -1376,10 +1347,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
       ))}
       {m.poll ? <Poll m={m} ctx={ctx} /> : null}
       {stickers.map((st, i) => (
-        <view key={i} className="SbSticker">
-          <Icon name="sparkle" color={p.text2} size={12} />
-          <text className="SbStickerText">Sticker: {st}</text>
-        </view>
+        <Sticker key={i} st={st} ctx={ctx} />
       ))}
       {m.thread ? (
         <view className="SbThreadChip" bindtap={() => ctx.onOpenThread(m.thread!.id, m.thread!.name)}>
@@ -1762,6 +1730,8 @@ function SbConvoView({
   preview,
   onAskDelete,
   onAskLink,
+  onGoTo,
+  onJumpTo,
   onAskThread,
   onBack,
   claim,
@@ -1796,6 +1766,9 @@ function SbConvoView({
   onAskDelete: (channelId: string, m: SbMsg) => void;
   /** A link whose text hides where it goes: ask before opening it. */
   onAskLink: (url: string) => void;
+  /** Open a channel, or a message in one, that a link points to. */
+  onGoTo: (guild: string | null, channel: string) => void;
+  onJumpTo: (guild: string | null, channel: string, message: string) => void;
   onAskThread: (channelId: string, m: SbMsg) => void;
 }) {
   const p = usePalette();
@@ -1813,6 +1786,21 @@ function SbConvoView({
   const render = (t: string, v = s) => readable(t, v, authors);
   const rich = (t: string, v = s, size?: string) => richNodes(readableParts(t, v, authors, guild?.id), onProfile, (eid, name, key) => <InlineEmoji key={key} s={v} media={(k, url) => command({ type: 'sb_media', key: k, url })} id={eid} name={name} />, size);
   const onLink = (url: string, masked: boolean) => (masked ? onAskLink(url) : openUrl(url));
+  // A link to a channel or message on this instance goes there instead of to the browser.
+  const place = (url: string) => {
+    const at = sbPlace(s, url);
+    if (!at) return null;
+    return {
+      label: `${at.label}${at.message ? ' › message' : ''}`,
+      open: () => (at.message ? onJumpTo(at.guild, at.channel, at.message) : onGoTo(at.guild, at.channel)),
+    };
+  };
+  const mdx: MdCtx = { leaf: (t, size) => rich(t, s, size), plain: (t) => render(t), onLink, place };
+  // The channel's topic, whole.
+  const [topic, setTopic] = useState(preview.includes('sbtopic'));
+  const topicP = usePresence(topic && !!info.topic);
+  const topicText = useRef(info.topic);
+  if (info.topic) topicText.current = info.topic;
   const dm = info.kind === 1 || info.kind === 3;
   const thread = isThread(info.kind);
   const title = info.title;
@@ -1892,6 +1880,7 @@ function SbConvoView({
   const ctx: MsgCtx = {
     rich,
     onLink,
+    place,
     ping,
     claim,
     held,
@@ -1948,7 +1937,7 @@ function SbConvoView({
         }
       }
     },
-    media: (key, url) => command({ type: 'sb_media', key, url }),
+    media: (key, url, alt) => command({ type: 'sb_media', key, url, alt }),
     onMoreEmoji: (m) => (setPanel(null), setEmojiFor(m)),
     onReactors: (m, emoji) => {
       if (!m.id) return;
@@ -2038,12 +2027,23 @@ function SbConvoView({
   const picked = useRef<Record<string, string>>({});
   const [mentionQ, setMentionQ] = useState<string | null>(preview.includes('sbmention') ? '' : null);
   const [fill, setFill] = useState<{ key: string; text: string } | null>(null);
+  // The same for emoji, by what follows a ":".
+  const [hintQ, setHintQ] = useState<string | null>(preview.includes('sbhint') ? 'heart' : null);
+  const hints = useMemo(() => (hintQ === null ? [] : emojiHints(hintQ, s.guilds, guild?.id)), [hintQ, s.guilds, guild?.id]);
   const suggestions = useMemo(() => (mentionQ === null ? [] : mentionCandidates(s, id, mentionQ, authors)), [mentionQ, id, s.members, s.lists, authors]);
   const onDraft = (v: string) => {
     draft.current = v;
     const m = /(^|\s)@([^\s@<>]{0,32})$/.exec(v);
     setMentionQ(m ? m[2] : null);
+    setHintQ(m ? null : emojiQuery(v));
     typed(v);
+  };
+  const pickHint = (h: EmojiHint) => {
+    const text = withEmoji(draft.current, h.emoji ?? `:${h.name}:`);
+    used(h.emoji ?? h.name, h.id ?? null);
+    draft.current = text;
+    setHintQ(null);
+    setFill({ key: `h${Date.now()}`, text });
   };
   const pickMention = (u: SbUser) => {
     const text = draft.current.replace(/@([^\s@<>]{0,32})$/, `@${u.username} `);
@@ -2064,6 +2064,8 @@ function SbConvoView({
   useBackClose(!!panel || !!emojiFor, () => (setPanel(null), setEmojiFor(null)));
   const [poll, setPoll] = useState(preview.includes('sbpoll'));
   const pollP = usePresence(poll);
+  useBackClose(poll, () => setPoll(false));
+  useBackClose(topic, () => setTopic(false));
   // They float over the messages, just above the box, so opening one doesn't move the chat.
   const panelNow = emojiFor ? ('react' as const) : panel;
   const panelP = usePresence(!!panelNow, 150);
@@ -2082,6 +2084,7 @@ function SbConvoView({
     const body = applyEmoji(applyMentions(raw, { ...typedMentions(s, id, raw, authors), ...picked.current }), s.guilds, guild?.id);
     picked.current = {};
     setMentionQ(null);
+    setHintQ(null);
     if (editing?.id) {
       if (body && body !== editing.content) command({ type: 'sb_edit', channel_id: id, message_id: editing.id, body });
       if (preview) act({ t: 'event', ev: { type: 'sb_message_edited', channel_id: id, id: editing.id, content: body } });
@@ -2209,9 +2212,15 @@ function SbConvoView({
           <text className="HeaderTitle L1" text-maxline="1">
             {title}
           </text>
-          <text className="HeaderSub L1" text-maxline="1">
-            {dm ? `direct message · ${s.instance}` : thread ? `thread in #${parent?.name ?? 'channel'}` : info.topic || `${guild?.name ?? ''} · ${s.instance}`}
-          </text>
+          {!dm && !thread && info.topic ? (
+            <view bindtap={() => setTopic(true)} accessibility-element accessibility-label="Channel topic">
+              <MdLine text={info.topic} ctx={mdx} cls="HeaderSub SbTopic L1" />
+            </view>
+          ) : (
+            <text className="HeaderSub L1" text-maxline="1">
+              {dm ? `direct message · ${s.instance}` : thread ? `thread in #${parent?.name ?? 'channel'}` : `${guild?.name ?? ''} · ${s.instance}`}
+            </text>
+          )}
         </view>
         {thread && parent ? <IconBtn icon="hash" title={`Back to #${parent.name}`} onTap={() => act({ t: 'open', id: parent.id })} /> : null}
         <view className="Transport" bindtap={onE2eeInfo}>
@@ -2422,6 +2431,8 @@ function SbConvoView({
               <view className={`SbMentions ${mo('enter-fade')}`}>
                 <text className="SbMentionsHead">{mentionQ ? `NO ONE HERE MATCHES @${mentionQ.toUpperCase()}` : 'NO ONE ELSE HERE TO MENTION'}</text>
               </view>
+            ) : hints.length && hintQ ? (
+              <EmojiHints q={hintQ} list={hints} onPick={pickHint} picture={(h) => <EmojiImg s={s} media={ctx.media} id={h.id!} name={h.name} size={20} />} />
             ) : editing ? (
               <ComposerBar icon="pencil" label="Editing your message" detail="Enter saves" onCancel={stopEditing} />
             ) : replyTo ? (
@@ -2434,7 +2445,7 @@ function SbConvoView({
       ) : (
         <view className="SbNoSend">
           <Icon name="shield" color={p.text3} size={14} />
-          <text className="SbNoSendText">You don't have permission to send messages in #{title}.</text>
+          <text className="SbNoSendText">You can't send messages here</text>
         </view>
       )}
       {panelP.mounted ? (
@@ -2465,7 +2476,7 @@ function SbConvoView({
             }}
           />
           ) : shownPanel.current === 'emoji' ? (
-            <EmojiPicker s={s} guild={guild} media={ctx.media} others onClose={() => setPanel(null)} onPick={(name, eid) => write(eid ? `:${name}:` : name)} />
+            <EmojiPicker preview={preview} s={s} guild={guild} media={ctx.media} others onClose={() => setPanel(null)} onPick={(name, eid) => write(eid ? `:${name}:` : name)} />
           ) : reactFor.current ? (
             <EmojiPicker
               s={s}
@@ -2495,16 +2506,29 @@ function SbConvoView({
         actions={heldMsg ? sbActions(heldMsg, ctx) : []}
         onClose={(chosen) => hold(null, chosen)}
       />
-      {pollP.mounted ? (
-        <PollSheet
-          exiting={pollP.state === 'exit'}
-          onClose={() => setPoll(false)}
-          onSend={(x) => {
-            setPoll(false);
-            command({ type: 'sb_send_poll', channel_id: id, client_id: newKey(), ...x });
-          }}
-        />
-      ) : null}
+      {/* Their own backdrop: the screen's comes after this chat, so it would lie over them. */}
+      <ScrimLayer.Provider value="convo">
+        <Backdrop layer="convo" />
+        {topicP.mounted && topicText.current ? (
+          <SheetFrame title={`#${title}`} exiting={topicP.state === 'exit'} onClose={() => setTopic(false)} tall>
+            <scroll-view className="SbFormScroll" scroll-orientation="vertical">
+              <view className="SbTopicBody">
+                <Markdown text={topicText.current} ctx={mdx} cls="SbText" />
+              </view>
+            </scroll-view>
+          </SheetFrame>
+        ) : null}
+        {pollP.mounted ? (
+          <PollSheet
+            exiting={pollP.state === 'exit'}
+            onClose={() => setPoll(false)}
+            onSend={(x) => {
+              setPoll(false);
+              command({ type: 'sb_send_poll', channel_id: id, client_id: newKey(), ...x });
+            }}
+          />
+        ) : null}
+      </ScrimLayer.Provider>
     </view>
   );
 }
@@ -2716,7 +2740,10 @@ function ProfileCard({
   onEdit,
   onNick,
   onTimeout,
+  onLink,
 }: {
+  /** A link in their profile whose text hides where it goes: ask before opening it. */
+  onLink: (url: string) => void;
   /** Edit your own profile. */
   onEdit: () => void;
   onNick: (guildId: string, user: SbUser, nick: string) => void;
@@ -2834,7 +2861,15 @@ function ProfileCard({
           {d?.bio ? (
             <view className="SbProfileSec">
               <text className="SbProfileLabel">ABOUT ME</text>
-              <text className="SbProfileText">{render(d.bio)}</text>
+              <Markdown
+                text={d.bio}
+                cls="SbProfileText"
+                ctx={{
+                  leaf: (t, size) => richNodes(readableParts(t, s, [], guild?.id), undefined, (eid, name, key) => <InlineEmoji key={key} s={s} media={(k, url) => command({ type: 'sb_media', key: k, url })} id={eid} name={name} />, size),
+                  plain: render,
+                  onLink: (url, masked) => (masked ? onLink(url) : openUrl(url)),
+                }}
+              />
             </view>
           ) : null}
           {joined || u ? (
@@ -3013,6 +3048,7 @@ function SbMenu({
   s,
   exiting,
   left,
+  width,
   onSettings,
   onSwitch,
   onSignOut,
@@ -3031,6 +3067,8 @@ function SbMenu({
   s: SbState;
   exiting: boolean;
   left: number;
+  /** As wide as the bar it opens from. */
+  width: number;
   onSettings: () => void;
   onSwitch: () => void;
   onSignOut: () => void;
@@ -3039,7 +3077,7 @@ function SbMenu({
   onStatus: (st: 'online' | 'idle' | 'dnd' | 'invisible') => void;
 }) {
   const p = usePalette();
-  const mine = s.settings?.status ?? ((s.me && s.presence[s.me.id]) || 'online');
+  const mine = myStatus(s);
   const custom = s.settings?.custom;
   const dots: { st: 'online' | 'idle' | 'dnd' | 'invisible'; label: string; color: string }[] = [
     { st: 'online', label: 'Online', color: p.ok },
@@ -3049,7 +3087,7 @@ function SbMenu({
   ];
   return (
     <view className="ScrimClear" bindtap={onClose}>
-      <view className={`Popover ${exiting ? mo('exit-drop') : mo('enter-drop')}`} style={{ left: `${left}px` }} catchtap={() => {}}>
+      <view className={`Popover ${exiting ? mo('exit-drop') : mo('enter-drop')}`} style={{ left: `${left}px`, width: `${width}px` }} catchtap={() => {}}>
         <view className="PopHead" bindtap={onProfile}>
           <Avatar id={s.me?.id ?? '?'} label={userName(s.me)} src={s.me ? s.images[`u:${s.me.id}`] : null} size={40} />
           <view className="PopInfo">
@@ -3064,7 +3102,7 @@ function SbMenu({
         <view className="MenuSep" />
         <view className="SbStatusRow">
           {dots.map((d) => {
-            const on = d.st === mine || (d.st === 'invisible' && mine === 'offline');
+            const on = d.st === mine;
             return (
               <view key={d.st} className={`SbStatusPick ${on ? 'SbStatusPick-on' : ''}`} bindtap={() => onStatus(d.st)}>
                 <view className="StateDot" style={{ backgroundColor: d.color }} />
@@ -3610,8 +3648,10 @@ function SbShellView({
       }
     }
   }, []);
-  const [join, setJoin] = useState(preview.includes('sbjoin'));
-  const joinP = usePresence(join);
+  const [join, setJoin] = useState<'find' | 'join' | null>(preview.includes('sbfindservers') ? 'find' : preview.includes('sbjoin') ? 'join' : null);
+  const lastJoin = useRef<'find' | 'join'>('join');
+  if (join) lastJoin.current = join;
+  const joinP = usePresence(!!join);
   type ChanSheet = { guildId: string; channel: SbChannel | null; parentId: string | null };
   const [chanSheet, setChanSheet] = useState<ChanSheet | null>(
     preview.includes('sbnewchan') && viewGuild
@@ -3652,7 +3692,7 @@ function SbShellView({
   // A joined or created server opens: close the sheet then (not on first render).
   const joinView = useRef(s.view);
   useEffect(() => {
-    if (joinView.current !== s.view) setJoin(false);
+    if (joinView.current !== s.view) setJoin(null);
     joinView.current = s.view;
   }, [s.view]);
   // Typing indicators expire after 10 s.
@@ -3701,7 +3741,7 @@ function SbShellView({
     if (c.kind === 'channel') return { title: `Delete ${c.c.kind === 4 ? '' : '#'}${c.c.name ?? 'channel'}?`, body: c.c.kind === 4 ? 'The category goes; its channels stay, without a category.' : 'Its messages go with it, for everyone. This can’t be undone.', action: 'Delete', icon: 'trash' };
     if (c.kind === 'role') return { title: `Delete the ${c.r.name} role?`, body: 'Everyone who has it loses it, and the permissions it gave.', action: 'Delete role', icon: 'trash' };
     if (c.kind === 'link') {
-      const host = c.url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
+      const host = linkHost(c.url);
       return { title: `Open ${host}?`, body: `The link's text doesn't show where it goes. It opens ${c.url.length > 300 ? `${c.url.slice(0, 300)}…` : c.url} in your browser.`, action: 'Open link' };
     }
     if (c.kind === 'guild') return { title: `Delete ${c.g.name}?`, body: `${c.g.name} goes for everyone: its channels, messages, roles and invites. This can’t be undone. Type the server’s name to confirm.`, action: 'Delete server', icon: 'trash' };
@@ -3795,7 +3835,7 @@ function SbShellView({
                       : chanSheet
                         ? () => setChanSheet(null)
                         : join
-                          ? () => setJoin(false)
+                          ? () => setJoin(null)
                           : leave
                             ? () => setLeave(null)
                             : s.invite
@@ -3963,6 +4003,8 @@ function SbShellView({
     return pick && can(s, g, pick, P.CREATE_INSTANT_INVITE) ? pick : undefined;
   };
   const menuInvite = viewGuild ? inviteChannel(viewGuild) : undefined;
+  /** The channel list, without the rail. */
+  const listW = compact ? Math.max(200, width - 72) : sideW;
 
   return (
     <ScrimLayer.Provider value="sb">
@@ -3970,7 +4012,7 @@ function SbShellView({
       {(() => {
         const list = (
         <>
-      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin(true)} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} lit={held?.at === 'server' ? `s:${held.id}` : held?.at === 'folder' ? `f:${held.id}` : null} held={railHeld} onArrange={(next) => saveServers(s, next, act, command)} />
+      <Rail s={s} onView={(id) => (setFriendsShown(false), onView(id))} onSwitch={onSwitch} onAdd={() => setJoin('join')} onDiscover={() => setJoin('find')} xmppUnread={xmppUnread} openFolders={collapsed} onFolder={onToggleCollapsed} onHold={setHeld} lit={held?.at === 'server' ? `s:${held.id}` : held?.at === 'folder' ? `f:${held.id}` : null} held={railHeld} onArrange={(next) => saveServers(s, next, act, command)} />
       <ChannelPane
         s={s}
         ctl={ctl}
@@ -3978,7 +4020,7 @@ function SbShellView({
         onCall={() => setCallOpen(true)}
         onPerson={(id) => profile(id, viewGuild)}
         lit={s.active ?? (compact ? s.lastIn[s.view] ?? null : null)}
-        width={compact ? Math.max(200, width - 72) : sideW}
+        width={listW}
         menuOpen={menu}
         guildMenuOpen={guildMenu}
         onOpen={onOpen}
@@ -4047,6 +4089,11 @@ function SbShellView({
               preview={preview}
               onAskDelete={(channelId, m) => setConfirm({ kind: 'msg', channelId, m })}
               onAskLink={(url) => setConfirm({ kind: 'link', url })}
+              onGoTo={(g, c) => {
+                onView(g ?? HOME);
+                onOpen(c);
+              }}
+              onJumpTo={(_, c, m) => inboxJump(c, m)}
               onAskThread={(channelId, m) => setThreadAsk({ channelId, m })}
               claim={gestures ? claim : undefined}
               replyHook={replyHook}
@@ -4114,6 +4161,7 @@ function SbShellView({
           s={s}
           exiting={menuExiting}
           left={72 + 8}
+          width={Math.max(240, listW - 16)}
           onSettings={onSettings}
           onSwitch={onSwitch}
           onSignOut={onSignOut}
@@ -4278,6 +4326,7 @@ function SbShellView({
           command={command}
           onConfirm={(what, r) => setConfirm({ kind: what, r })}
           onModerate={(what, guildId, user) => setConfirm({ kind: what, guildId, user })}
+          onLink={(url) => setConfirm({ kind: 'link', url })}
           onEdit={editProfile}
           onNick={(guildId, user, nick) => setNickFor({ guildId, user, nick })}
           onTimeout={(guildId, user) => setTimeFor({ guildId, user })}
@@ -4304,7 +4353,7 @@ function SbShellView({
       {timeP.mounted && lastTime.current && s.guilds.some((g) => g.id === lastTime.current!.guildId) ? (
         <TimeoutSheet s={s} guild={s.guilds.find((g) => g.id === lastTime.current!.guildId)!} user={lastTime.current.user} exiting={timeP.state === 'exit'} onClose={() => setTimeFor(null)} command={command} />
       ) : null}
-      {joinP.mounted ? <JoinSheet s={s} exiting={joinP.state === 'exit'} onClose={() => setJoin(false)} command={command} /> : null}
+      {joinP.mounted ? <JoinSheet s={s} exiting={joinP.state === 'exit'} onClose={() => setJoin(null)} command={command} act={act} start={lastJoin.current} onView={(id) => (setJoin(null), onView(id))} /> : null}
       {chanP.mounted && lastChan.current
         ? (() => {
             const g = s.guilds.find((x) => x.id === lastChan.current!.guildId);
@@ -4413,6 +4462,12 @@ export interface SbCreds {
   useSaved?: boolean;
 }
 
+/** Public instances to choose with a tap. Any other is typed in. */
+const INSTANCES = [
+  { name: 'spacebar.chat', host: 'spacebar.chat' },
+  { name: 'Harmony', host: 'harmony.melodychat.org' },
+];
+
 /** The Spacebar half of the sign-in page (fields, facts). */
 export function SbLoginForm({
   busy,
@@ -4442,6 +4497,16 @@ export function SbLoginForm({
   log: (text: string, tone?: 'err' | 'dim') => void;
 }) {
   const form = useRef({ instance: saved?.instance ?? '', login: saved?.login ?? '', password: '', code: '' });
+  // Which of the known instances is in the box (none typed: the first).
+  const hostOf = (v: string) => v.trim().toLowerCase().replace(/^https:\/\//, '').replace(/\/$/, '') || INSTANCES[0].host;
+  const [host, setHost] = useState(hostOf(form.current.instance));
+  const pickHost = (h: string) => {
+    if (busy) return;
+    form.current.instance = h;
+    setHost(h);
+    setHasSaved(savedFor(h, form.current.login));
+    lynx.createSelectorQuery().select('#sb-instance').invoke({ method: 'setValue', params: { value: h } }).exec();
+  };
   const [remember, setRemember] = useState(true);
   const savedFor = (instance: string, login: string) =>
     !!saved?.remember &&
@@ -4489,7 +4554,7 @@ export function SbLoginForm({
   return (
     <view className="Col">
       <text className="LoginHead">Sign in</text>
-      <text className="LoginSub">Any Spacebar instance: spacebar.chat, or one you run yourself.</text>
+      <text className="LoginSub">Any Spacebar instance: spacebar.chat, Harmony, or one you run yourself.</text>
       {accounts.length && !busy ? (
         <view className="LoginAccounts">
           {accounts.map((a) => (
@@ -4515,10 +4580,16 @@ export function SbLoginForm({
         prev="sb-pw"
         onInput={(v) => {
           form.current.instance = v;
+          setHost(hostOf(v));
           setHasSaved(savedFor(v, form.current.login));
         }}
         onConfirm={submit}
       />
+      <view className="LoginPicks">
+        {INSTANCES.map((x) => (
+          <Pick key={x.host} label={x.name} on={host === x.host} onTap={() => pickHost(x.host)} />
+        ))}
+      </view>
       <text className="LoginLabel">Email or phone</text>
       <Field
         id="sb-login"

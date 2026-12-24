@@ -26,6 +26,10 @@ const ALLOWED = new Set([
   'send_message',
   'get_contacts',
   'ping',
+  'get_licenses',
+  'get_plugins',
+  'plugin_remove',
+  'get_license_text',
   'join_room',
   'leave_room',
   'send_room_message',
@@ -112,6 +116,8 @@ const ALLOWED = new Set([
   'sb_get_note',
   'sb_set_note',
   'sb_gifs',
+  'sb_discover',
+  'sb_join_guild',
   'sb_send_poll',
   'sb_reactors',
   'sb_timeout',
@@ -195,6 +201,10 @@ function windowColor(): string {
   const s = loadSettings();
   const flags = (PREVIEW || '').split(',');
   const picked = s.mode === 'light' || s.mode === 'dark' ? s.mode : flags.includes('dark') ? 'dark' : flags.includes('light') ? 'light' : appearance;
+  // A plugin's theme (themes.ts skinText): its background, on the side that shows.
+  const skin = /^[a-z0-9-]{1,40}\|([0-9a-f]{54})?\|([0-9a-f]{54})?$/.exec(s.skin ?? '');
+  const side = skin && (picked === 'dark' ? skin[2] || skin[1] : skin[1] || skin[2]);
+  if (side) return `#${side.slice(0, 6)}`;
   return WINDOW_COLORS[(s.look === 'm3' || flags.includes('m3') ? 'm3-' : '') + picked]!;
 }
 function readAppearance(cb?: () => void) {
@@ -246,7 +256,7 @@ const SETTINGS_SCHEMA: Record<string, readonly string[]> = {
   sounds: ['on', 'off'],
 };
 /** The chosen microphone and speakers (the system's own ids) and people's volumes: any text of a sane length. */
-const SETTINGS_IDS = ['voiceInput', 'voiceOutput', 'volumes'];
+const SETTINGS_IDS = ['voiceInput', 'voiceOutput', 'volumes', 'skin'];
 
 function cleanSettings(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
@@ -661,6 +671,14 @@ app.whenReady().then(() => {
       client_id: str('client_id'),
     });
     return { ok, filename: path.basename(file), size };
+  });
+
+  // Add a plugin: the user picks its file; the backend reads and checks it.
+  lynxBridge.handle('app:pickPlugin', async () => {
+    const res = await dialog.showOpenDialog(win!, { title: 'Add a theme', buttonLabel: 'Add', properties: ['openFile'], filters: [{ name: 'Arkta theme', extensions: ['json'] }] });
+    const file = res.filePaths?.[0];
+    if (res.canceled || !file) return { ok: false };
+    return { ok: sendToBackend({ type: 'plugin_add', path: file }) };
   });
 
   // Open an attachment link in the default browser: https only.

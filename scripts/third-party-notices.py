@@ -15,6 +15,7 @@ Sources, all local:
 - Android libraries: the release runtime classpath from Gradle and each
   library's POM in the Gradle cache.
 """
+import gzip
 import hashlib
 import json
 import os
@@ -26,6 +27,8 @@ from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "THIRD_PARTY_NOTICES.md")
+# The same for the app itself (Settings > Open source licences), read by backend/src/notices.rs.
+APP_OUT = os.path.join(ROOT, "backend", "assets", "notices.json.gz")
 TOOLS = os.environ.get("ANDROID_TOOLS", "/Users/zac/Documents/Codex/2026-12-04/referenced-chatgpt-conversation-this-is-an-3/work/android")
 GRADLE_CACHE = os.path.expanduser("~/.gradle/caches/modules-2/files-2.1")
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT|UNLICENSE)([-_.].*)?$", re.I)
@@ -62,7 +65,7 @@ MIT_TEMPLATE = MIT_FRESCO.replace("Copyright (c) Facebook, Inc. and its affiliat
 texts = {}  # hash -> text
 missing = []  # (row, authors): packages that ship no licence file
 used_by = defaultdict(list)  # hash -> ["name version", ...]
-rows = {"rust": [], "npm": [], "android": [], "template": []}
+rows = {"rust": [], "npm": [], "android": [], "template": [], "data": []}
 
 
 def add_text(text, who):
@@ -226,9 +229,8 @@ def pom_licenses(group, name, version, depth=0):
 def android():
     env = dict(os.environ, JAVA_HOME=os.path.join(TOOLS, "jdk/Contents/Home"), ANDROID_HOME=os.path.join(TOOLS, "sdk"))
     gradle = os.environ.get("GRADLE", os.path.join(TOOLS, "gradle-8.13/bin/gradle"))
-    out = subprocess.run([gradle, "-q", ":app:dependencies", "--configuration", "releaseRuntimeClasspath"],
+    out = subprocess.run([gradle, "--no-daemon", "-q", ":app:dependencies", "--configuration", "releaseRuntimeClasspath"],
                          cwd=os.path.join(ROOT, "android"), env=env, capture_output=True, text=True).stdout
-    subprocess.run([gradle, "--stop"], cwd=os.path.join(ROOT, "android"), env=env, capture_output=True)
     coords = set()
     for m in re.finditer(r"([\w.-]+):([\w.-]+):([\w.+-]+)(?: -> ([\w.+-]+))?", out):
         g, a, v, to = m.groups()
@@ -252,6 +254,25 @@ def android():
         rows["android"].append((f"{g}:{a}", v, name, url, hs))
 
 
+def write_app_copy():
+    """The list and texts as the app shows them. Texts are referred to by position."""
+    with open(os.path.join(ROOT, "LICENSE"), encoding="utf-8") as fh:
+        own = fh.read()
+    order = {h: i + 1 for i, h in enumerate(texts)}
+    titles = [("rust", "Rust libraries"), ("npm", "Interface and desktop host"), ("android", "Android libraries"), ("template", "Project template"), ("data", "Emoji names")]
+    groups = [{"id": "arkta", "title": "Arkta", "libs": [["Arkta", "", "GPL-3.0-or-later", "https://github.com/Belligerently/arkta", [0]]]}]
+    for key, title in titles:
+        libs = [[n, v, lic, repo if repo.startswith("http") else "", [order[h] for h in dict.fromkeys(hs)]] for n, v, lic, repo, hs in rows[key]]
+        if libs:
+            groups.append({"id": key, "title": title, "libs": libs})
+    data = json.dumps({"groups": groups, "texts": [own] + list(texts.values())}, ensure_ascii=False, separators=(",", ":")).encode()
+    os.makedirs(os.path.dirname(APP_OUT), exist_ok=True)
+    with open(APP_OUT, "wb") as fh:
+        # No name or time inside, so the same notices give the same file.
+        fh.write(gzip.compress(data, 9, mtime=0))
+    print(f"{APP_OUT}: {len(data) // 1024} KB, {os.path.getsize(APP_OUT) // 1024} KB compressed; longest text {max(len(t) for t in texts.values()) // 1024} KB")
+
+
 def main():
     rust()
     npm()
@@ -260,6 +281,8 @@ def main():
             row[4].append(add_text(t, f"{row[0]} {row[1]}"))
     rows["template"].append(("create-lynxtron project template", "", "MIT (file headers: Apache-2.0)", "https://www.npmjs.com/package/@lynx-js/create-lynxtron",
                              [add_text(MIT_TEMPLATE, "create-lynxtron template")] + ([add_text(apache_text(), "create-lynxtron template")] if apache_text() else [])))
+    with open(os.path.join(ROOT, "LICENSES", "third-party", "gemoji.txt"), encoding="utf-8") as fh:
+        rows["data"].append(("gemoji", "8.1.0", "MIT", "https://github.com/wooorm/gemoji", [add_text(fh.read(), "gemoji 8.1.0")]))
     if "--no-android" not in sys.argv:
         android()
     unknown = [r for k in rows for r in rows[k] if r[2] in ("?", "")]
@@ -276,7 +299,7 @@ def main():
          "(in particular its section 13 on use over a network). The source of every release is",
          "at github.com/Belligerently/arkta.", ""]
     for key, title in [("rust", "Rust backend (crates.io)"), ("npm", "UI runtime and desktop host (npm)"),
-                       ("android", "Android app (Maven)"), ("template", "Project template")]:
+                       ("android", "Android app (Maven)"), ("template", "Project template"), ("data", "Emoji names")]:
         if not rows[key]:
             continue
         L += [f"## {title}", "", "| Library | Version | Licence | Texts |", "|---|---|---|---|"]
@@ -297,6 +320,7 @@ def main():
         L += [f'<a id="t-{h}"></a>', f"### {h[:6]}", "", f"Used by: {shown}", "", "```text", t.rstrip(), "```", ""]
     with open(OUT, "w", encoding="utf-8") as fh:
         fh.write("\n".join(L))
+    write_app_copy()
     total = sum(len(v) for v in rows.values())
     print(f"{OUT}: {total} libraries, {len(texts)} distinct licence texts, {os.path.getsize(OUT) // 1024} KB")
     if unknown:

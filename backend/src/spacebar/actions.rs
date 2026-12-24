@@ -292,7 +292,7 @@ impl Ctx {
                     });
                 }
             }
-            Command::SbMedia { key, url } => self.want_media(key, url),
+            Command::SbMedia { key, url, alt } => self.want_media(key, url, alt),
             Command::SbFriendRequest { username, discriminator } => {
                 let username = username.trim().to_string();
                 let discriminator = discriminator.trim().trim_start_matches('#').to_string();
@@ -585,7 +585,7 @@ impl Ctx {
     }
 
     /// Fetch a message image from the instance once per key (`m:…`).
-    fn want_media(&self, key: String, url: String) {
+    fn want_media(&self, key: String, url: String, alt: Option<String>) {
         // A channel's icon: key `ci:<channel id>`, url `chicon:<hash>`.
         if let Some(id) = key.strip_prefix("ci:") {
             if let Some(hash) = url.strip_prefix("chicon:").filter(|_| is_snowflake(id)) {
@@ -603,8 +603,17 @@ impl Ctx {
             (Some(_), _) | (_, Some(_)) => return,
             _ => url,
         };
+        // Stickers the same way: key `st:<id>`, url `sticker:<id>`.
+        let url = match (key.strip_prefix("st:"), url.strip_prefix("sticker:")) {
+            (Some(k), Some(id)) if k == id => match self.rest.sticker_url(id) {
+                Some(u) => u,
+                None => return,
+            },
+            (Some(_), _) | (_, Some(_)) => return,
+            _ => url,
+        };
         let key_ok = key.len() <= 162
-            && key.strip_prefix("e:").is_some_and(is_snowflake)
+            && (key.strip_prefix("e:").is_some_and(is_snowflake) || key.strip_prefix("st:").is_some_and(is_snowflake))
             || key.len() <= 162
             && key.strip_prefix("m:").is_some_and(|k| {
                 !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'.' | b'-'))
@@ -612,7 +621,8 @@ impl Ctx {
         if !key_ok {
             return;
         }
-        if !self.rest.media_allowed(&url) {
+        let tries: Vec<String> = std::iter::once(url).chain(alt).filter(|u| self.rest.media_allowed(u)).collect();
+        if tries.is_empty() {
             self.emit(Event::SbAvatar { key, data: None });
             return;
         }
@@ -625,15 +635,21 @@ impl Ctx {
         }
         let ctx = self.clone();
         tokio::spawn(async move {
-            // The address without its query: some instances sign it anew each time.
-            let what = format!("{key} {}", url.split('?').next().unwrap_or_default());
-            let data = ctx
-                .picture(what, async {
-                    let _permit = ctx.fetches.acquire().await.ok()?;
-                    let bytes = ctx.rest.media(&url, crate::avatar::MAX_MEDIA_BYTES).await?;
-                    tokio::task::spawn_blocking(move || crate::avatar::media_to_data_uri(&bytes)).await.ok()?.ok()
-                })
-                .await;
+            let mut data = None;
+            for url in tries {
+                // The address without its query: some instances sign it anew each time.
+                let what = format!("{key} {}", url.split('?').next().unwrap_or_default());
+                data = ctx
+                    .picture(what, async {
+                        let _permit = ctx.fetches.acquire().await.ok()?;
+                        let bytes = ctx.rest.media(&url, crate::avatar::MAX_MEDIA_BYTES).await?;
+                        tokio::task::spawn_blocking(move || crate::avatar::media_to_data_uri(&bytes)).await.ok()?.ok()
+                    })
+                    .await;
+                if data.is_some() {
+                    break;
+                }
+            }
             // Only one fetch per key at a time; once answered, the UI may drop the
             // image to save memory and ask for it again later.
             if let Ok(mut sent) = ctx.sent.lock() {

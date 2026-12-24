@@ -3,23 +3,28 @@
 
 import { AudioPicks, type AudioChoice } from './SbVoice';
 import type { SbState } from './sbmodel';
-import { useEffect, useState } from '@lynx-js/react';
+import { useEffect, useState, type ReactNode } from '@lynx-js/react';
 import type { IconName } from './icons';
-import { Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, Tick, mo, themeKey, useHover, usePalette, type Look, type Mode, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
+import { Scrim, Avatar, Btn, Checkbox, Field, Icon, IconBtn, PALETTE, Tabs, Tick, mo, themeKey, useHover, usePalette, type Look, type Mode, type Palette, isCompact, VAULT, VAULT_SHORT, DEVICE, DESKTOP, IS_MOBILE } from './ui';
 import { hideKeyboard } from './gestures';
 import { SbAccountPage, type SbAccountProps } from './SbAccount';
+import { Licenses } from './Licenses';
+import { Plugins } from './Plugins';
+import { readSkin, themePalette } from './themes';
 import { TermsText } from './Terms';
 import { sizeLabel } from './sbmodel';
 import { knownUpdate, onGlobal, updateCall, type ConnState, type Settings, type UpdateAnswer } from './xmpp';
 
-export type SettingsPage = 'appearance' | 'account' | 'calls' | 'privacy' | 'about';
+export type SettingsPage = 'appearance' | 'account' | 'calls' | 'privacy' | 'plugins' | 'about' | 'licenses';
 
 const PAGES: { id: SettingsPage; label: string; icon: IconName }[] = [
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
   { id: 'account', label: 'Account', icon: 'user' },
   { id: 'calls', label: 'Calls', icon: 'call' },
   { id: 'privacy', label: 'Privacy & security', icon: 'shield' },
+  { id: 'plugins', label: 'Plugins', icon: 'puzzle' },
   { id: 'about', label: 'About', icon: 'info' },
+  { id: 'licenses', label: 'Open source licences', icon: 'scroll' },
 ];
 
 /** What the search finds: a setting, other words for it, and its page. */
@@ -45,9 +50,11 @@ const INDEX: { label: string; words: string; page: SettingsPage }[] = [
   { label: 'Call sounds', words: 'ringtone ring join leave calls voice', page: 'calls' },
   { label: 'Link previews', words: 'embeds pictures ip privacy sites', page: 'privacy' },
   { label: 'Encryption', words: 'omemo e2ee end-to-end keys fingerprint tls', page: 'privacy' },
+  { label: 'Themes', words: 'plugins addons extensions colours colors custom fjord ember midnight oled black', page: 'plugins' },
   ...(IS_MOBILE ? [{ label: 'Updates', words: 'version new release download', page: 'about' as const }] : []),
   { label: 'Terms', words: 'tos licence license gpl legal warranty', page: 'about' },
   { label: 'About Arkta', words: 'version backend', page: 'about' },
+  { label: 'Open source licences', words: 'licenses libraries third party notices attribution credits mit apache gpl', page: 'licenses' },
 ];
 
 /** Every word typed has to match; names count before other words. */
@@ -74,12 +81,11 @@ function NavItem({ label, icon, on, onTap }: { label: string; icon: IconName; on
 }
 
 /** A miniature of the app drawn in one theme's real colours and shapes. */
-function StylePreview({ look, mode }: { look: Look; mode: Mode }) {
-  const t = PALETTE[themeKey(look, mode)];
+function StylePreview({ look, colors: t, short }: { look: Look; colors: Palette; short?: boolean }) {
   const m3 = look === 'm3';
   const r = (n: number) => `${n}px`;
   return (
-    <view className="StylePreview" style={{ backgroundColor: t.art.bg, borderRadius: r(m3 ? 16 : 9) }}>
+    <view className={`StylePreview ${short ? 'StylePreview-short' : ''}`} style={{ backgroundColor: t.art.bg, borderRadius: r(m3 ? 16 : 9) }}>
       <view className="PvSide">
         {[0, 1, 2].map((i) => (
           <view
@@ -107,16 +113,22 @@ function StylePreview({ look, mode }: { look: Look; mode: Mode }) {
   );
 }
 
-function StyleCard({
+export function StyleCard({
   look,
-  mode,
+  colors,
+  short,
+  extra,
   name,
   desc,
   on,
   onTap,
 }: {
   look: Look;
-  mode: Mode;
+  colors: Palette;
+  /** One card per row: a lower preview. */
+  short?: boolean;
+  /** Beside the tick. */
+  extra?: ReactNode;
   name: string;
   desc: string;
   on: boolean;
@@ -130,12 +142,13 @@ function StyleCard({
       className={`StyleCard ${on ? 'StyleCard-on' : hover ? 'StyleCard-hover' : ''} ${pressed ? 'Pressed' : ''}`}
       bindtap={onTap}
     >
-      <StylePreview look={look} mode={mode} />
+      <StylePreview look={look} colors={colors} short={short} />
       <view className="StyleMeta">
         <view className="StyleCopy">
           <text className="StyleName">{name}</text>
           <text className="StyleDesc">{desc}</text>
         </view>
+        {extra ? <view className="StyleExtra" catchtap={() => {}}>{extra}</view> : null}
         <view className="StyleCheck">
           <Tick on={on} round />
         </view>
@@ -233,6 +246,7 @@ export function SettingsSheet({
   onList,
   settings,
   mode,
+  chosenMode,
   onChange,
   onClose,
   me,
@@ -263,6 +277,8 @@ export function SettingsSheet({
   settings: Settings;
   /** The light/dark mode in effect (Auto resolved), for the previews. */
   mode: Mode;
+  /** The same before a theme with only one side changed it. */
+  chosenMode: Mode;
   onChange: (s: Settings) => void;
   onClose: () => void;
   me: string;
@@ -299,6 +315,8 @@ export function SettingsSheet({
     if (page === 'calls') onDevices();
   }, [page]);
   // Find a setting by its name or what it is about.
+  const skin = readSkin(settings.skin)?.[mode];
+  const styleOf = (look: Look) => (skin ? themePalette(skin, look, mode) : PALETTE[themeKey(look, mode)]);
   const [query, setQuery] = useState('');
   const hits = findSettings(query);
 
@@ -355,15 +373,19 @@ export function SettingsSheet({
             <text className="SetTitle">{PAGES[index].label}</text>
             <IconBtn icon="x" onTap={onClose} size={compact ? 36 : 28} title="Close" />
           </view>
+          {page === 'licenses' ? (
+            <Licenses />
+          ) : (
           <scroll-view className="SetScroll" scroll-orientation="vertical">
             <view key={page} className={`SetPage ${mo('enter-swap')}`}>
+              {page === 'plugins' ? <Plugins settings={settings} mode={chosenMode} onSkin={(v) => set('skin', v)} /> : null}
               {page === 'appearance' ? (
                 <>
                   <text className="SetLabel">Style</text>
                   <view className="StyleCards">
                     <StyleCard
                       look="arkta"
-                      mode={mode}
+                      colors={styleOf('arkta')}
                       name="Arkta"
                       desc="Warm paper and ink, one signal colour."
                       on={settings.look === 'arkta'}
@@ -372,7 +394,7 @@ export function SettingsSheet({
                     <view className="StyleGap" />
                     <StyleCard
                       look="m3"
-                      mode={mode}
+                      colors={styleOf('m3')}
                       name="Material 3 Expressive"
                       desc="Tonal colour, big rounded shapes."
                       on={settings.look === 'm3'}
@@ -391,6 +413,7 @@ export function SettingsSheet({
                     ]}
                   />
                   <text className="SetHint">{IS_MOBILE ? "Auto follows your phone's dark theme setting." : `Auto follows ${DESKTOP === 'darwin' ? 'your macOS appearance' : DESKTOP === 'win32' ? "Windows' app mode" : "your desktop's dark style (GNOME's setting)"}.`}</text>
+                  {readSkin(settings.skin) && !readSkin(settings.skin)![chosenMode] ? <text className="SetHint">The theme in use (Plugins) only comes in {mode}, so {mode} shows whatever is chosen here.</text> : null}
 
                   <text className="SetLabel">Motion</text>
                   <Tabs
@@ -608,6 +631,7 @@ export function SettingsSheet({
               ) : null}
             </view>
           </scroll-view>
+          )}
         </view>
         )}
       </view>

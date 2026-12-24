@@ -13,6 +13,19 @@ You need:
 
 After each backend rebuild macOS asks for Keychain access once: choose **Always Allow**.
 
+## New in 0.6.3
+
+- [ ] **Discover** (compass under your servers): spacebar.chat's public servers are listed, search
+      narrows them, Join adds one and opens it, and one you're in says Open.
+- [ ] **Harmony:** sign in with a Harmony account (tap Harmony under Instance); servers, messages
+      and sending work.
+- [ ] **#bridge** in Spacebar Official: GIFs and stickers show their pictures.
+- [ ] Channel icons that were missing (announcements, readme.txt, the INFO category) show.
+- [ ] A server with an unread channel has a mark on it and on the channel, and reading it clears both.
+- [ ] `:fire:` typed in a message sends the emoji, on Spacebar and XMPP; suggestions show after `:th`.
+- [ ] XMPP: `*bold*`, `_italic_`, a quote and a code block look the same in another client.
+- [ ] Settings › Plugins: a theme changes the whole app and is still there after a restart (Mac too).
+
 ## Both platforms
 
 - [ ] **Multi-line composer.** Enter sends. Shift+Enter starts a new line (the box grows

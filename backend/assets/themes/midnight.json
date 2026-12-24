@@ -1,0 +1,20 @@
+{
+  "arkta": 1,
+  "kind": "theme",
+  "id": "midnight",
+  "name": "Midnight",
+  "version": "1.0",
+  "author": "Arkta",
+  "description": "True black, for OLED screens.",
+  "dark": {
+    "background": "#000000",
+    "surface": "#050507",
+    "raised": "#15161a",
+    "text": "#e8e9ee",
+    "accent": "#8fa8ff",
+    "own": "#2b3a78",
+    "danger": "#ff7f7a",
+    "warn": "#f0b95c",
+    "ok": "#62cd8b"
+  }
+}

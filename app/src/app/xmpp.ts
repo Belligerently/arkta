@@ -353,6 +353,8 @@ export interface SbEmbed {
   media: boolean;
   /** Image or thumbnail URL (fetched only from the instance's hosts and GIF services). */
   image?: string | null;
+  /** Where else the picture is, if that one can't be loaded. */
+  image_alt?: string;
   width?: number | null;
   height?: number | null;
   /** rich, image, video, gifv, article or link. */
@@ -361,8 +363,17 @@ export interface SbEmbed {
   provider?: string;
   /** A small picture beside the text (an article's thumbnail). */
   thumb?: string;
+  thumb_alt?: string;
   /** A video: the picture is its still; tapping opens the link. */
   video?: boolean;
+}
+
+/** A sticker on a message; its picture arrives as `st:<id>`. */
+export interface SbSticker {
+  id: string;
+  name: string;
+  /** An animation file Arkta can't draw: only its name shows. */
+  drawn?: boolean;
 }
 
 export interface SbReply {
@@ -407,7 +418,7 @@ export interface SbMessage {
   /** 0 default, 19 reply, 7 join, 6 pin, … */
   kind?: number;
   embeds?: SbEmbed[];
-  stickers?: string[];
+  stickers?: SbSticker[];
   reply?: SbReply | null;
   forwarded?: boolean;
   poll?: SbPoll | null;
@@ -503,6 +514,7 @@ export type SbEvent =
   | { type: 'sb_note'; user_id: string; note: string }
   | { type: 'sb_emojis'; guild_id: string; emojis: SbEmoji[] }
   | { type: 'sb_gifs'; query: string; gifs: SbGif[]; error?: string | null }
+  | { type: 'sb_discover'; offset: number; guilds: SbPublicGuild[]; more: boolean; error?: string | null }
   | { type: 'sb_reactors'; message_id: string; emoji: string; users: SbUser[]; error?: string | null }
   | { type: 'sb_bans'; guild_id: string; bans: SbBanEntry[]; error?: string | null }
   | { type: 'sb_invites'; guild_id: string; invites: SbInviteEntry[]; error?: string | null }
@@ -585,6 +597,9 @@ export type BackendEvent =
   | SbEvent
   | { type: 'ready'; version: string }
   | { type: 'pong'; version: string }
+  | { type: 'plugins'; plugins: Plugin[]; added?: string | null; error?: string | null }
+  | { type: 'licenses'; groups: LicenseGroup[] }
+  | { type: 'license_text'; id: number; text: string }
   | { type: 'connection_state'; state: ConnState; jid?: string }
   | { type: 'login_progress'; step: string }
   | { type: 'password_saved'; jid: string; saved: boolean }
@@ -673,6 +688,10 @@ export type Command =
   | { type: 'send_message'; to: string; body: string; client_id?: string; replace?: string; reply?: ReplyTo }
   | { type: 'get_contacts' }
   | { type: 'ping' }
+  | { type: 'get_licenses' }
+  | { type: 'get_plugins' }
+  | { type: 'plugin_remove'; id: string }
+  | { type: 'get_license_text'; id: number }
   | { type: 'join_room'; room: string; nick: string; password?: string; remember?: boolean; save_password?: boolean }
   | { type: 'leave_room'; room: string; forget?: boolean }
   | { type: 'send_room_message'; room: string; body: string; client_id?: string; replace?: string; reply?: ReplyTo }
@@ -709,7 +728,7 @@ export type Command =
   | { type: 'sb_delete'; channel_id: string; message_id: string }
   | { type: 'sb_react'; channel_id: string; message_id: string; emoji: string; add: boolean }
   | { type: 'sb_typing'; channel_id: string }
-  | { type: 'sb_media'; key: string; url: string }
+  | { type: 'sb_media'; key: string; url: string; alt?: string }
   | { type: 'sb_friend_request'; username: string; discriminator: string }
   | { type: 'sb_set_relationship'; user_id: string; kind: 'friend' | 'block' }
   | { type: 'sb_remove_relationship'; user_id: string }
@@ -782,6 +801,8 @@ export type Command =
   | { type: 'sb_get_note'; user_id: string }
   | { type: 'sb_set_note'; user_id: string; note: string }
   | { type: 'sb_gifs'; query: string }
+  | { type: 'sb_discover'; offset: number }
+  | { type: 'sb_join_guild'; guild_id: string }
   | { type: 'sb_send_poll'; channel_id: string; question: string; answers: string[]; hours: number; multi: boolean; client_id?: string }
   | { type: 'sb_reactors'; channel_id: string; message_id: string; emoji: string }
   | { type: 'sb_timeout'; guild_id: string; user_id: string; minutes: number }
@@ -802,6 +823,52 @@ export function sendCommand(cmd: Command): Promise<boolean> {
       resolve(!!(res && res.ok));
     });
   });
+}
+
+/** The colours a theme gives; Arkta works out the rest (themes.ts). All `#rrggbb`. */
+export interface ThemeColors {
+  background: string;
+  surface: string;
+  raised: string;
+  text: string;
+  accent: string;
+  /** Your own XMPP bubbles. */
+  own: string;
+  danger: string;
+  warn: string;
+  ok: string;
+}
+/** Something added to Arkta. Only themes so far. */
+export interface Plugin {
+  id: string;
+  name: string;
+  kind: 'theme';
+  version: string;
+  author?: string;
+  description?: string;
+  /** Comes with Arkta. */
+  built_in: boolean;
+  light?: ThemeColors;
+  dark?: ThemeColors;
+}
+
+/** A server in the instance's public list. `open`: joinable without an invite. */
+export interface SbPublicGuild {
+  id: string;
+  name: string;
+  description?: string;
+  members: number;
+  online: number;
+  category?: string;
+  open: boolean;
+}
+
+/** A library in Arkta: name, version, licence, web address, and the numbers of its licence texts. */
+export type LicenseLib = [name: string, version: string, licence: string, url: string, texts: number[]];
+export interface LicenseGroup {
+  id: string;
+  title: string;
+  libs: LicenseLib[];
 }
 
 /** UI preferences, saved by the host as JSON. Never account data. */
@@ -828,6 +895,8 @@ export interface Settings {
   voiceOutput?: string;
   /** People turned louder or softer in calls: `id:percent,…`. */
   volumes?: string;
+  /** A theme from a plugin, colours included so they are there from the first frame (themes.ts `skinText`). */
+  skin?: string;
   /** Take background noise out of your microphone. */
   noise?: 'on' | 'off';
   /** Ring, and play a sound when someone joins or leaves a call. */
@@ -992,6 +1061,13 @@ export function pickXmppFile(args: { to: string; room: boolean; body: string; cl
     NativeModules.bridge.call('app:pickXmppFile', args as unknown as Record<string, unknown>, (res: any) =>
       resolve(res && res.ok ? { filename: String(res.filename ?? 'file'), size: Number(res.size) || 0 } : res && res.tooBig ? { filename: '', size: -1 } : null)
     );
+  });
+}
+
+/** Choose a plugin file to add. The backend answers with `plugins`. */
+export function pickPlugin(): Promise<boolean> {
+  return new Promise((resolve) => {
+    NativeModules.bridge.call('app:pickPlugin', {}, (res: any) => resolve(!!(res && res.ok)));
   });
 }
 

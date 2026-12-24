@@ -352,6 +352,45 @@ impl Ctx {
                     ctx.emit(Event::SbAvatar { key, data });
                 });
             }
+            Command::SbDiscover { offset } => {
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    const PAGE: usize = 24;
+                    let q = vec![("offset", offset.to_string()), ("limit", PAGE.to_string())];
+                    let ev = match ctx.rest.get("discoverable-guilds", &q).await {
+                        Ok(v) => {
+                            // What the instance sent, before anything unreadable is left out.
+                            let more = v.get("guilds").and_then(Value::as_array).is_some_and(|a| a.len() >= PAGE);
+                            let guilds = api::public_guilds(&v)
+                                .into_iter()
+                                .map(|(g, icon)| {
+                                    ctx.want_image("g", &g.id, icon.as_deref());
+                                    g
+                                })
+                                .collect();
+                            Event::SbDiscover { offset, guilds, more, error: None }
+                        }
+                        Err(e) => {
+                            let error = if e.code == "sb_not_found" { "This instance has no list of public servers.".to_string() } else { e.message };
+                            Event::SbDiscover { offset, guilds: vec![], more: false, error: Some(error) }
+                        }
+                    };
+                    ctx.emit(ev);
+                });
+            }
+            Command::SbJoinGuild { guild_id } => {
+                if !is_snowflake(&guild_id) {
+                    return Next::Continue;
+                }
+                self.task("sb_join", move |ctx| async move {
+                    ctx.rest
+                        .put(&format!("guilds/{guild_id}/members/@me"), &json!({}))
+                        .await
+                        .map_err(|e| if e.code == "sb_not_found" { bad("sb_join", "That server can only be joined with an invite.") } else { e })?;
+                    ctx.emit(Event::SbGuildJoined { guild_id });
+                    Ok(())
+                });
+            }
             Command::SbGifs { query } => {
                 let query: String = query.trim().chars().take(100).collect();
                 let ctx = self.clone();

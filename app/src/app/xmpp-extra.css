@@ -34,6 +34,14 @@
 .XQuoteText { font-size: 12px; line-height: 16px; }
 .XQuoteText-in { color: var(--text-2); }
 .XQuoteText-own { color: var(--on-ink); }
+.XMd-in { display: flex; flex-direction: column; }
+.XMd-own { display: flex; flex-direction: column; }
+/* Your own bubbles are dark on light themes and light on dark ones: marks take the bubble's own ink. */
+.XMd-own .SbLink { color: var(--on-ink); text-decoration: underline; }
+.XMd-own .SbH { color: var(--on-ink); }
+.XMd-own .SbSub { color: var(--on-ink); opacity: 0.7; }
+.XMd-own .SbLiMark { color: var(--on-ink); }
+.XMd-own .SbQuote { border-color: var(--on-ink); }
 .XEdited { font-size: 10.5px; }
 .XEdited-in { color: var(--text-3); }
 .XEdited-own { color: var(--on-ink); opacity: 0.65; }

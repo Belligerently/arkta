@@ -1,0 +1,31 @@
+{
+  "arkta": 1,
+  "kind": "theme",
+  "id": "fjord",
+  "name": "Fjord",
+  "version": "1.0",
+  "author": "Arkta",
+  "description": "Deep water greens.",
+  "light": {
+    "background": "#dfeae8",
+    "surface": "#f6fbfa",
+    "raised": "#ffffff",
+    "text": "#14211f",
+    "accent": "#1f7a6d",
+    "own": "#1f5f56",
+    "danger": "#b93a32",
+    "warn": "#8a5a00",
+    "ok": "#2c7d4f"
+  },
+  "dark": {
+    "background": "#0d1716",
+    "surface": "#14211f",
+    "raised": "#1d2e2b",
+    "text": "#e2efec",
+    "accent": "#5cc4b3",
+    "own": "#1f5f56",
+    "danger": "#ff8276",
+    "warn": "#efb860",
+    "ok": "#6fce90"
+  }
+}

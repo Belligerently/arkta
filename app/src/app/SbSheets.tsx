@@ -6,10 +6,11 @@
 // command; the instance's answer (a gateway event) updates the screens.
 
 import { useEffect, useRef, useState } from '@lynx-js/react';
-import { Scrim, Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } from './ui';
+import { Resizing, isCompact, Scrim, Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } from './ui';
 import type { Command, SbChannel, SbGuild, SbOverwrite, SbRole } from './xmpp';
-import { overwritePerms, ROLE_PERMS, VOICE, inviteCode, myTopRole, overwriteBit, roleHas, roleInk, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
+import { overwritePerms, ROLE_PERMS, VOICE, inviteCode, myTopRole, overwriteBit, roleHas, roleInk, setBit, withOverwriteBit, type SbAction, type SbState, type Tri } from './sbmodel';
 
+import { Discover } from './SbDiscover';
 import { SlowPicker } from './SbExtras';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
@@ -139,14 +140,21 @@ export function JoinSheet({
   exiting,
   onClose,
   command,
+  act,
+  start,
+  onView,
 }: {
   s: SbState;
   exiting: boolean;
   onClose: () => void;
   command: (c: Command) => void;
+  act: (a: SbAction) => void;
+  start: 'find' | 'join' | 'create';
+  /** Go to a server you're already in. */
+  onView: (guildId: string) => void;
 }) {
   const p = usePalette();
-  const [tab, setTab] = useState<'join' | 'create'>('join');
+  const [tab, setTab] = useState(start);
   const code = useRef('');
   const name = useRef(s.me ? `${s.me.display_name || s.me.username}'s server` : 'My server');
   const [err, setErr] = useState('');
@@ -171,34 +179,39 @@ export function JoinSheet({
     <SheetFrame title="Add a server" exiting={exiting} onClose={onClose}>
       <view className="SheetTabs">
         <Tabs
+          className="Tabs-fill"
           value={tab}
           onChange={(t) => {
             setTab(t);
             setErr('');
           }}
           options={[
-            { value: 'join', label: 'Join with an invite' },
-            { value: 'create', label: 'Create my own' },
+            { value: 'find', label: 'Discover' },
+            { value: 'join', label: isCompact() ? 'Invite' : 'Join with an invite' },
+            { value: 'create', label: isCompact() ? 'Create' : 'Create my own' },
           ]}
         />
       </view>
-      {tab === 'join' ? (
-        <view key="join" className={`SheetBody ${mo('enter-fade')}`}>
+      <Resizing at={tab}>
+      {tab === 'find' ? (
+        <Discover s={s} command={command} act={act} onView={onView} />
+      ) : tab === 'join' ? (
+        <view key="join" className={`SheetBody JoinBody ${mo('enter-fade')}`}>
           <text className="ExplainText">Paste the invite link or code someone on {s.instance} gave you.</text>
-          <Field id="sb-join-code" icon="plus" placeholder={`https://${s.instance}/invite/… or a code`} autoFocus onInput={(v) => (code.current = v)} onConfirm={join} />
+          <Field id="sb-join-code" icon="link" placeholder={`https://${s.instance}/invite/… or a code`} autoFocus onInput={(v) => (code.current = v)} onConfirm={join} />
           {err ? <text className="LoginError">{err}</text> : null}
           <view className="LoginActions">
-            <Btn label={busy ? 'Joining…' : 'Join server'} busy={busy} onTap={join} />
+            <Btn label={busy ? 'Joining…' : 'Join server'} full={isCompact()} busy={busy} onTap={join} />
           </view>
         </view>
       ) : (
-        <view key="create" className={`SheetBody ${mo('enter-fade')}`}>
+        <view key="create" className={`SheetBody JoinBody ${mo('enter-fade')}`}>
           <text className="ExplainText">A new server on {s.instance}, with you as its owner. You can invite people once it's made.</text>
           <text className="LoginLabel">Server name</text>
           <Field id="sb-new-guild" placeholder="Server name" defaultValue={name.current} autoFocus onInput={(v) => (name.current = v)} onConfirm={create} />
           {err ? <text className="LoginError">{err}</text> : null}
           <view className="LoginActions">
-            <Btn label={busy ? 'Creating…' : 'Create server'} busy={busy} onTap={create} />
+            <Btn label={busy ? 'Creating…' : 'Create server'} full={isCompact()} busy={busy} onTap={create} />
           </view>
           <view className="SbSheetNote">
             <Icon name="info" color={p.text3} size={12} />
@@ -206,6 +219,7 @@ export function JoinSheet({
           </view>
         </view>
       )}
+      </Resizing>
     </SheetFrame>
   );
 }

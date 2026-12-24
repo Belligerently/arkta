@@ -6,7 +6,7 @@
 // (emoji, invites, bans). Each sends commands; the instance's answers fill it in.
 
 import { useEffect, useRef, useState } from '@lynx-js/react';
-import { Avatar, Btn, Checkbox, Field, Icon, IconBtn, Spinner, isTouch, mo, usePalette } from './ui';
+import { Avatar, Btn, Checkbox, Field, Icon, IconBtn, Spinner, isTouch, mo, useHover, usePalette } from './ui';
 import { SheetFrame } from './SbSheets';
 import { copyText, dropSbFiles, pickSbPicture, type Command, type PickedFile, type SbChannel, type SbGuild, type SbSession, type SbUser } from './xmpp';
 import { memberName, muteLabel, muteOn, notifyOf, sizeLabel, userName, userTag, type SbAction, type SbMsg, type SbState } from './sbmodel';
@@ -83,16 +83,34 @@ export function Picks<T extends string | number>({ value, options, onPick }: { v
   return (
     <view className="SbPickRow">
       {options.map((o) => (
-        <view key={String(o.value)} className={`SbPick ${value === o.value ? 'SbPick-on' : ''}`} bindtap={() => onPick(o.value)} accessibility-element accessibility-label={o.label}>
-          <text className={`SbPickText ${value === o.value ? 'SbPickText-on' : ''}`}>{o.label}</text>
-        </view>
+        <Pick key={String(o.value)} on={value === o.value} label={o.label} onTap={() => onPick(o.value)} />
       ))}
     </view>
   );
 }
 
+/** One choice of a few, as a rounded button. */
+export function Pick({ on, label, onTap }: { on: boolean; label: string; onTap: () => void }) {
+  const { hover, pressed, bind } = useHover();
+  return (
+    <view
+      {...bind}
+      className={`SbPick ${hover && !on ? 'SbPick-hover' : ''} ${pressed ? 'Pressed' : ''}`}
+      bindtap={onTap}
+      accessibility-element
+      accessibility-label={`${label}${on ? ', chosen' : ''}`}
+    >
+      <text className="SbPickText L1" text-maxline="1">{label}</text>
+      <view className={`SbPickOn ${on ? 'SbPickOn-shown' : ''}`}>
+        <view className="SbPickTint" />
+        <text className="SbPickText SbPickText-on L1" text-maxline="1">{label}</text>
+      </view>
+    </view>
+  );
+}
+
 /** Loading, an error, or "nothing here" for a list. */
-function ListNote({ list, error, empty }: { list: unknown[] | null | undefined; error?: string | null; empty: string }) {
+export function ListNote({ list, error, empty }: { list: unknown[] | null | undefined; error?: string | null; empty: string }) {
   if (error) return <text className="SbPinsEmpty SbTopText-err">{error}</text>;
   if (!list)
     return (

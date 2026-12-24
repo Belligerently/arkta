@@ -13,6 +13,8 @@ mod disco;
 mod ipc;
 mod keychain;
 mod muc;
+mod notices;
+mod plugins;
 mod omemo;
 mod resolve;
 mod sasl_select;
@@ -240,6 +242,24 @@ async fn run() {
                 let _ = out_tx.send(Event::Pong {
                     version: env!("CARGO_PKG_VERSION"),
                 });
+            }
+            Command::GetPlugins => {
+                let _ = out_tx.send(plugins::list(None, None));
+            }
+            Command::PluginAdd { path } => {
+                let _ = out_tx.send(match plugins::add(std::path::Path::new(&path)) {
+                    Ok(id) => plugins::list(Some(id), None),
+                    Err(e) => plugins::list(None, Some(e)),
+                });
+            }
+            Command::PluginRemove { id } => {
+                let _ = out_tx.send(plugins::list(None, plugins::remove(&id).err()));
+            }
+            Command::GetLicenses => {
+                let _ = out_tx.send(Event::Licenses { groups: notices::groups() });
+            }
+            Command::GetLicenseText { id } => {
+                let _ = out_tx.send(Event::LicenseText { id, text: notices::text(id).unwrap_or_default() });
             }
             Command::Wake => {
                 // Best effort: a full queue means the session is busy, so not asleep.
@@ -488,6 +508,8 @@ async fn run() {
             | Command::SbSetNote { .. }
             | Command::SbFilePreview { .. }
             | Command::SbGifs { .. }
+            | Command::SbDiscover { .. }
+            | Command::SbJoinGuild { .. }
             | Command::SbReactors { .. }
             | Command::SbTimeout { .. }
             | Command::SbBans { .. }

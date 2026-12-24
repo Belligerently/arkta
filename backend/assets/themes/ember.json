@@ -1,0 +1,31 @@
+{
+  "arkta": 1,
+  "kind": "theme",
+  "id": "ember",
+  "name": "Ember",
+  "version": "1.0",
+  "author": "Arkta",
+  "description": "Warm and low, like the end of a fire.",
+  "light": {
+    "background": "#f1e4dc",
+    "surface": "#fdf7f3",
+    "raised": "#ffffff",
+    "text": "#2a1c16",
+    "accent": "#b4491f",
+    "own": "#7a3216",
+    "danger": "#b3261e",
+    "warn": "#8a5a00",
+    "ok": "#3a7d3f"
+  },
+  "dark": {
+    "background": "#17100d",
+    "surface": "#211713",
+    "raised": "#30211b",
+    "text": "#f5e6dd",
+    "accent": "#f0905f",
+    "own": "#7a3a20",
+    "danger": "#ff8a80",
+    "warn": "#f2bd62",
+    "ok": "#86cf8a"
+  }
+}

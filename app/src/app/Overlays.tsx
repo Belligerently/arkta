@@ -358,7 +358,10 @@ export function AccountMenu({
   show = 'online',
   status,
   onPresence,
+  width,
 }: {
+  /** As wide as the bar it opens from. */
+  width: number;
   me: string;
   avatar?: string | null;
   conn: ConnState;
@@ -397,7 +400,7 @@ export function AccountMenu({
         onClose();
       }}
     >
-      <view className={`Popover ${exiting ? mo('exit-drop') : mo('enter-drop')}`} catchtap={() => {}}>
+      <view className={`Popover ${exiting ? mo('exit-drop') : mo('enter-drop')}`} style={{ width: `${width}px` }} catchtap={() => {}}>
         <view className="PopHead">
           <view className="PopAvatar" bindtap={onPhoto}>
             <Avatar id={me} src={avatar} size={40} />

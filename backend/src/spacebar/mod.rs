@@ -258,8 +258,10 @@ impl Ctx {
         }
         let (ctx, id, hash) = (self.clone(), id.to_string(), hash.to_string());
         let what = format!("{key}:{hash}");
+        // The instance never answered properly, as opposed to having no such picture.
+        let trouble = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let troubled = trouble.clone();
         let get = async move |ctx: Ctx| {
-            let _permit = ctx.fetches.acquire().await.ok()?;
             let path = match kind {
                 "g" => "icons",
                 "gb" | "ub" => "banners",
@@ -269,7 +271,22 @@ impl Ctx {
                 _ => "avatars",
             };
             let banner = path == "banners";
-            let bytes = ctx.rest.image(path, &id, &hash).await?;
+            let mut waits = [2, 8].into_iter();
+            let (_permit, got) = loop {
+                let permit = ctx.fetches.acquire().await.ok()?;
+                let got = ctx.rest.image(path, &id, &hash).await;
+                if !matches!(got, Err("no answer" | "cut short" | "server trouble")) {
+                    break (permit, got);
+                }
+                let Some(wait) = waits.next() else {
+                    troubled.store(true, std::sync::atomic::Ordering::Relaxed);
+                    break (permit, got);
+                };
+                drop(permit);
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+            };
+            // Said by kind only: no ids or addresses in the log.
+            let bytes = got.map_err(|e| eprintln!("[spacebar] a picture ({path}) didn't load: {e}")).ok()?;
             let convert = move || {
                 if banner {
                     crate::avatar::banner_to_data_uri(&bytes)
@@ -277,11 +294,16 @@ impl Ctx {
                     crate::avatar::incoming_to_data_uri_up_to(&bytes, crate::avatar::MAX_SB_IMAGE_BYTES)
                 }
             };
-            tokio::task::spawn_blocking(convert).await.ok()?.ok()
+            tokio::task::spawn_blocking(convert).await.ok()?.map_err(|e| eprintln!("[spacebar] a picture ({path}) couldn't be read: {e}")).ok()
         };
         tokio::spawn(async move {
             if let Some(uri) = ctx.picture(what, get(ctx.clone())).await {
                 ctx.emit(Event::SbAvatar { key, data: Some(uri) });
+            } else if trouble.load(std::sync::atomic::Ordering::Relaxed)
+                && let Ok(mut sent) = ctx.sent.lock()
+            {
+                // Asked for again the next time it is wanted.
+                sent.remove(&key);
             }
         });
     }

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Arkta contributors
 
 import { steady } from './steady';
-import { Avatar, Field, Icon, IconBtn, Spinner, mo, useHover, usePalette, DragBar } from './ui';
+import { Avatar, Collapse, Field, Icon, IconBtn, Spinner, mo, useHover, usePalette, DragBar } from './ui';
 import type { ConnState } from './xmpp';
 import type { ContactRequest, Invite, Row } from './model';
 
@@ -124,15 +124,15 @@ function Section({
         </view>
         <IconBtn icon="plus" size={22} onTap={onAdd} title={addLabel} color={head.hover ? p.text2 : p.text3} />
       </view>
-      {open ? (
-        rows.length === 0 ? (
-          <text className="SectionEmpty">{empty}</text>
-        ) : (
-          rows.map((r, i) => (
-            <ConvoRow key={r.id} row={r} index={i} active={active === r.id} avatar={avatars[r.id]} onTap={() => onOpen(r)} />
-          ))
-        )
-      ) : null}
+      <Collapse open={open}>
+        {() =>
+          rows.length === 0 ? (
+            <text className="SectionEmpty">{empty}</text>
+          ) : (
+            rows.map((r, i) => <ConvoRow key={r.id} row={r} index={i} active={active === r.id} avatar={avatars[r.id]} onTap={() => onOpen(r)} />)
+          )
+        }
+      </Collapse>
     </view>
   );
 }

@@ -78,7 +78,7 @@ export function previewSbState(which: string): SbState {
         ch('25', 4, 'Staff', 8, undefined, undefined, hidden),
         ch('26', 0, 'staff-only', 9, '25', undefined, hidden),
         ch('30', 4, 'Chat', 3),
-        ch('31', 0, 'general', 4, '30', 'Anything Lynx: layouts, CSS quirks, bridges'),
+        ch('31', 0, 'general', 4, '30', 'Anything **Lynx**: layouts, `CSS` quirks, bridges. Rules in <#22>'),
         ch('32', 0, 'show-and-tell', 5, '30'),
         ch('33', 0, 'help', 6, '30'),
         ch('34', 2, 'Voice', 7, '30'),
@@ -157,6 +157,13 @@ export function previewSbState(which: string): SbState {
     ? m(ana, 'https://tenor.com/view/sliding-block', 2, { embeds: [{ url: 'https://tenor.com/view/sliding-block', media: true, image: 'https://cdn.chat.example/proxy/sliding.gif', width: 160, height: 100, fields: [] }] })
     : null;
   if (gifMsg) general.push(gifMsg);
+  // Stickers (one drawn from an animation file), and a GIF that can't be loaded.
+  if (which.includes('sbpics'))
+    general.push(
+      m(jun, '', 3, { stickers: [{ id: '900', name: 'Bruh' }] }),
+      m(ana, '', 2, { stickers: [{ id: '901', name: 'Waving fox', drawn: true }] }),
+      m(ana, 'https://klipy.com/gifs/lost', 2, { embeds: [{ url: 'https://klipy.com/gifs/lost', media: true, image: 'https://static.klipy.com/lost.gif', width: 498, height: 280, fields: [] }] })
+    );
   // sbping: someone pings you, and you ping yourself.
   if (which.includes('sbping')) {
     general.push(m(theo, '<@100> could you look at the title bar PR before the release?', 3), m(me, 'Note for <@100>: redo the screenshots after the colour change.', 2), m(jun, 'Merged, thanks!', 1));
@@ -174,6 +181,7 @@ export function previewSbState(which: string): SbState {
         m(priya, '🎉🚀 👍🏽', 6),
         m(theo, '# Release 0.4\nShipping **today**, ~~Friday~~. Notes are *nearly* done; __really__.\n- Title bar drag regions\n  - including `-webkit-app-region` quirks\n- Small window sizes\n1. Tag\n2. Build\n-# posted from the train', 5),
         m(me, '> Can we keep the old flag for one more release?\nYes, behind `--legacy`. See [the migration notes](https://docs.example/migrate) or https://lynxjs.org/guide.\n```ts\nconst win = new Window({ titleBar: "hidden" });\nwin.show();\n```\nEnding: ||Jun wins the sweepstake||', 4),
+        m(jun, 'Try </play:901> in <#33>, or pick roles in <id:customize>. From https://chat.example/channels/7/32/5001\n```py\n# greet\ndef hi(name="you"):\n    return f"hi {name}", 42\n```\n```diff\n+ added\n- removed\n```', 3),
       ]
     : [];
   general.push(...mdMsgs);
@@ -348,7 +356,7 @@ function previewProfile(id: string) {
     user_id: e.member.user.id,
     guild_id: '7',
     user: e.member.user,
-    bio: 'Design systems and desktop apps. Ask me about title bars.',
+    bio: '**Design systems** and desktop apps.\n- Ask me about `title bars`\n- [My site](https://priya.example)',
     pronouns: 'she/her',
     accent_color: 0x6c5ce7,
     member: e.member as SbMember,
@@ -427,6 +435,13 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
       return { type: 'sb_note', user_id: c.user_id, note: c.user_id === '101' ? 'Met at the harbour meetup. Ask about the tide charts.' : '' };
     case 'sb_set_note':
       return { type: 'sb_note', user_id: c.user_id, note: c.note };
+    case 'sb_discover':
+      return {
+        type: 'sb_discover',
+        offset: c.offset,
+        more: c.offset === 0,
+        guilds: (c.offset ? [['Tide Tables', 'Harbour times and boats.', 'Places']] : [['Lynx Makers', 'Building with Lynx.', 'Technology'], ['Garden Club', 'Seeds, soil and slow afternoons. Share what you are growing, trade cuttings, and ask what is eating your beans.', 'Hobbies'], ['Pixel Forge', 'Game jams every other weekend.', 'Gaming'], ['Night Trains', undefined, 'Travel'], ['The Reading Room', 'One book a month.', 'Books'], ['Staff lounge', 'Invite only.', undefined]]).map(([name, description, category], i) => ({ id: c.offset ? '930' : i ? `${920 + i}` : '7', name: name!, description, category, members: [18, 1240, 86, 5, 412, 3][i], online: [6, 131, 12, 0, 40, 1][i], open: name !== 'Staff lounge' })),
+      };
     case 'sb_gifs':
       return {
         type: 'sb_gifs',
@@ -434,6 +449,8 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
         gifs: c.query === 'zzz' ? [] : [[200, 112], [160, 200], [220, 220], [200, 150], [200, 90], [180, 210], [200, 130]].map(([width, height], i) => ({ id: `${i}`, title: `GIF ${i + 1}`, url: `https://gifs.example/${i}`, src: 'https://gifs.example/x.gif', width, height })),
       };
     case 'sb_media':
+      if (c.url.endsWith('/lost.gif')) return { type: 'sb_avatar', key: c.key, data: null };
+      if (c.key.startsWith('st:')) return { type: 'sb_avatar', key: c.key, data: placeholder };
       return c.key.startsWith('m:g:') ? { type: 'sb_avatar', key: c.key, data: Number(c.key.slice(4)) % 3 ? placeholder : SLIDING_GIF } : null;
     case 'sb_reactors':
       return { type: 'sb_reactors', message_id: c.message_id, emoji: c.emoji, users: ['101', '102', '103'].map((id) => s.users[id]).filter(Boolean) };

@@ -247,6 +247,14 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
         ("GET", "/api/v9/users/@me/notes/2") => respond(&mut s, "200 OK", &json!({"note": "met at the club", "note_user_id": "2"})).await,
         ("PUT", "/api/v9/users/@me/notes/2") | ("DELETE", "/api/v9/guilds/7/bans/9") | ("DELETE", "/api/v9/invites/AbC-1")
         | ("DELETE", "/api/v9/guilds/7/emojis/5") | ("POST", "/api/v9/auth/sessions/logout") => respond(&mut s, "204 No Content", &Value::Null).await,
+        ("GET", "/api/v9/discoverable-guilds?offset=0&limit=24") => {
+            respond(&mut s, "200 OK", &json!({"total": 3, "offset": 0, "limit": 24, "guilds": [
+                {"id": "81", "name": " Gardeners ", "icon": "h81", "description": "Plants, mostly.", "features": ["DISCOVERABLE"],
+                 "approximate_member_count": 1200, "approximate_presence_count": 34, "primary_category": {"id": 2, "name": "Hobbies"}},
+                {"id": "82", "name": "Closed club", "icon": null, "description": null, "features": []},
+                {"id": "../9", "name": "bad"}, null]})).await
+        }
+        ("PUT", "/api/v9/guilds/81/members/@me") => respond(&mut s, "200 OK", &json!({"guild": {"id": "81"}})).await,
         ("GET", "/api/v9/gifs/search?media_format=gif&locale=en&q=cat+jam") => {
             respond(&mut s, "200 OK", &json!([{"id": "5", "title": "jam", "url": "https://klipy.com/gifs/jam", "gif_src": "https://static.klipy.com/j.gif", "width": 200, "height": 100}])).await
         }
@@ -761,12 +769,20 @@ async fn friends_reactions_files_and_more() {
 
     // Images: only from the instance itself.
     let url = format!("http://127.0.0.1:{}/media/pic.png", m.http_port);
-    h.tx.send(ui(Command::SbMedia { key: "m:a:900".into(), url })).await.unwrap();
+    h.tx.send(ui(Command::SbMedia { key: "m:a:900".into(), url: url.clone(), alt: None })).await.unwrap();
     let img = ev.until("media", |e| matches!(e, Event::SbAvatar { key, .. } if key == "m:a:900")).await;
     assert!(matches!(img, Event::SbAvatar { data: Some(ref d), .. } if d.starts_with("data:image/jpeg;base64,")));
-    h.tx.send(ui(Command::SbMedia { key: "m:e:1".into(), url: "https://tracker.example/pixel.png".into() })).await.unwrap();
+    h.tx.send(ui(Command::SbMedia { key: "m:e:1".into(), url: "https://tracker.example/pixel.png".into(), alt: None })).await.unwrap();
     let img = ev.until("third-party media", |e| matches!(e, Event::SbAvatar { key, .. } if key == "m:e:1")).await;
     assert!(matches!(img, Event::SbAvatar { data: None, .. }));
+    // The first address has nothing: the spare one is used. Stickers have an address of their own.
+    let gone = url.replace("pic.png", "gone.png");
+    h.tx.send(ui(Command::SbMedia { key: "m:e:2".into(), url: gone, alt: Some(url) })).await.unwrap();
+    let img = ev.until("spare media", |e| matches!(e, Event::SbAvatar { key, .. } if key == "m:e:2")).await;
+    assert!(matches!(img, Event::SbAvatar { data: Some(_), .. }));
+    h.tx.send(ui(Command::SbMedia { key: "st:6".into(), url: "sticker:6".into(), alt: None })).await.unwrap();
+    ev.until("sticker", |e| matches!(e, Event::SbAvatar { key, .. } if key == "st:6")).await;
+    assert!(m.find("GET", "/stickers/6").is_some());
 
     // Friends and invites.
     h.tx.send(ui(Command::SbFriendRequest { username: "ana".into(), discriminator: "#42".into() })).await.unwrap();
@@ -918,6 +934,19 @@ async fn settings_profile_files_and_server_tools() {
         json!({"question": {"text": "Tea?"}, "answers": [{"answer_id": 1, "poll_media": {"text": "yes"}}, {"answer_id": 2, "poll_media": {"text": "no"}}],
             "duration": 24, "allow_multiselect": true, "layout_type": 1})
     );
+    // Public servers: listed with what the page shows, and joined without an invite.
+    send(Command::SbDiscover { offset: 0 }).await;
+    let e = ev.until("public servers", |e| matches!(e, Event::SbDiscover { .. })).await;
+    let Event::SbDiscover { offset: 0, guilds, more: false, error: None } = e else { panic!("{e:?}") };
+    assert_eq!(guilds.len(), 2);
+    assert_eq!((guilds[0].name.as_str(), guilds[0].members, guilds[0].online, guilds[0].category.as_deref(), guilds[0].open), ("Gardeners", 1200, 34, Some("Hobbies"), true));
+    assert!(!guilds[1].open && guilds[1].description.is_none());
+    send(Command::SbJoinGuild { guild_id: "81".into() }).await;
+    ev.until("joined a public server", |e| matches!(e, Event::SbGuildJoined { guild_id } if guild_id == "81")).await;
+    send(Command::SbJoinGuild { guild_id: "82".into() }).await;
+    ev.until("needs an invite", |e| matches!(e, Event::Error { code: "sb_join", message, .. } if message.contains("invite"))).await;
+    send(Command::SbDiscover { offset: 24 }).await;
+    ev.until("no such list", |e| matches!(e, Event::SbDiscover { offset: 24, error: Some(_), .. })).await;
     send(Command::SbGifs { query: "cat jam".into() }).await;
     ev.until("gifs", |e| matches!(e, Event::SbGifs { gifs, error: None, .. } if gifs.len() == 1)).await;
     send(Command::SbGifs { query: String::new() }).await;

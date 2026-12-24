@@ -8,7 +8,8 @@ import type { MainThread } from '@lynx-js/types';
 import { ImageViewer, setViewer, type Viewing } from './viewer';
 import './App.css';
 import './xmpp-extra.css';
-import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, updateCall, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
+import { linkHost } from './Md';
+import { DEFAULT_SETTINGS, NO_INSETS, bare, getInsets, insetsOf, notify, onGlobal, openUrl, pickAvatar, setBackState, setSystemBars, pickXmppFile, setBadge, saveAccount, saveCollapsed, saveSbAccount, saveSettings, sendCommand, snapshot, subscribe, updateCall, type BackendEvent, type Command, type Platform, type SavedAccount, type SavedSbAccount, type Settings, type Insets } from './xmpp';
 import { dropAccount, patchAccount, sameAccount, withAccount } from './accounts';
 import { TERMS_VERSION, TermsScreen } from './Terms';
 import { HOME, isSbEvent, mentionsIn, readVolumes, sbInitial, sbReduce, userName, writeVolumes, type SbMsg } from './sbmodel';
@@ -17,7 +18,9 @@ import { sbNotice, xmppNotice } from './notifications';
 import { IncomingCall, useCalls, XCallBar, XCallSheet } from './calls';
 import { CallBar } from './SbVoice';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
-import { Backdrop, BarSheets, Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch, closeLastBack, useBacks } from './ui';
+import { BASE_VARS } from './themebase';
+import { readSkin, skinMode, themePalette, themeVars } from './themes';
+import { Backdrop, BarSheets, Btn, Dock, MOTION, PALETTE, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch, closeLastBack, useBacks } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -46,11 +49,7 @@ const callSettings = (s: Partial<Settings>): Command => ({ type: 'call_settings'
 
 type SheetReq = { tab: 'address' | 'browse'; text?: string };
 /** A question before something that can't be undone (XMPP side). */
-type ConfirmReq = { title: string; body: string; action: string; icon?: 'trash' | 'ban' | 'door' | 'x'; run: () => void };
-
-/** `--chrome` and `--canvas` per theme (App.css), for the phone's system bars. */
-const CHROME: Record<string, string> = { light: '#ebe8e2', dark: '#121110', 'm3-light': '#eaeef2', 'm3-dark': '#1d2023' };
-const CANVAS: Record<string, string> = { light: '#fbfaf7', dark: '#1c1b19', 'm3-light': '#f5fafe', 'm3-dark': '#101417' };
+type ConfirmReq = { title: string; body: string; action: string; icon?: 'trash' | 'ban' | 'door' | 'x'; /** Nothing is lost by it: an ordinary button. */ safe?: boolean; run: () => void };
 
 const noBar = () => null;
 
@@ -128,8 +127,13 @@ export function App() {
   if (omemoFor) lastOmemo.current = omemoFor;
   const omemoP = usePresence(!!omemoFor);
 
-  const mode: Mode = settings.mode === 'system' ? systemTheme : settings.mode;
+  const chosenMode: Mode = settings.mode === 'system' ? systemTheme : settings.mode;
+  // A theme from a plugin (Settings › Plugins) may have only a light or a dark side.
+  const skin = useMemo(() => readSkin(settings.skin), [settings.skin]);
+  const mode = skinMode(skin, chosenMode);
   const theme = themeKey(settings.look, mode);
+  const skinColors = skin?.[mode];
+  const palette = useMemo(() => (skinColors ? themePalette(skinColors, settings.look, mode) : PALETTE[theme]), [skinColors, theme]);
   setReducedMotion(settings.motion === 'reduced');
   if (sheet) lastSheet.current = sheet;
   if (settingsOpen) lastSettingsPage.current = settingsOpen;
@@ -369,7 +373,7 @@ export function App() {
         if (pv.includes('sbmenu')) setSbMenu(true);
         if (pv.includes('updnotice')) setTimeout(() => (sbPv ? sbDispatch : dispatch)({ t: 'notice', code: 'update', message: 'Arkta 0.4.0-alpha is available. Tap to update.' }), 3000);
         if (pv.includes('sbthreadshut')) setCollapsed(['t:31']);
-        if (pv.includes('settings')) setSettingsOpen(pv.includes('callset') ? 'calls' : pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : pv.includes('about') ? 'about' : 'appearance');
+        if (pv.includes('settings')) setSettingsOpen(pv.includes('plugset') ? 'plugins' : pv.includes('licset') ? 'licenses' : pv.includes('callset') ? 'calls' : pv.includes('account') ? 'account' : pv.includes('privacy') ? 'privacy' : pv.includes('about') ? 'about' : 'appearance');
         if (pv.includes('saved')) setSaved({ jid: 'mara@arkta.example', server: '', remember: true }, false);
         dispatch({ t: 'replace', state: previewState(snap.preview) });
         const m = /sheet(?:=([^,-]+))?/.exec(snap.preview);
@@ -981,6 +985,13 @@ export function App() {
   const rooms = useMemo(() => buildRows(s, 'room', query), [s, query]);
   const people = useMemo(() => buildRows(s, 'dm', query), [s, query]);
 
+  // Its colours go over the ones from App.css. Once set they stay, so going back sets Arkta's own again.
+  const skinned = useRef(false);
+  useEffect(() => {
+    if (!loaded || (!skinColors && !skinned.current)) return;
+    skinned.current = true;
+    lynx.getElementById('arkta-root').setProperty(skinColors ? themeVars(skinColors, settings.look, mode) : BASE_VARS[theme]);
+  }, [loaded, skinColors, theme]);
   const toggleTheme = () => updateSettings({ ...settings, mode: mode === 'dark' ? 'light' : 'dark' });
 
   // Phones: a new chat opens without its details panel.
@@ -1054,7 +1065,7 @@ export function App() {
   // canvas in a chat, the chrome on the lists).
   const inChat = compact && (platform === 'spacebar' ? sb.signedIn && sbInChat : s.signedIn && !!s.active);
   const onLogin = platform === 'spacebar' ? !sb.signedIn : !s.signedIn;
-  const barColor = (inChat || onLogin ? CANVAS : CHROME)[theme];
+  const barColor = inChat || onLogin ? palette.canvas : palette.ring;
   useEffect(() => {
     // Not before the settings are here: until then the window keeps the colour the host picked from them.
     if (IS_MOBILE && loaded) setSystemBars(mode === 'dark', barColor);
@@ -1083,18 +1094,18 @@ export function App() {
   const fills = useMemo<BarFills>(() => ({ top: topFill, bottom: bottomFill }), []);
   const strip = (h: number, ref: typeof topFill) =>
     h > 0 ? (
-      <view className="SysBar" style={{ height: `${h}px`, backgroundColor: (onLogin ? CANVAS : CHROME)[theme] }}>
+      <view className="SysBar" style={{ height: `${h}px`, backgroundColor: onLogin ? palette.canvas : palette.ring }}>
         {/* The chat's part: in place over a chat, waiting off to the right otherwise (a swipe from the list pulls it in). */}
         {!onLogin ? (
           <view
             main-thread:ref={ref}
             className={`SysBarFill ${inChat && fillEnters ? mo('enter-page') : ''}`}
-            style={{ backgroundColor: CANVAS[theme], transform: `translateX(${inChat ? 0 : width}px)`, transition: SLIDE }}
+            style={{ backgroundColor: palette.canvas, transform: `translateX(${inChat ? 0 : width}px)`, transition: SLIDE }}
           />
         ) : null}
         <Backdrop />
         {/* Settings fill a phone's screen: the bars go with the page, not with the dimmed app behind it. */}
-        {compact && settingsP.mounted ? <view className={`SysBarFill ${mo(settingsP.state === 'exit' ? 'exit-fade' : 'enter-fade')}`} style={{ backgroundColor: (settingsList ? CHROME : CANVAS)[theme] }} /> : null}
+        {compact && settingsP.mounted ? <view className={`SysBarFill ${mo(settingsP.state === 'exit' ? 'exit-fade' : 'enter-fade')}`} style={{ backgroundColor: settingsList ? palette.ring : palette.canvas }} /> : null}
         {ref === bottomFill ? <BarSheets /> : null}
       </view>
     ) : null;
@@ -1115,6 +1126,7 @@ export function App() {
       onList={setSettingsList}
       settings={settings}
       mode={mode}
+          chosenMode={chosenMode}
       onChange={updateSettings}
       onClose={() => setSettingsOpen(null)}
       me={me}
@@ -1191,6 +1203,7 @@ export function App() {
         body={lastConfirm.current.body}
         action={lastConfirm.current.action}
         icon={lastConfirm.current.icon}
+        safe={lastConfirm.current.safe}
         exiting={confirmP.state === 'exit'}
         onClose={() => setConfirm(null)}
         onConfirm={() => {
@@ -1464,6 +1477,15 @@ export function App() {
                 claim={gestures ? claim : undefined}
                 replyHook={replyHook}
                 onSend={sendMsg}
+                onAskLink={(url) =>
+                  setConfirm({
+                    title: `Open ${linkHost(url)}?`,
+                    body: `The link's text doesn't show where it goes. It opens ${url.length > 300 ? `${url.slice(0, 300)}…` : url} in your browser.`,
+                    action: 'Open link',
+                    safe: true,
+                    run: () => void openUrl(url),
+                  })
+                }
                 onEdit={editMsg}
                 preview={preview}
                 me={meIn(s, active)}
@@ -1551,6 +1573,7 @@ export function App() {
         )}
         {accountP.mounted ? (
           <AccountMenu
+            width={Math.max(240, (compact ? width : sidebarW) - 16)}
             onSwitch={() => setPlatform('spacebar')}
             me={me}
             avatar={s.avatars[me]}
@@ -1645,6 +1668,7 @@ export function App() {
   ) : (
     <view
       key="root"
+      id="arkta-root"
       className={`Root ${settings.motion === 'reduced' ? 'Calm' : ''} ${mode} ${settings.look === 'm3' ? `m3-${mode}` : ''}`}
       style={phoneFrame ? { width: '392px' } : undefined}
       bindlayoutchange={layout}
@@ -1670,7 +1694,7 @@ export function App() {
     </view>
   );
   return (
-    <ThemeCtx.Provider value={theme}>
+    <ThemeCtx.Provider value={palette}>
       <BarFillsCtx.Provider value={fills}>
         {/* Design preview `phone`: the app at phone width inside the desktop window. */}
         {phoneFrame ? <view className="PhoneStage">{root}</view> : root}

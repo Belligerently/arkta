@@ -117,8 +117,8 @@ export const PALETTE: Record<Theme, PaletteShape> = {
 };
 export type Palette = PaletteShape;
 
-export const ThemeCtx = createContext<Theme>('light');
-export const usePalette = (): Palette => PALETTE[useContext(ThemeCtx)];
+export const ThemeCtx = createContext<Palette>(PALETTE.light);
+export const usePalette = (): Palette => useContext(ThemeCtx);
 
 /**
  * Motion tokens. Spatial motion uses spring-like keyframes (a small
@@ -1109,6 +1109,7 @@ export function Field({
         placeholder={placeholder}
         type={type ?? 'text'}
         default-value={defaultValue}
+        confirm-type={onConfirm ? 'go' : 'done'}
         {...line}
         bindfocus={() => setFocus(true)}
         bindblur={() => setFocus(false)}
@@ -1218,6 +1219,89 @@ export function Fold({ open, height, children }: { open: boolean; height: number
   return (
     <view className="Fold" style={{ height: `${on ? height : 0}px`, opacity: on ? 1 : 0, transition: reducedMotion ? 'none' : 'height 200ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms linear' }}>
       {children}
+    </view>
+  );
+}
+
+/** Says how tall its contents want to be. `lifted`: whatever the size of the box around it, which would squeeze them. */
+function Measured({ lifted, onHeight, children }: { lifted: boolean; onHeight: (h: number) => void; children: any }) {
+  return (
+    <view className={lifted ? 'MeasureRoom' : 'MeasureFlow'}>
+      <view
+        className="MeasureIn"
+        bindlayoutchange={(e: any) => {
+          const h = e?.detail?.height;
+          if (typeof h === 'number' && h > 0) onHeight(h);
+        }}
+      >
+        {children}
+      </view>
+    </view>
+  );
+}
+
+/**
+ * A row in a list that folds away and comes back, with the rows below moving along. Its height is
+ * measured, so it can hold anything. `children` is told whether it is unfolding (no entrance of its
+ * own then). At rest it takes no part in the layout.
+ */
+export function Collapse({ open, children }: { open: boolean; children: (unfolding: boolean) => any }) {
+  const { mounted } = usePresence(open, 240);
+  // null: as tall as what is in it.
+  const [size, setSize] = useState<number | null>(open ? null : 0);
+  const tall = useRef(0);
+  const was = useRef(open);
+  const turned = useRef(false);
+  const goal = useRef(open);
+  goal.current = open;
+  const grow = () => nextFrame(() => nextFrame(() => goal.current && setSize((n) => (n === null ? n : tall.current))));
+  useEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    turned.current = true;
+    if (reducedMotion) return setSize(open ? null : 0);
+    if (open) {
+      if (tall.current) grow();
+      const t = setTimeout(() => setSize(null), 280);
+      return () => clearTimeout(t);
+    }
+    if (tall.current) {
+      setSize(tall.current);
+      nextFrame(() => nextFrame(() => !goal.current && setSize(0)));
+    } else setSize(0);
+  }, [open]);
+  if (!mounted) return null;
+  return (
+    <view
+      className="Collapse"
+      style={size === null ? { opacity: 1 } : { height: `${size}px`, opacity: size ? 1 : 0, transition: reducedMotion ? 'none' : 'height 200ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms linear' }}
+    >
+      <Measured
+        lifted={size !== null}
+        onHeight={(h) => {
+          if (size !== null && h < tall.current) return;
+          const first = !tall.current;
+          tall.current = h;
+          if (first && turned.current && goal.current) grow();
+        }}
+      >
+        {children(turned.current || was.current !== open || size === 0)}
+      </Measured>
+    </view>
+  );
+}
+
+/**
+ * Contents that change height smoothly (switching between two forms in a window). `at` names what is
+ * showing: each has its own box, so its height is its own and not the old one's.
+ */
+export function Resizing({ at, children }: { at: string; children: any }) {
+  const [h, setH] = useState(0);
+  return (
+    <view className="Collapse" style={h ? { height: `${h}px`, transition: reducedMotion ? 'none' : 'height 220ms cubic-bezier(0.2, 0, 0, 1)' } : {}}>
+      <Measured key={at} lifted={h > 0} onHeight={(n) => setH((x) => (Math.abs(x - n) < 0.5 ? x : n))}>
+        {children}
+      </Measured>
     </view>
   );
 }

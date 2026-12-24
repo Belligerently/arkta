@@ -22,6 +22,9 @@ import com.lynx.tasm.LynxView
 import com.lynx.tasm.LynxViewBuilder
 
 /** The single activity: one LynxView filling the window. All UI is Lynx. */
+/** themes.ts `skinText`: id, then nine colours for light and for dark (either may be missing). */
+private val SKIN = Regex("^[a-z0-9-]{1,40}\\|((?:[0-9a-f]{54})?)\\|((?:[0-9a-f]{54})?)$")
+
 class MainActivity : ComponentActivity() {
     private val host get() = ArktaApp.host
     private var lynxView: LynxView? = null
@@ -136,13 +139,17 @@ class MainActivity : ComponentActivity() {
         val (dark, color) = host.systemBars ?: run {
             // Before the UI has drawn: what it is about to pick, from the saved settings.
             val s = host.prefs.loadSettings()
-            val dark = when (s.optString("mode")) {
+            val chosenDark = when (s.optString("mode")) {
                 "dark" -> true
                 "light" -> false
                 else -> host.appearanceOf(resources.configuration) == "dark"
             }
             val m3 = s.optString("look") == "m3"
-            dark to ContextCompat.getColor(
+            // A plugin's theme (themes.ts skinText): its background, on the side that shows.
+            val sides = SKIN.matchEntire(s.optString("skin"))?.groupValues
+            val dark = if (sides == null || sides[1].isEmpty() == sides[2].isEmpty()) chosenDark else sides[1].isEmpty()
+            val side = sides?.get(if (dark) 2 else 1).orEmpty()
+            dark to if (side.isNotEmpty()) android.graphics.Color.parseColor("#" + side.take(6)) else ContextCompat.getColor(
                 this,
                 if (m3) (if (dark) R.color.window_m3_dark else R.color.window_m3_light)
                 else (if (dark) R.color.window_dark else R.color.window_light),
@@ -167,7 +174,8 @@ class MainActivity : ComponentActivity() {
         val s = host.prefs.loadSettings()
         val m3 = s.optString("look") == "m3"
         splashScreen.setSplashScreenTheme(
-            when (s.optString("mode")) {
+            // A plugin's theme with only one side: that side, whatever is chosen.
+            when (SKIN.matchEntire(s.optString("skin"))?.groupValues?.let { if (it[2].isEmpty()) "light" else if (it[1].isEmpty()) "dark" else null } ?: s.optString("mode")) {
                 "light" -> if (m3) R.style.Theme_Arkta_M3Light else R.style.Theme_Arkta_Light
                 "dark" -> if (m3) R.style.Theme_Arkta_M3Dark else R.style.Theme_Arkta_Dark
                 else -> if (m3) R.style.Theme_Arkta_M3 else R.style.Theme_Arkta

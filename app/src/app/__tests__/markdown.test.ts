@@ -109,3 +109,17 @@ describe('Block markdown', () => {
     expect(mayHaveMarkdown('just a normal sentence, ok?')).toBe(false);
   });
 });
+
+describe('XMPP markdown', () => {
+  const x = (s: string) => show(parseInline(s, true));
+  it('single markers as other XMPP apps write them, and the doubled ones', () => {
+    expect(x('*bold* _italic_ ~gone~')).toBe('b(bold) i(italic) s(gone)');
+    expect(x('**bold** __under__ ~~gone~~')).toBe('b(bold) u(under) s(gone)');
+    expect(x('2*3*4 and a * b * c, ~/dir and ~/other')).toBe('2*3*4 and a * b * c, ~/dir and ~/other');
+    expect(x('*one\ntwo*')).toBe('*one\ntwo*');
+    expect(mdPlain('*hi* ||there||', true)).toBe('hi (spoiler)');
+  });
+  it('a masked link may have a title', () => {
+    expect(md('[a](https://b.test "hover")')).toBe('link(https://b.test|a)');
+  });
+});

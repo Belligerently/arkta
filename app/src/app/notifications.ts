@@ -4,6 +4,7 @@
 // What deserves a desktop notification. Pure functions, so the rules are testable;
 // App.tsx calls them before handing each event to its reducer. The host shows a
 // notification only while the window isn't focused.
+import { mdPlain } from './markdown';
 import { displayName, mentionsNick, roomTitle, type State } from './model';
 import { dmTitle, notifies, pingsMe, readable, type SbState } from './sbmodel';
 import type { BackendEvent } from './xmpp';
@@ -31,7 +32,7 @@ export function xmppNotice(s: State, ev: BackendEvent, mode: NotifyMode): Notice
     // A room occupant's private message is its own conversation (full JID).
     const jid = ev.muc_pm ? ev.from : ev.from.split('/')[0];
     const name = displayName(s, jid);
-    const text = ev.attachment && ev.body.trim() === ev.attachment.url ? `Sent ${ev.attachment.name ?? 'a file'}` : ev.body;
+    const text = ev.attachment && ev.body.trim() === ev.attachment.url ? `Sent ${ev.attachment.name ?? 'a file'}` : mdPlain(ev.body, true);
     return { platform: 'xmpp', target: jid, title: name, body: mode === 'text' ? clip(text) : 'New message' };
   }
   if (ev.type === 'room_message') {
@@ -42,7 +43,7 @@ export function xmppNotice(s: State, ev: BackendEvent, mode: NotifyMode): Notice
       platform: 'xmpp',
       target: ev.room,
       title: `${ev.nick} in ${roomTitle(s, ev.room)}`,
-      body: mode === 'text' ? clip(ev.body) : 'Mentioned you',
+      body: mode === 'text' ? clip(mdPlain(ev.body, true)) : 'Mentioned you',
     };
   }
   return null;

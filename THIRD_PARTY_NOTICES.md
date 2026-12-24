@@ -550,6 +550,12 @@ at github.com/Belligerently/arkta.
 |---|---|---|---|
 | [create-lynxtron project template](https://www.npmjs.com/package/@lynx-js/create-lynxtron) |  | MIT (file headers: Apache-2.0) | [89b928](#t-89b9282afbe0) [2394ee](#t-2394eed3ce12) |
 
+## Emoji names
+
+| Library | Version | Licence | Texts |
+|---|---|---|---|
+| [gemoji](https://github.com/wooorm/gemoji) | 8.1.0 | MIT | [294436](#t-29443695eb93) |
+
 ## Licence texts
 
 <a id="t-7b9dc0da9884"></a>
@@ -16215,6 +16221,36 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+<a id="t-29443695eb93"></a>
+### 294436
+
+Used by: gemoji 8.1.0
+
+```text
+(The MIT License)
+
+Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 <a id="t-bd9cfecc9bda"></a>

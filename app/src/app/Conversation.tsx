@@ -9,7 +9,10 @@ import { viewImage, viewerReady } from './viewer';
 import { Avatar, heldTitle, Btn, Checkbox, Chip, Field, Icon, IconBtn, Spinner, ToolBtn, mo, useHover, usePalette, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, DragBar, isCompact, IS_MOBILE, isTouch, ActionSheet, type SheetAction } from './ui';
 import { copyText, hue, openUrl, timeLabel, type ConnState, type Contact, type Show } from './xmpp';
 import { canEdit, findReply, isImage, joinProblem, msgText, reactionList, refId, searchMsgs, timeline, toggleReaction, composerLines, type ChatHistory, type Msg, type Occupant, type Room } from './model';
-import { sizeLabel } from './sbmodel';
+import { emojiHints, sizeLabel, type EmojiHint } from './sbmodel';
+import { emojiQuery, emojiText, withEmoji } from './emoji';
+import { EmojiHints } from './EmojiHints';
+import { Markdown, type MdCtx } from './Md';
 import { OmemoBadge, type OmemoOwn } from './Omemo';
 import type { OmemoChat } from './xmpp';
 
@@ -67,6 +70,8 @@ export interface ConvoProps {
   pm?: boolean;
   /** Every change in the box (DMs send typing notices from it). */
   onInput?: (v: string) => void;
+  /** A link whose text hides where it goes: ask before opening it. */
+  onAskLink: (url: string) => void;
   /** DM: they're typing. */
   typing?: boolean;
   /** Server history state; `canOlder`: an archive to page back in. */
@@ -103,6 +108,8 @@ interface BubbleCtx {
   onReact: (m: Msg, emojis: string[]) => void;
   onRetract: (m: Msg) => void;
   onJump: (key: string) => void;
+  /** How message text is drawn and its links opened. */
+  md: MdCtx;
   flash: string | null;
   /** You, as a reactor here (nick in rooms, bare JID in DMs). */
   me: string;
@@ -276,11 +283,22 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
           ) : m.retracted ? (
             <text className={`XDeleted XDeleted-${side}`}>Message deleted</text>
           ) : text ? (
-            <text className={`BubbleText BubbleText-${side} ${m.e2ee === 'omemo_error' ? 'XUndecrypted' : ''}`}>
-              {text}
-              {m.edited ? <text className={`XEdited XEdited-${side}`}>{'  edited'}</text> : null}
-              {m.e2ee === 'omemo_untrusted' ? <text className={`XEdited XEdited-${side} XUntrusted`}>{'  · from a device you haven\'t trusted'}</text> : null}
-            </text>
+            <view className={`XMd-${side}`}>
+              <Markdown
+                xmpp
+                text={text}
+                cls={`BubbleText BubbleText-${side} ${m.e2ee === 'omemo_error' ? 'XUndecrypted' : ''}`}
+                ctx={ctx.md}
+                tail={
+                  m.edited || m.e2ee === 'omemo_untrusted' ? (
+                    <text>
+                      {m.edited ? <text className={`XEdited XEdited-${side}`}>edited</text> : null}
+                      {m.e2ee === 'omemo_untrusted' ? <text className={`XEdited XEdited-${side} XUntrusted`}>{`${m.edited ? '  ' : ''}· from a device you haven't trusted`}</text> : null}
+                    </text>
+                  ) : null
+                }
+              />
+            </view>
           ) : null}
         </view>
       ) : null}
@@ -1160,6 +1178,7 @@ function ConversationView(props: ConvoProps) {
       setFlash(key);
       setTimeout(() => setFlash((f) => (f === key ? null : f)), 2200);
     },
+    md: { leaf: (t) => t, plain: (t) => t, onLink: (url, masked) => (masked ? props.onAskLink(url) : openUrl(url)) },
     flash,
     onHold: hold,
     held: held ?? (pv.includes('hold') ? [...messages].reverse().find((m) => !m.own && !m.retracted && m.body)?.key ?? null : null),
@@ -1203,7 +1222,9 @@ function ConversationView(props: ConvoProps) {
     setSearching(false);
     setQuery('');
   };
-  const send = (body: string) => {
+  const send = (raw: string) => {
+    const body = emojiText(raw);
+    setHintQ(null);
     if (editing) {
       if (body !== editing.body) props.onEdit(editing, body);
       setEditing(null);
@@ -1216,7 +1237,24 @@ function ConversationView(props: ConvoProps) {
     setEditing(null);
     setFill({ key: `clear-${Date.now()}`, text: '' });
   };
-  const bar = editing ? (
+  // Emoji offered while their name is typed.
+  const draft = useRef('');
+  const [hintQ, setHintQ] = useState<string | null>(pv.includes('xhint') ? 'heart' : null);
+  const hints = useMemo(() => (hintQ === null ? [] : emojiHints(hintQ, [])), [hintQ]);
+  const onDraft = (v: string) => {
+    draft.current = v;
+    setHintQ(emojiQuery(v));
+    props.onInput?.(v);
+  };
+  const pickHint = (h: EmojiHint) => {
+    const text = withEmoji(draft.current, h.emoji!);
+    draft.current = text;
+    setHintQ(null);
+    setFill({ key: `h${Date.now()}`, text });
+  };
+  const bar = hints.length && hintQ ? (
+    <EmojiHints q={hintQ} list={hints} onPick={pickHint} />
+  ) : editing ? (
     <ComposerBar icon="pencil" label="Editing message" detail={editing.body} onCancel={cancelEdit} />
   ) : replying ? (
     <ComposerBar icon="reply" label={`Replying to ${nameFor(replying)}`} detail={replying.body} onCancel={() => setReplying(null)} />
@@ -1372,7 +1410,7 @@ function ConversationView(props: ConvoProps) {
           enabled={canSend}
           placeholder={conn !== 'online' ? 'Offline. Reconnect from the account menu to send.' : editing ? 'Edit your message' : props.omemo?.enabled ? `Encrypted message to ${title}` : `Message ${title}`}
           onSend={send}
-          onInput={props.onInput}
+          onInput={onDraft}
           onAttach={props.onAttach && !editing ? props.onAttach : undefined}
           above={bar}
           prefill={fill}

@@ -4,6 +4,7 @@
 // Spacebar UI state. A separate pure reducer from the XMPP one: the two
 // sessions run side by side and never share state.
 
+import { emojiFit, emojiText, findEmoji } from './emoji';
 import { mdPlain } from './markdown';
 import { dayLabel, nextSeq, type Notice } from './model';
 import type {
@@ -24,11 +25,13 @@ import type {
   SbReaction,
   SbRelationship,
   SbReply,
+  SbSticker,
   SbRole,
   SbUser,
   SbNotify,
   SbNotifyChan,
   SbGif,
+  SbPublicGuild,
   SbBanEntry,
   SbInviteEntry,
   SbSession,
@@ -56,7 +59,7 @@ export interface SbMsg {
   /** Message type (0 when unset: plain text). */
   kind?: number;
   embeds?: SbEmbed[];
-  stickers?: string[];
+  stickers?: SbSticker[];
   reply?: SbReply | null;
   forwarded?: boolean;
   poll?: SbPoll | null;
@@ -183,6 +186,8 @@ export interface SbState {
   mutedDms: string[];
   /** Your private notes by user id (undefined: not loaded). */
   notes: Record<string, string>;
+  /** The instance's public servers (guilds null while the first page loads). */
+  discover: { guilds: SbPublicGuild[] | null; more: boolean; loading: boolean; error?: string | null } | null;
   /** The GIF picker's results (gifs null while loading). */
   gifs: { query: string; gifs: SbGif[] | null; error?: string | null } | null;
   /** Who reacted, for one emoji on one message (users null while loading). */
@@ -263,6 +268,7 @@ export const sbInitial: SbState = {
   mutedDms: [],
   notes: {},
   gifs: null,
+  discover: null,
   reactors: null,
   bans: {},
   invites: {},
@@ -323,6 +329,7 @@ export type SbAction =
   | { t: 'mutedDms'; ids: string[] }
   /** The GIF picker asked for this (null: closed). */
   | { t: 'gifs'; query: string | null }
+  | { t: 'discover'; more?: boolean; close?: boolean }
   | { t: 'reactors'; at: { channelId: string; messageId: string; emoji: string } | null }
   | { t: 'loadList'; what: 'bans' | 'invites' | 'sessions'; guild?: string }
   /** The account page closed: forget what it showed (addresses, setup codes). */
@@ -395,7 +402,8 @@ const idTime = (id: string) => Math.floor(Number(id) / 4194304) + 1420070400000;
 /**
  * Mark (in `chans`) the channels whose newest message you haven't read. The instance only keeps a
  * read state for channels you opened, wrote in or were named in. A server's other text channels
- * count as unread when something was written since you joined; threads and DMs without one don't.
+ * count as unread when something was written since you joined, and so do its threads until they are
+ * archived; DMs without one don't.
  */
 function markBehind(chans: Record<string, SbChan>, pings: Record<string, number>, list: SbChannel[], joined?: string | null) {
   const since = joined ? Date.parse(joined) : NaN;
@@ -404,7 +412,7 @@ function markBehind(chans: Record<string, SbChan>, pings: Record<string, number>
     if (!last) continue;
     const c = chans[ch.id] ?? emptyChan();
     const known = !!c.lastRead || ch.id in pings;
-    const behind = known ? !c.lastRead || idCmp(last, c.lastRead) > 0 : (ch.kind === 0 || ch.kind === 5) && idTime(last) > since;
+    const behind = known ? !c.lastRead || idCmp(last, c.lastRead) > 0 : (chanText(ch.kind) || (isThread(ch.kind) && !ch.archived)) && idTime(last) > since;
     if (behind) chans[ch.id] = { ...c, unread: Math.max(c.unread, 1), mentions: Math.max(c.mentions ?? 0, pings[ch.id] ?? 0) };
   }
 }
@@ -800,6 +808,12 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       return { ...s, notes: { ...s.notes, [ev.user_id]: ev.note } };
     case 'sb_emojis':
       return { ...s, guilds: s.guilds.map((g) => (g.id === ev.guild_id ? { ...g, emojis: ev.emojis } : g)) };
+    case 'sb_discover': {
+      const d = s.discover;
+      if (!d) return s;
+      const old = ev.offset ? d.guilds ?? [] : [];
+      return { ...s, discover: { guilds: [...old, ...ev.guilds.filter((g) => !old.some((x) => x.id === g.id))], more: ev.error && ev.offset ? d.more : ev.more, loading: false, error: ev.error } };
+    }
     case 'sb_gifs':
       return s.gifs && s.gifs.query === ev.query ? { ...s, gifs: { query: ev.query, gifs: ev.gifs, error: ev.error } } : s;
     case 'sb_reactors':
@@ -1015,7 +1029,9 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       const c = s.chans[ev.channel_id];
       if (!c) return withChan(s, ev.channel_id, (x) => ({ ...x, lastRead: ev.message_id }));
       const lastRead = newer(c.lastRead, ev.message_id);
-      const newest = c.messages.reduce<string | null>((a, m) => (m.id ? newer(a, m.id) : a), null);
+      // Read up to there: what came after it (a page we hold, or the channel's own last message) is still unread.
+      const place = s.dms.find((d) => d.id === ev.channel_id) ?? s.guilds.reduce<SbChannel | undefined>((a, g) => a ?? g.channels?.find((x) => x.id === ev.channel_id), undefined);
+      const newest = ackTarget(s, ev.channel_id, place);
       const caughtUp = !newest || idCmp(lastRead!, newest) >= 0;
       return withChan(s, ev.channel_id, (x) => ({ ...x, lastRead, ...(caughtUp ? { unread: 0, mentions: 0 } : {}) }));
     }
@@ -1051,7 +1067,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       // A message image that couldn't be loaded is kept as '' (shows "no preview").
       if (ev.data) return { ...s, images: { ...s.images, [ev.key]: ev.data } };
       // Same for custom emoji, so a missing one isn't asked for again and again.
-      return (ev.key.startsWith('m:') || ev.key.startsWith('e:')) && s.images[ev.key] === undefined ? { ...s, images: { ...s.images, [ev.key]: '' } } : s;
+      return (ev.key.startsWith('m:') || ev.key.startsWith('e:') || ev.key.startsWith('st:')) && s.images[ev.key] === undefined ? { ...s, images: { ...s.images, [ev.key]: '' } } : s;
     case 'sb_mentions': {
       const l = s.mentionList;
       if (!l) return s;
@@ -1230,6 +1246,9 @@ function reduceInner(s: SbState, a: SbAction): SbState {
       return { ...s, invite: null };
     case 'mutedDms':
       return { ...s, mutedDms: a.ids };
+    case 'discover':
+      if (a.close) return s.discover ? { ...s, discover: null } : s;
+      return { ...s, discover: a.more && s.discover ? { ...s.discover, loading: true, error: null } : { guilds: null, more: false, loading: true } };
     case 'gifs':
       return { ...s, gifs: a.query === null ? null : { query: a.query, gifs: null } };
     case 'reactors':
@@ -1986,13 +2005,16 @@ export function unreadRows(s: SbState, view: string, under?: string): InboxRow[]
 export interface TextPart {
   text: string;
   /** user / role / channel mention, or @everyone/@here. */
-  kind?: 'user' | 'role' | 'chan' | 'all' | 'emoji';
+  kind?: 'user' | 'role' | 'chan' | 'all' | 'emoji' | 'command' | 'place';
   id?: string;
   /** A mention of you (or @everyone/@here). */
   me?: boolean;
 }
 
-const TOKENS = /<@!?(\d+)>|<#(\d+)>|<@&(\d+)>|<t:(-?\d{1,13})(?::([tTdDfFR]))?>|<a?:(\w+):(\d+)>|@(everyone|here)\b/g;
+const TOKENS = /<@!?(\d+)>|<#(\d+)>|<@&(\d+)>|<t:(-?\d{1,13})(?::([tTdDfFR]))?>|<a?:(\w+):(\d+)>|@(everyone|here)\b|<\/([^:>\n]{1,100}):\d+>|<id:(customize|browse|guide|home|linked-roles)(?::\d+)?>/g;
+
+/** What Discord calls the parts of a server that `<id:…>` links to. */
+const PLACES: Record<string, string> = { customize: 'Channels & Roles', browse: 'Browse Channels', guide: 'Server Guide', home: 'Server Guide', 'linked-roles': 'Linked Roles' };
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -2087,6 +2109,8 @@ export function readableParts(
     else if (x[3]) out.push({ text: `@${roles.get(x[3]) ?? 'role'}`, kind: 'role', id: x[3], me: myRoles.includes(x[3]) });
     else if (x[4]) plain(stamp(Number(x[4]), x[5] || 'f'));
     else if (x[6]) out.push({ text: `:${x[6]}:`, kind: 'emoji', id: x[7] });
+    else if (x[9]) out.push({ text: `/${x[9]}`, kind: 'command' });
+    else if (x[10]) out.push({ text: PLACES[x[10]], kind: 'place' });
     else out.push({ text: `@${x[8]}`, kind: 'all', me: true });
   }
   plain(content.slice(at));
@@ -2139,6 +2163,12 @@ export function ackTarget(s: Pick<SbState, 'chans'>, channelId: string, c?: SbCh
   let best = c?.last_message_id ?? null;
   for (const m of s.chans[channelId]?.messages ?? []) if (m.id) best = newer(best, m.id);
   return best;
+}
+
+/** The status you chose, as others see it (`invisible` for offline). */
+export function myStatus(s: Pick<SbState, 'settings' | 'me' | 'presence'>): 'online' | 'idle' | 'dnd' | 'invisible' {
+  const st = s.settings?.status ?? ((s.me && s.presence[s.me.id]) || 'online');
+  return st === 'idle' || st === 'dnd' ? st : st === 'invisible' || st === 'offline' ? 'invisible' : 'online';
 }
 
 /** Everything that pings you, across servers and DMs (the bell's badge). */
@@ -2335,16 +2365,63 @@ export const SEARCH_PAGE = 25;
 
 // ---- Custom emoji ----
 
-/** `:name:` typed in a message → the server's custom emoji (this server's first). Code is left alone. */
+/** `:name:` typed in a message → the emoji: a server's own (this server's first), else the standard one. Code is left alone. */
 export function applyEmoji(text: string, guilds: SbGuild[], here?: string | null): string {
-  if (!/:\w{2,32}:/.test(text)) return text;
-  const byName = new Map<string, SbEmoji>();
-  for (const g of [...guilds].sort((a, b) => Number(b.id === here) - Number(a.id === here))) for (const e of g.emojis ?? []) if (!byName.has(e.name)) byName.set(e.name, e);
-  // Code, and emoji already written as <:name:id>, pass through.
-  return text.replace(/```[\s\S]*?```|`[^`]*`|<a?:\w+:\d+>|https?:\/\/\S+|:(\w{2,32}):/g, (all, name) => {
-    const e = name ? byName.get(name) : undefined;
-    return e ? `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>` : all;
+  let byName: Map<string, SbEmoji> | null = null;
+  return emojiText(text, (name) => {
+    if (!byName) {
+      byName = new Map();
+      for (const g of [...guilds].sort((a, b) => Number(b.id === here) - Number(a.id === here))) for (const e of g.emojis ?? []) if (!byName.has(e.name)) byName.set(e.name, e);
+    }
+    const e = byName.get(name);
+    return e && `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`;
   });
+}
+
+/** Public servers a search leaves: by name, description or category. */
+export function findPublic(list: SbPublicGuild[], query: string): SbPublicGuild[] {
+  const q = query.trim().toLowerCase();
+  return q ? list.filter((g) => [g.name, g.description, g.category].some((x) => x?.toLowerCase().includes(q))) : list;
+}
+
+/** Where a link into this instance points (`https://…/channels/<server or @me>/<channel>/<message>`), if you can see it here. */
+export function sbPlace(s: Pick<SbState, 'guilds' | 'dms'>, url: string): { guild: string | null; channel: string; message: string | null; label: string } | null {
+  const m = /^https?:\/\/[^/\s]+\/channels\/(@me|\d+)\/(\d+)(?:\/(\d+))?\/?$/.exec(url);
+  if (!m) return null;
+  if (m[1] === '@me') {
+    const d = s.dms.find((x) => x.id === m[2]);
+    return d ? { guild: null, channel: d.id, message: m[3] ?? null, label: dmTitle(d) } : null;
+  }
+  const c = s.guilds.find((g) => g.id === m[1])?.channels?.find((x) => x.id === m[2]);
+  return c ? { guild: m[1], channel: c.id, message: m[3] ?? null, label: `#${c.name ?? 'channel'}` } : null;
+}
+
+/** One emoji to offer while its name is typed. */
+export interface EmojiHint {
+  name: string;
+  /** A standard emoji… */
+  emoji?: string;
+  /** …or a server's own. */
+  id?: string;
+}
+
+/** What `:thu` could become: this server's emoji, your other servers', then the standard ones, best fits first. */
+export function emojiHints(q: string, guilds: SbGuild[], here?: string | null, limit = 6): EmojiHint[] {
+  const own: { h: EmojiHint; fit: number }[] = [];
+  const seen = new Set<string>();
+  for (const g of [...guilds].sort((a, b) => Number(b.id === here) - Number(a.id === here)))
+    for (const e of g.emojis ?? []) {
+      const fit = emojiFit(e.name, q);
+      // Of two with one name, the first is what sending it gives.
+      if (fit < 0 || seen.has(e.name)) continue;
+      seen.add(e.name);
+      own.push({ h: { name: e.name, id: e.id }, fit });
+    }
+  const std = findEmoji(q, limit).map((e) => ({ h: { name: e.names.find((n) => emojiFit(n, q) >= 0) ?? e.names[0], emoji: e.emoji }, fit: Math.max(0, Math.min(...e.names.map((n) => (emojiFit(n, q) < 0 ? 3 : emojiFit(n, q))))) }));
+  return [...own, ...std]
+    .sort((a, b) => a.fit - b.fit)
+    .slice(0, limit)
+    .map((x) => x.h);
 }
 
 /** Files named SPOILER_… are covered until tapped. */
@@ -2443,15 +2520,6 @@ export function emojiOnly(content: string): JumboEmoji[] | null {
   if (!between(t.slice(at))) return null;
   return out.length && out.length <= 27 ? out : null;
 }
-
-/** Common emoji for the full reaction picker, by group. */
-export const EMOJI_GROUPS: { label: string; list: string[] }[] = [
-  { label: 'Smileys', list: ['😀', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '😉', '😊', '😇', '🥰', '😍', '🤩', '😘', '😋', '😛', '😜', '🤪', '🤗', '🤔', '🤨', '😐', '😑', '😶', '🙄', '😏', '😬', '😌', '😴', '🤒', '🤯', '🥳', '😎', '🤓', '😕', '😟', '😮', '😲', '😳', '🥺', '😢', '😭', '😱', '😤', '😡', '🤬', '💀'] },
-  { label: 'Gestures', list: ['👍', '👎', '👏', '🙌', '👋', '🤝', '🙏', '✌️', '🤞', '🤙', '👌', '🤌', '👀', '💪', '🫡', '🫶'] },
-  { label: 'Hearts', list: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '💔', '💯', '✨', '🔥'] },
-  { label: 'Things', list: ['🎉', '🎊', '🎁', '🏆', '⭐', '🌟', '☕', '🍕', '🍰', '🍻', '🎮', '🎵', '📌', '📎', '💡', '⏰', '✅', '❌', '⚠️', '❓', '❗', '➕', '🚀', '🐛'] },
-  { label: 'Nature', list: ['🐶', '🐱', '🦊', '🐻', '🐼', '🐸', '🐧', '🦄', '🐝', '🌱', '🌸', '🌈', '☀️', '🌙', '❄️', '🌊'] },
-];
 
 // ---- Channel permission overwrites ----
 
