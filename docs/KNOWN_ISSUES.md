@@ -165,7 +165,9 @@ only, certificates a user installed are not trusted, no iOS.
 - **Android updates (0.2.0):** Settings › About checks this project's GitHub releases
   (and, unless switched off, so does each start). A release offers an update only if
   it carries `update.json` (see [DEVELOPMENT.md](DEVELOPMENT.md), Making a release). The APK's checksum, package,
-  version and signing certificate are checked before Android's installer asks you.
+  version and signing certificate are checked before Android's installer sees it. After
+  0.5.4, Android 12 and later no longer asks a second time, and a notification says when
+  it is done; Play Protect still asks about versions Google hasn't seen.
   Tested on the emulator: a release-signed older build found 0.2.0-alpha, downloaded and
   checked it, and installed it after Android's confirmation. Google Play Protect may ask
   to scan the app first. Android closes Arkta to update it; open it again afterwards.

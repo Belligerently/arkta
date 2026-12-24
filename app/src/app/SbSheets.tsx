@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from '@lynx-js/react';
 import { Scrim, Btn, Checkbox, Field, Icon, IconBtn, Spinner, Tabs, mo, usePalette } from './ui';
 import type { Command, SbChannel, SbGuild, SbOverwrite, SbRole } from './xmpp';
-import { overwritePerms, ROLE_PERMS, VOICE, inviteCode, myTopRole, overwriteBit, roleHas, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
+import { overwritePerms, ROLE_PERMS, VOICE, inviteCode, myTopRole, overwriteBit, roleHas, roleInk, setBit, withOverwriteBit, type SbState, type Tri } from './sbmodel';
 
 import { SlowPicker } from './SbExtras';
 
@@ -351,6 +351,14 @@ export function ChannelSheet({
 
 const SWATCHES = [0, 0x1abc9c, 0x2ecc71, 0x3498db, 0x9b59b6, 0xe91e63, 0xf1c40f, 0xe67e22, 0xe74c3c, 0x95a5a6, 0x607d8b, 0x11806a];
 
+/** The same colours cut to `n`, or filled up with ones not used yet. */
+function withColors(colors: number[], n: number): number[] {
+  const out = colors.slice(0, n);
+  if (n > 1 && !out[0]) out[0] = 0x3498db;
+  for (const c of [0x9b59b6, 0xe91e63, 0x1abc9c]) if (out.length < n && !out.includes(c)) out.push(c);
+  return out;
+}
+
 /** Edit one role: name, colour, listed separately, permissions, delete. */
 export function RoleEditor({
   s,
@@ -372,7 +380,8 @@ export function RoleEditor({
   // You can only edit roles below your own highest one (the owner edits all).
   const locked = role.position >= myTopRole(s, guild) && guild.owner_id !== s.me?.id;
   const name = useRef(role.name);
-  const update = (patch: { name?: string; color?: number; hoist?: boolean; permissions?: string }) =>
+  const colors = [role.color, ...(role.blend ?? [])];
+  const update = (patch: { name?: string; colors?: number[]; hoist?: boolean; permissions?: string }) =>
     command({ type: 'sb_update_role', guild_id: guild.id, role_id: role.id, ...patch });
   const saveName = () => {
     const n = name.current.trim();
@@ -403,18 +412,35 @@ export function RoleEditor({
               <Btn label="Save name" kind="secondary" disabled={locked} onTap={saveName} />
             </view>
             <text className="LoginLabel">Colour</text>
-            <view className="SbSwatches">
-              {SWATCHES.map((c) => (
-                <view
-                  key={c}
-                  className={`SbSwatch ${role.color === c ? 'SbSwatch-on' : ''}`}
-                  style={{ backgroundColor: c ? hex(c) : p.ring }}
-                  bindtap={() => !locked && role.color !== c && update({ color: c })}
-                >
-                  {role.color === c ? <Icon name="check" color={c ? '#ffffff' : p.text} size={13} stroke={2.4} /> : null}
-                </view>
-              ))}
-            </view>
+            <Tabs
+              value={String(colors.length)}
+              onChange={(n) => !locked && update({ colors: withColors(colors, Number(n)) })}
+              options={[
+                { value: '1', label: 'Solid' },
+                { value: '2', label: 'Gradient' },
+                { value: '3', label: 'Three' },
+              ]}
+            />
+            {colors.length > 1 ? (
+              <text className="SbRolePreview L1 Glow" text-maxline="1" style={roleInk(role)}>
+                {role.name}
+              </text>
+            ) : null}
+            {colors.map((cur, i) => (
+              <view key={i} className="SbSwatches SbSwatchRow">
+                {/* "None" only for a role with one colour. */}
+                {SWATCHES.filter((c) => c || colors.length === 1).map((c) => (
+                  <view
+                    key={c}
+                    className={`SbSwatch ${cur === c ? 'SbSwatch-on' : ''}`}
+                    style={{ backgroundColor: c ? hex(c) : p.ring }}
+                    bindtap={() => !locked && cur !== c && update({ colors: colors.map((x, j) => (j === i ? c : x)) })}
+                  >
+                    {cur === c ? <Icon name="check" color={c ? '#ffffff' : p.text} size={13} stroke={2.4} /> : null}
+                  </view>
+                ))}
+              </view>
+            ))}
             <view className="SbRoleToggle">
               <Checkbox on={role.hoist} label="Show members with this role separately" hint="They get their own group in the member list." onChange={(v) => !locked && update({ hoist: v })} />
             </view>

@@ -19,6 +19,7 @@ import type {
   SbMember,
   SbAttachment,
   SbPoll,
+  SbBadge,
   SbProfile,
   SbReaction,
   SbRelationship,
@@ -138,6 +139,8 @@ export interface SbState {
   members: Record<string, Record<string, SbMember>>;
   /** guild id → member list from the gateway. */
   lists: Record<string, SbMemberList>;
+  /** Members per role id, by server id, as the instance last counted them. */
+  roleCounts: Record<string, Record<string, number>>;
   presence: Record<string, string>;
   /** Who is in a voice channel, by user id. */
   voice: Record<string, SbVoiceState>;
@@ -237,6 +240,7 @@ export const sbInitial: SbState = {
   notices: [],
   members: {},
   lists: {},
+  roleCounts: {},
   presence: {},
   voice: {},
   call: null,
@@ -581,6 +585,19 @@ function msgUsers(m: import('./xmpp').SbMessage): (SbUser | null | undefined)[] 
   return [m.author, ...(m.mentions ?? []), m.reply?.author];
 }
 
+/** Someone joined (`who`) or left: the server's count, and the list when it is loaded. */
+function counted(s: SbState, guildId: string, by: 1 | -1, who?: SbMember): SbState {
+  const list = s.lists[guildId];
+  const known = !!who && !!list?.entries.some((e) => e.member.user.id === who.user.id);
+  if (known) return s;
+  const add: SbListEntry[] = who ? [{ group: 'joined', member: who, status: s.presence[who.user.id] ?? 'offline' }] : [];
+  return {
+    ...s,
+    lists: list ? { ...s.lists, [guildId]: { ...list, memberCount: Math.max(0, list.memberCount + by), entries: [...list.entries, ...add] } } : s.lists,
+    guilds: s.guilds.map((g) => (g.id === guildId && g.member_count != null ? { ...g, member_count: Math.max(0, g.member_count + by) } : g)),
+  };
+}
+
 function putMember(s: SbState, m: SbMember): SbState {
   const g = s.members[m.guild_id] ?? {};
   return withUsers({ ...s, members: { ...s.members, [m.guild_id]: { ...g, [m.user.id]: m } } }, [m.user]);
@@ -752,7 +769,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       const guilds = s.guilds.slice();
       if (i >= 0) {
         const old = guilds[i];
-        guilds[i] = { ...ev.guild, channels: ev.guild.channels ?? old.channels, roles: ev.guild.roles ?? old.roles, emojis: ev.guild.emojis ?? old.emojis };
+        guilds[i] = { ...ev.guild, member_count: old.member_count ?? ev.guild.member_count, channels: ev.guild.channels ?? old.channels, roles: ev.guild.roles ?? old.roles, emojis: ev.guild.emojis ?? old.emojis };
       } else guilds.push(ev.guild);
       // Channels that weren't in READY (listed on their own, or the server was away): what is unread there?
       const had = new Set((i >= 0 ? s.guilds[i].channels ?? [] : []).map((c) => c.id));
@@ -762,8 +779,19 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       const n: SbState = { ...s, guilds, chans };
       return s.goGuild === ev.guild.id ? switchGuild(n, ev.guild.id) : n;
     }
-    case 'sb_member':
-      return putMember(s, ev.member);
+    case 'sb_member': {
+      const n = putMember(s, ev.member);
+      return ev.joined ? counted(n, ev.member.guild_id, 1, ev.member) : n;
+    }
+    case 'sb_role_counts': {
+      const list = s.lists[ev.guild_id];
+      return {
+        ...s,
+        roleCounts: { ...s.roleCounts, [ev.guild_id]: ev.counts },
+        lists: list ? { ...s.lists, [ev.guild_id]: { ...list, memberCount: ev.total } } : s.lists,
+        guilds: s.guilds.map((g) => (g.id === ev.guild_id ? { ...g, member_count: ev.total } : g)),
+      };
+    }
     case 'sb_notify':
       return { ...s, notify: { ...s.notify, [ev.settings.guild_id]: ev.settings } };
     case 'sb_done':
@@ -791,6 +819,8 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
           ...s.lists,
           [ev.guild_id]: mergeList(s.lists[ev.guild_id], ev),
         },
+        // Counted just now; what servers come with is a tally that drifts.
+        guilds: s.guilds.map((g) => (g.id === ev.guild_id && g.member_count !== ev.member_count ? { ...g, member_count: ev.member_count } : g)),
       };
       const presence = { ...n.presence };
       const activity = { ...n.activity };
@@ -858,7 +888,8 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       return { ...s, guilds };
     }
     case 'sb_profile': {
-      if (!s.profile || s.profile.userId !== ev.user_id) return s;
+      // Also asked for to learn a name (a server's owner).
+      if (!s.profile || s.profile.userId !== ev.user_id) return withUsers(s, [ev.user]);
       const { type: _t, ...data } = ev;
       return withUsers({ ...s, profile: { ...s.profile, data } }, [ev.user]);
     }
@@ -998,11 +1029,15 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       return s.me && s.me.id === ev.user.id ? { ...n, me: { ...s.me, ...ev.user } } : n;
     }
     case 'sb_member_removed': {
-      const g = s.members[ev.guild_id];
-      if (!g?.[ev.user_id]) return s;
-      const rest = { ...g };
+      const rest = { ...s.members[ev.guild_id] };
       delete rest[ev.user_id];
-      return { ...s, members: { ...s.members, [ev.guild_id]: rest } };
+      const list = s.lists[ev.guild_id];
+      const n: SbState = {
+        ...s,
+        members: { ...s.members, [ev.guild_id]: rest },
+        lists: list ? { ...s.lists, [ev.guild_id]: { ...list, entries: list.entries.filter((e) => e.member.user.id !== ev.user_id) } } : s.lists,
+      };
+      return ev.left ? counted(n, ev.guild_id, -1) : n;
     }
     case 'sb_recipient': {
       const dms = s.dms.map((d) => {
@@ -1047,6 +1082,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       n = { ...n, failed: { ...n.failed, [ev.code]: { n: (n.failed[ev.code]?.n ?? 0) + 1, message: ev.message } } };
       if (FORM_CODES.includes(ev.code)) return n;
       if (ev.code === 'sb_profile' && n.profile && !n.profile.data) return { ...n, profile: { ...n.profile, error: ev.message } };
+      if (ev.code === 'sb_profile' && !n.profile) return n;
       if (ev.code === 'sb_invite' && n.invite) return { ...n, invite: { ...n.invite, error: ev.message } };
       if (ev.code === 'sb_pins' && n.pins && !n.pins.messages) return { ...n, pins: { ...n.pins, error: ev.message } };
       if ((!s.signedIn || s.conn !== 'online') && LOGIN_CODES.includes(ev.code)) return { ...n, loginError: ev.message, busy: false };
@@ -1627,10 +1663,85 @@ export function memberRoles(g: SbGuild | undefined, m: SbMember | undefined): Sb
   return g.roles.filter((r) => ids.has(r.id));
 }
 
+/** Your chat with yourself: Spacebar lets you write there, but there is nobody to call. */
+export function isSelfDm(d: SbChannel, me: string | undefined): boolean {
+  return d.kind === 1 && d.recipients.every((u) => u.id === me);
+}
+
+const css = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+
+/** A role's colour as a background: plain, or its gradient. */
+export function rolePaint(r: Pick<SbRole, 'color' | 'blend'>): { backgroundColor: string } | { backgroundImage: string } {
+  return r.blend?.length ? { backgroundImage: `linear-gradient(135deg, ${[r.color, ...r.blend].map(css).join(', ')})` } : { backgroundColor: css(r.color) };
+}
+
+/** How a name with this role looks: its colour, or a gradient with a soft glow around it. */
+export function roleInk(r: Pick<SbRole, 'color' | 'blend'>): NameInk {
+  if (!r.blend?.length) return { color: css(r.color) };
+  return { color: `linear-gradient(90deg, ${[r.color, ...r.blend].map(css).join(', ')})`, textShadow: `0px 0px 7px ${css(r.color)}80` };
+}
+export type NameInk = { color: string; textShadow?: string };
+/** Room for the glow: Android cuts it off at the edge of the text's box. */
+export const inkClass = (i: NameInk | null | undefined) => (i?.textShadow ? ' Glow' : '');
+
+/** The highest coloured role decides a member's name colour. */
+const inkRole = (g: SbGuild | undefined, m: SbMember | undefined) => memberRoles(g, m).find((x) => x.color !== 0);
+
 /** The colour of a member's highest coloured role, as `#rrggbb`. */
 export function roleColor(g: SbGuild | undefined, m: SbMember | undefined): string | null {
-  const r = memberRoles(g, m).find((x) => x.color !== 0);
-  return r ? `#${r.color.toString(16).padStart(6, '0')}` : null;
+  const r = inkRole(g, m);
+  return r ? css(r.color) : null;
+}
+
+/** The same with its gradient and glow, for the name itself. */
+export function nameInk(g: SbGuild | undefined, m: SbMember | undefined): NameInk | null {
+  const r = inkRole(g, m);
+  return r ? roleInk(r) : null;
+}
+
+/** The highest role with an icon: it goes beside the name. */
+export function iconRole(g: SbGuild | undefined, m: SbMember | undefined): SbRole | undefined {
+  return memberRoles(g, m).find((x) => x.icon || x.emoji);
+}
+
+/** Discord's profile flags, by bit. */
+const FLAGS: [bit: number, label: string][] = [
+  [0, 'Staff'],
+  [1, 'Partner'],
+  [2, 'HypeSquad Events'],
+  [3, 'Bug Hunter'],
+  [6, 'HypeSquad Bravery'],
+  [7, 'HypeSquad Brilliance'],
+  [8, 'HypeSquad Balance'],
+  [9, 'Early Supporter'],
+  [14, 'Bug Hunter, gold'],
+  [17, 'Early Verified Bot Developer'],
+  [18, 'Moderator Programs Alumni'],
+  [22, 'Active Developer'],
+];
+
+/** A profile's badges: the instance's own, then the ones its flags stand for. */
+export function profileBadges(d: Pick<SbProfile, 'badges' | 'flags'>): SbBadge[] {
+  const own = d.badges ?? [];
+  const said = new Set(own.map((b) => b.description.toLowerCase()));
+  const bits = FLAGS.filter(([b, label]) => (d.flags ?? 0) & (1 << b) && !said.has(label.toLowerCase()));
+  return [...own, ...bits.map(([b, label]) => ({ id: `flag${b}`, description: label }))];
+}
+
+/** 1234 → "1,234" (Android's engine doesn't do it). */
+export const num = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
+
+/** Everyone in a server, as well as it is known (null: not yet). */
+export function memberTotal(s: Pick<SbState, 'lists'>, g: SbGuild): number | null {
+  return s.lists[g.id]?.memberCount ?? g.member_count ?? null;
+}
+
+/**
+ * Whether everybody online is loaded. The instance lists them first, so someone offline in the
+ * list means they all came before.
+ */
+export function onlineAll(list: SbMemberList): boolean {
+  return list.entries.length >= list.memberCount || list.entries.some((e) => !ONLINE.has(e.status) && e.group !== 'joined');
 }
 
 /** Name shown for a user in a guild: nickname, then display name. */
@@ -1696,7 +1807,9 @@ export function memberGroups(
     if (xs?.length) out.push({ id: r.id, label: r.name, count: xs.length, entries: sorted(xs) });
   }
   if (online.length) out.push({ id: 'online', label: 'Online', count: online.length, entries: sorted(online) });
-  if (offline.length) out.push({ id: 'offline', label: 'Offline', count: offline.length, entries: sorted(offline) });
+  // The people not loaded yet are offline too, once somebody offline is.
+  const rest = onlineAll(list) ? Math.max(0, list.memberCount - seen.size) : 0;
+  if (offline.length) out.push({ id: 'offline', label: 'Offline', count: offline.length + rest, entries: sorted(offline) });
   return out;
 }
 
@@ -1704,6 +1817,8 @@ export function memberGroups(
 function mergeList(old: SbMemberList | undefined, ev: Extract<BackendEvent, { type: 'sb_member_list' }>): SbMemberList {
   const start = ev.start ?? 0;
   const next = start + MEMBER_PAGE;
+  // Nobody at all: past the end (you are always in the list yourself). Nothing more to ask for.
+  if (old && !ev.entries.length) return { ...old, memberCount: ev.member_count, next: Number.MAX_SAFE_INTEGER };
   if (!old || start === 0) {
     return { groups: ev.groups, entries: ev.entries, memberCount: ev.member_count, onlineCount: ev.online_count, next };
   }

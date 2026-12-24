@@ -104,6 +104,7 @@ class ArktaHost(private val app: Context) {
             "sb_delete_channel",
             "sb_create_role",
             "sb_update_role",
+            "sb_role_counts",
             "sb_delete_role",
             "sb_member_role",
             "sb_create_thread",
@@ -511,7 +512,7 @@ class ArktaHost(private val app: Context) {
                             val f = updater.download(info) { got, total ->
                                 emitGlobal("app:updateProgress", Json.reply(true, "got" to got.toDouble(), "total" to total.toDouble()))
                             }
-                            updater.install(f)
+                            updater.install(f, info)
                             Json.reply(true)
                         } catch (e: Exception) {
                             Json.reply(false, "message" to (e.message ?: "The update couldn't be downloaded."))

@@ -21,8 +21,8 @@
 .XStatusField { display: flex; flex-direction: column; padding: 2px 8px 6px 8px; }
 /* Corrections and replies. The tools sit beside the bubble; their padding keeps
    the pointer inside while it crosses from the bubble to them. */
-.XBubbleWrap { position: relative; display: flex; flex-direction: column; }
-.XBubbleWrap-own { align-items: flex-end; }
+.XBubbleWrap { position: relative; display: flex; flex-direction: column; align-items: flex-start; max-width: 78%; }
+.XBubbleWrap-own { align-items: flex-end; max-width: 72%; }
 .XTools { position: absolute; top: 2px; display: flex; flex-direction: row; justify-content: center; }
 .XToolsPill { display: flex; flex-direction: row; align-items: center; height: 32px; padding: 0px 3px; border-radius: 9px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 2px 8px var(--shadow-soft); }
 .XQuote { display: flex; flex-direction: column; padding: 4px 9px 5px 9px; margin: 1px 0px 6px 0px; border-radius: 6px; border-left-width: 3px; border-left-style: solid; cursor: pointer; }

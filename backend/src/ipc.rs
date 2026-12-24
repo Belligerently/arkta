@@ -271,8 +271,9 @@ pub enum Command {
         role_id: String,
         #[serde(default)]
         name: Option<String>,
+        /// One colour, two (a gradient) or three ("holographic").
         #[serde(default)]
-        color: Option<u32>,
+        colors: Option<Vec<u32>>,
         #[serde(default)]
         hoist: Option<bool>,
         /// Decimal permission bitfield.
@@ -642,6 +643,10 @@ pub enum Command {
         /// First member to list (0, 300, 600…); each request covers 300.
         #[serde(default)]
         start: u32,
+    },
+    /// How many members a server has, and each of its roles (answered by `sb_role_counts`).
+    SbRoleCounts {
+        guild_id: String,
     },
     /// A user's profile, with their membership in `guild_id` if given.
     SbProfile {
@@ -1234,10 +1239,28 @@ pub struct SbRole {
     pub name: String,
     /// 0xRRGGBB; 0 = no colour.
     pub color: u32,
+    /// The colours after `color`: one makes a gradient, two the "holographic" style.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blend: Vec<u32>,
+    /// Icon hash; the image arrives as `sb_avatar` (key `ri:<id>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// An emoji instead of a picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
     pub position: i64,
     /// Shown as its own group in the member list.
     pub hoist: bool,
     pub permissions: String,
+}
+
+/// A badge the instance gave someone.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SbBadge {
+    pub id: String,
+    pub description: String,
+    /// Picture hash; the image arrives as `sb_avatar` (key `b:<hash>`).
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -1955,6 +1978,16 @@ pub enum Event {
     /// A guild member's roles or nickname (from messages, updates, profiles).
     SbMember {
         member: SbMember,
+        /// They just joined.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        joined: bool,
+    },
+    /// Members per role, counted by the instance.
+    SbRoleCounts {
+        guild_id: String,
+        /// Everyone in the server.
+        total: u64,
+        counts: std::collections::BTreeMap<String, u64>,
     },
     /// The member list for a guild (op 14 answer).
     SbMemberList {
@@ -2020,6 +2053,9 @@ pub enum Event {
         member: Option<SbMember>,
         /// Servers you both are in (ids; the instance's list).
         mutual_guilds: Vec<String>,
+        badges: Vec<SbBadge>,
+        /// Discord's `public_flags`, which stand for badges too.
+        flags: u64,
     },
     SbInvite {
         channel_id: String,
@@ -2069,6 +2105,9 @@ pub enum Event {
     SbMemberRemoved {
         guild_id: String,
         user_id: String,
+        /// The instance's own news of it (and not only this client's kick or ban going
+        /// through, which it follows): count them out once.
+        left: bool,
     },
     /// Someone was added to or left a group DM.
     SbRecipient {

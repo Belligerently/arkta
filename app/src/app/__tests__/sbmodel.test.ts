@@ -3,7 +3,7 @@
 
 import { describe, expect, it, test } from '@rstest/core';
 import { initialState, reduce } from '../model.js';
-import { HOME, KEEP_BACKGROUND, imageOnly, linkShownAsImage, applyMentions, applyReaction, mentionCandidates, mentionsIn, pingsMe, channelGroups, inVoice, tapDeafen, tapMic, voiceAccess, friendRows, idCmp, inviteCode, parseTag, readable, sbInitial, sbReduce, sbTimeline, setBit, typingLine, unreadIn, userTag, type SbState } from '../sbmodel.js';
+import { num, isSelfDm, memberTotal, onlineAll, profileBadges, roleInk, rolePaint, HOME, KEEP_BACKGROUND, imageOnly, linkShownAsImage, applyMentions, applyReaction, mentionCandidates, mentionsIn, pingsMe, channelGroups, inVoice, tapDeafen, tapMic, voiceAccess, friendRows, idCmp, inviteCode, parseTag, readable, sbInitial, sbReduce, sbTimeline, setBit, typingLine, unreadIn, userTag, type SbState } from '../sbmodel.js';
 import type { BackendEvent, SbChannel, SbGuild, SbMessage, SbUser } from '../xmpp.js';
 
 const ev = (s: SbState, e: BackendEvent) => sbReduce(s, { t: 'event', ev: e });
@@ -821,5 +821,78 @@ describe('channels without a read state', () => {
     for (const id of ['10', '11']) s = ev(s, { type: 'sb_ack', channel_id: id, message_id: recent });
     s = ev(s, { type: 'sb_guild', guild: club });
     expect(unreadIn(s, '7')).toBe(0);
+  });
+});
+
+describe('counts, joins and roles that stand out', () => {
+  const entry = (id: string, status = 'online', group = 'online') => ({ group, status, member: { guild_id: '7', user: { id, username: id }, roles: [] as string[] } });
+  const page = (start: number, entries: ReturnType<typeof entry>[], count: number): BackendEvent => ({ type: 'sb_member_list', guild_id: '7', start, groups: [], entries, member_count: count, online_count: 2 });
+  const loaded = (count = 1200) => ev(withMember(member([])), page(0, [entry('a'), entry('b')], count));
+
+  it('follows joins and leaves, once each', () => {
+    let s = loaded();
+    const g = () => s.guilds.find((x) => x.id === '7')!;
+    expect(memberTotal(s, g())).toBe(1200);
+    expect(g().member_count).toBe(1200);
+    const cat = entry('cat').member;
+    s = ev(s, { type: 'sb_member', member: cat, joined: true });
+    s = ev(s, { type: 'sb_member', member: cat, joined: true });
+    s = ev(s, { type: 'sb_member', member: cat });
+    expect(memberTotal(s, g())).toBe(1201);
+    s = ev(s, { type: 'sb_member_removed', guild_id: '7', user_id: 'cat' });
+    expect(memberTotal(s, g())).toBe(1201);
+    s = ev(s, { type: 'sb_member_removed', guild_id: '7', user_id: 'a', left: true });
+    expect(memberTotal(s, g())).toBe(1200);
+    expect(s.lists['7'].entries.map((e) => e.member.user.id)).toEqual(['b']);
+  });
+
+  it('keeps the list when a page past the end comes back empty', () => {
+    const s = ev(loaded(), page(0, [], 1199));
+    expect(s.lists['7'].entries.length).toBe(2);
+    expect(s.lists['7'].memberCount).toBe(1199);
+    expect(s.lists['7'].next > 1199).toBe(true);
+  });
+
+  it('knows when everyone online is loaded, and counts the offline ones that are not', () => {
+    let s = loaded();
+    expect(onlineAll(s.lists['7'])).toBe(false);
+    s = ev(s, page(300, [entry('zoe', 'offline', 'offline')], 1200));
+    expect(onlineAll(s.lists['7'])).toBe(true);
+    const off = memberGroups(s.guilds.find((g) => g.id === '7')!, s.lists['7'], s).find((g) => g.id === 'offline')!;
+    expect(off.count).toBe(1198);
+    expect(off.entries.length).toBe(1);
+  });
+
+  it('writes big numbers readably', () => {
+    expect([0, 999, 1234, 1234567].map(num)).toEqual(['0', '999', '1,234', '1,234,567']);
+  });
+
+  it("takes the instance's own count of members and roles", () => {
+    const s = ev(loaded(), { type: 'sb_role_counts', guild_id: '7', total: 1234, counts: { '7': 1234, '70': 56 } });
+    expect(memberTotal(s, s.guilds.find((g) => g.id === '7')!)).toBe(1234);
+    expect(s.roleCounts['7']['70']).toBe(56);
+  });
+
+  it('draws a gradient and a glow only for roles with more colours', () => {
+    expect(roleInk({ color: 0xff0000 })).toEqual({ color: '#ff0000' });
+    const ink = roleInk({ color: 0xff0000, blend: [0x0000ff] });
+    expect(ink.color).toBe('linear-gradient(90deg, #ff0000, #0000ff)');
+    expect(!!ink.textShadow).toBe(true);
+    expect(rolePaint({ color: 0x00ff00 })).toEqual({ backgroundColor: '#00ff00' });
+  });
+
+  it("lists the instance's badges, then the ones flags stand for", () => {
+    const names = (d: Parameters<typeof profileBadges>[0]) => profileBadges(d).map((b) => b.description);
+    expect(names({})).toEqual([]);
+    expect(names({ badges: [{ id: 'x', description: 'Staff' }], flags: 1 | (1 << 9) | (1 << 22) })).toEqual(['Staff', 'Early Supporter', 'Active Developer']);
+  });
+
+  it('learns a name from a profile that is not open, and tells your own chat apart', () => {
+    const s = ev(sbInitial, { type: 'sb_profile', user_id: '55', user: { id: '55', username: 'owner' } } as BackendEvent);
+    expect(s.profile).toBe(null);
+    expect(s.users['55'].username).toBe('owner');
+    const dm = (id: string) => ({ id: '1', kind: 1, recipients: [{ id, username: id }] }) as any;
+    expect(isSelfDm(dm('1'), '1')).toBe(true);
+    expect(isSelfDm(dm('2'), '1')).toBe(false);
   });
 });

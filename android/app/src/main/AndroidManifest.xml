@@ -16,8 +16,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <!-- In-app updates from the project's GitHub releases (Android asks before each install). -->
+    <!-- In-app updates from the project's GitHub releases (only when asked to in Settings). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12 and later: no second "Update this app?" after you tapped Update in Arkta. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
         android:name=".ArktaApp"
@@ -47,5 +49,10 @@
 
         <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <receiver android:name=".UpdatedReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

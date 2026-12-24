@@ -512,6 +512,7 @@ async fn run() {
             | Command::SbDeleteChannel { .. }
             | Command::SbCreateRole { .. }
             | Command::SbUpdateRole { .. }
+            | Command::SbRoleCounts { .. }
             | Command::SbDeleteRole { .. }
             | Command::SbMemberRole { .. }
             | Command::SbCreateThread { .. }

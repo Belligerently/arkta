@@ -28,6 +28,8 @@ class Notifier(private val context: Context) {
         /** Someone calls. Silent: the ringtone is ours (Ringer), so it stops when they do. */
         const val CALLS_IN = "incoming_calls"
         const val CALL_ID = 0x0ca12
+        const val UPDATES = "updates"
+        const val UPDATED_ID = 0x0ca13
         /** In place of a platform: the "Answer" button. */
         const val ANSWER = "answer"
         const val ACTION_OPEN = "chat.arkta.android.OPEN_NOTIFICATION"
@@ -97,6 +99,25 @@ class Notifier(private val context: Context) {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(CALL_ID, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /** After an update from Settings, which closed Arkta. */
+    fun showUpdated(version: String) {
+        if (!permitted()) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(NotificationChannel(UPDATES, context.getString(R.string.channel_updates), NotificationManager.IMPORTANCE_DEFAULT))
+        val open = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val n = NotificationCompat.Builder(context, UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_arkta)
+            .setContentTitle(context.getString(R.string.updated_title))
+            .setContentText(context.getString(R.string.updated_text, version))
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, UPDATED_ID, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(UPDATED_ID, n)
         } catch (_: SecurityException) {
         }
     }

@@ -192,17 +192,16 @@ export function DragBar({ className }: { className: string }) {
 }
 
 let reducedMotion = false;
-/** Set from the Motion setting. Read by `mo` during render. */
+/** Set from the Motion setting, for movement made in code. */
 export function setReducedMotion(v: boolean) {
   reducedMotion = v;
 }
 /**
- * The animation class to use. With reduced motion, anything that moves
- * becomes a short fade instead.
+ * Marks an animation class. The same one with reduced motion: `Calm` on the root takes the
+ * movement out of it (App.css), so changing the setting doesn't play everything again.
  */
 export function mo(cls: string): string {
-  if (!reducedMotion) return cls;
-  return cls.startsWith('exit') ? 'exit-fade' : 'enter-fade-q';
+  return cls;
 }
 
 /**
@@ -321,6 +320,48 @@ export function BarSheets() {
       ))}
     </>
   );
+}
+
+// ---- Phones: what Back closes first ----
+//
+// Menus and panels that live inside a screen, which the app itself doesn't know about.
+
+let backs: { id: number; close: () => void }[] = [];
+const backSubs = new Set<() => void>();
+const setBacks = (next: typeof backs) => {
+  backs = next;
+  backSubs.forEach((f) => f());
+};
+/** While `on`, Back calls `close` instead of leaving the screen. */
+export function useBackClose(on: boolean, close: () => void) {
+  const last = useRef(close);
+  last.current = close;
+  useEffect(() => {
+    if (!on || !IS_MOBILE) return;
+    const id = ++scrimSeq;
+    setBacks([...backs, { id, close: () => last.current() }]);
+    return () => setBacks(backs.filter((x) => x.id !== id));
+  }, [on]);
+}
+/** Whether something is open that Back closes. */
+export function useBacks(): boolean {
+  const [any, setAny] = useState(backs.length > 0);
+  useEffect(() => {
+    const f = () => setAny(backs.length > 0);
+    f();
+    backSubs.add(f);
+    return () => {
+      backSubs.delete(f);
+    };
+  }, []);
+  return any;
+}
+/** Closes the one opened last; false when there is none. */
+export function closeLastBack(): boolean {
+  const b = backs[backs.length - 1];
+  if (!b) return false;
+  b.close();
+  return true;
 }
 
 /** Holds a centred sheet over the backdrop. A tap outside the sheet closes it. */
@@ -1197,6 +1238,7 @@ export function ActionSheet({
     },
   });
   useScrimOn('bars', open);
+  useBackClose(open, () => onClose());
   const leaving = state === 'exit';
   useBarSheet(!mounted ? null : !leaving ? 'enter' : dragged ? 'dragged' : 'exit');
   if (!mounted) return null;

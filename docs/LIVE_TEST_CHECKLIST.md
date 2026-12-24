@@ -120,6 +120,14 @@ tokens.
 - [ ] Privacy & security › Spacebar link previews › *Server only*: pictures of other sites show as links.
 - [ ] XMPP: tap the lock in a chat, turn encryption off and on, distrust and trust a device (another client confirms).
 
+### 0.6.0: roles, badges, counts
+- [ ] Member count and online count match another client; someone joining or leaving changes them.
+- [ ] Server settings › Roles: a gradient set here shows on another client, and the other way round. Members per role are right.
+- [ ] The owner has a crown in the member list, on their profile and in Server settings; badges show on profiles.
+- [ ] Phone: holding anywhere on a message's row opens its menu; Back closes it and stays in the chat. The same on XMPP.
+- [ ] Signing out asks first. Settings › Motion can be changed without Settings flickering.
+- [ ] Phone, two updates in a row from Settings › About: Android doesn't ask by itself (Play Protect may), and a notification says it is updated.
+
 ### 0.5.4: folders by holding, menus and Settings
 - [ ] Hold a server over another one until the ring shows, let go: a folder of both, on other clients too. Over a closed folder: it goes in. Only passing over still reorders.
 - [ ] The strip behind the phone's home bar has the menu's colour (hold a server, a channel, a message).

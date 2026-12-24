@@ -281,6 +281,12 @@ export interface SbRole {
   name: string;
   /** 0xRRGGBB, 0 = none. */
   color: number;
+  /** The colours after `color`: one makes a gradient, two the "holographic" style. */
+  blend?: number[];
+  /** Icon hash; the image arrives as `ri:<id>`. */
+  icon?: string | null;
+  /** An emoji instead of a picture. */
+  emoji?: string | null;
   position: number;
   hoist: boolean;
   permissions: string;
@@ -376,6 +382,16 @@ export interface SbProfile {
   member?: SbMember | null;
   /** Servers you both are in (ids). */
   mutual_guilds?: string[];
+  badges?: SbBadge[];
+  /** Discord's public_flags, which stand for badges too. */
+  flags?: number;
+}
+
+/** A badge the instance gave someone; its picture arrives as `b:<icon>`. */
+export interface SbBadge {
+  id: string;
+  description: string;
+  icon?: string | null;
 }
 
 export interface SbMessage {
@@ -511,7 +527,10 @@ export type SbEvent =
   | { type: 'sb_poll_vote'; channel_id: string; message_id: string; answer_id: string; user_id: string; add: boolean; me: boolean }
   | { type: 'sb_guild_joined'; guild_id: string }
   | { type: 'sb_thread_opened'; channel_id: string }
-  | { type: 'sb_member'; member: SbMember }
+  /** `joined`: they came in just now. */
+  | { type: 'sb_member'; member: SbMember; joined?: boolean }
+  /** Counted by the instance: everyone, and members per role id. */
+  | { type: 'sb_role_counts'; guild_id: string; total: number; counts: Record<string, number> }
   | {
       type: 'sb_member_list';
       guild_id: string;
@@ -556,7 +575,8 @@ export type SbEvent =
   /** A changed message; patch it only if already present (never counts as new). */
   | { type: 'sb_message_updated'; message: SbMessage }
   | { type: 'sb_user_updated'; user: SbUser }
-  | { type: 'sb_member_removed'; guild_id: string; user_id: string }
+  /** `left`: the instance's news of it, which counts them out. */
+  | { type: 'sb_member_removed'; guild_id: string; user_id: string; left?: boolean }
   | { type: 'sb_recipient'; channel_id: string; user: SbUser; add: boolean }
   | { type: 'sb_history'; channel_id: string; before?: string | null; cached?: boolean; around?: string | null; messages: SbMessage[]; complete: boolean }
   | { type: 'sb_avatar'; key: string; data?: string | null };
@@ -699,7 +719,7 @@ export type Command =
   | { type: 'sb_update_channel'; channel_id: string; name?: string; topic?: string; slowmode?: number; nsfw?: boolean }
   | { type: 'sb_delete_channel'; channel_id: string }
   | { type: 'sb_create_role'; guild_id: string; name: string }
-  | { type: 'sb_update_role'; guild_id: string; role_id: string; name?: string; color?: number; hoist?: boolean; permissions?: string }
+  | { type: 'sb_update_role'; guild_id: string; role_id: string; name?: string; /** One to three. */ colors?: number[]; hoist?: boolean; permissions?: string }
   | { type: 'sb_delete_role'; guild_id: string; role_id: string }
   | { type: 'sb_member_role'; guild_id: string; user_id: string; role_id: string; add: boolean }
   | { type: 'sb_create_thread'; channel_id: string; message_id: string; name: string }
@@ -749,6 +769,7 @@ export type Command =
   | { type: 'sb_set_overwrite'; channel_id: string; id: string; kind: 0 | 1; allow: string; deny: string }
   | { type: 'sb_delete_overwrite'; channel_id: string; id: string }
   | { type: 'sb_members'; guild_id: string; channel_id: string; start?: number }
+  | { type: 'sb_role_counts'; guild_id: string }
   | { type: 'sb_profile'; user_id: string; guild_id?: string }
   | { type: 'sb_create_invite'; channel_id: string; max_age?: number; max_uses?: number }
   | { type: 'sb_leave_guild'; guild_id: string }

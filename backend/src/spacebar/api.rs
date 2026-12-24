@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::ipc::{
     SbAttachment, SbChannel, SbEmbed, SbEmoji, SbEmbedField, SbGuild, SbListEntry, SbListGroup, SbMember, SbMessage, SbOverwrite, SbPoll,
-    SbBanEntry, SbGif, SbInviteEntry, SbNotify, SbNotifyChan, SbPollAnswer, SbReaction, SbRelationship, SbReply, SbRole, SbSession, SbThreadRef, SbUser,
+    SbBadge, SbBanEntry, SbGif, SbInviteEntry, SbNotify, SbNotifyChan, SbPollAnswer, SbReaction, SbRelationship, SbReply, SbRole, SbSession, SbThreadRef, SbUser,
 };
 
 /// Spacebar snowflakes use Discord's epoch.
@@ -699,7 +699,9 @@ impl Rest {
     /// Fetch an avatar, guild icon or banner from the CDN.
     /// `kind`: "avatars" | "icons" | "banners" | "channel-icons".
     pub async fn image(&self, kind: &str, id: &str, hash: &str) -> Option<Vec<u8>> {
-        if !is_snowflake(id) || !is_hash(hash) {
+        // Badge pictures have no owner: their address is the hash alone.
+        let badge = kind == "badge-icons";
+        if !(badge || is_snowflake(id)) || !is_hash(hash) {
             return None;
         }
         let (size, cap) = if kind == "banners" {
@@ -707,7 +709,8 @@ impl Rest {
         } else {
             (128, crate::avatar::MAX_SB_IMAGE_BYTES)
         };
-        let url = self.ep.cdn.join(&format!("{kind}/{id}/{hash}.png?size={size}")).ok()?;
+        let path = if badge { format!("{kind}/{hash}") } else { format!("{kind}/{id}/{hash}.png?size={size}") };
+        let url = self.ep.cdn.join(&path).ok()?;
         let resp = self.http.get(url).send().await.ok()?;
         if !resp.status().is_success() || resp.content_length().is_some_and(|n| n as usize > cap) {
             return None;
@@ -878,14 +881,42 @@ fn overwrite_from(v: &Value) -> Option<SbOverwrite> {
 }
 
 pub fn role_from(v: &Value) -> Option<SbRole> {
+    let rgb = |v: Option<&Value>| v.and_then(Value::as_u64).filter(|c| *c > 0).map(|c| c.min(0xFF_FFFF) as u32);
+    let part = |k: &str| rgb(v.get("colors").and_then(|c| c.get(k)));
+    // Older clients change `color` alone and leave `colors` behind, so for one plain colour `color` wins.
+    let (flat, primary) = (rgb(v.get("color")), part("primary_color"));
+    let blend: Vec<u32> = if primary.or(flat).is_some() { [part("secondary_color"), part("tertiary_color")].into_iter().flatten().collect() } else { Vec::new() };
     Some(SbRole {
         id: s(v, "id").filter(|i| is_snowflake(i))?,
         name: s(v, "name").unwrap_or_default(),
-        color: v.get("color").and_then(Value::as_u64).unwrap_or(0).min(0xFF_FFFF) as u32,
+        color: if blend.is_empty() { flat.or(primary) } else { primary.or(flat) }.unwrap_or(0),
+        blend,
+        icon: s(v, "icon").filter(|h| is_hash(h)),
+        emoji: s(v, "unicode_emoji").filter(|e| e.chars().count() <= 8),
         position: v.get("position").and_then(Value::as_i64).unwrap_or(0),
         hoist: v.get("hoist").and_then(Value::as_bool).unwrap_or(false),
         permissions: bits(v.get("permissions")),
     })
+}
+
+/// `{role id: members}`.
+pub fn role_counts_from(v: &Value) -> std::collections::BTreeMap<String, u64> {
+    v.as_object().into_iter().flatten().filter(|(id, _)| is_snowflake(id)).filter_map(|(id, n)| Some((id.clone(), n.as_u64()?))).collect()
+}
+
+/// The badges of a profile. An icon that is a whole address (some instances) is left out:
+/// loading it would tell that site who looks at whom.
+pub fn badges_from(v: &Value) -> Vec<SbBadge> {
+    v.get("badges")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(24)
+        .filter_map(|b| {
+            let id = clip(&s(b, "id")?, 64);
+            Some(SbBadge { description: s(b, "description").map_or_else(|| id.clone(), |d| clip(&d, 120)), icon: s(b, "icon").filter(|h| is_hash(h)), id })
+        })
+        .collect()
 }
 
 pub fn rfc3339_ms(v: Option<&Value>) -> Option<u64> {
@@ -927,7 +958,7 @@ pub fn member_from(v: &Value, guild_id: Option<&str>) -> Option<SbMember> {
 
 /// GUILD_MEMBER_LIST_UPDATE → groups and members in display order.
 /// Only SYNC ops carry whole ranges; others are ignored (Arkta re-asks).
-/// guild id, groups, entries, member count, online count.
+/// guild id, first position, groups, entries, member count, online count.
 pub type MemberList = (String, u64, Vec<SbListGroup>, Vec<SbListEntry>, u64, u64);
 
 /// Spacebar's session status as one Arkta shows. "unknown" is what a connected
@@ -1990,6 +2021,17 @@ mod tests {
         assert!(member_from(&json!({"user": {"id": "2"}}), None).is_none(), "needs a guild");
         let r = role_from(&json!({"id": "70", "name": "Mods", "color": 999999999, "permissions": 8})).unwrap();
         assert_eq!((r.color, r.permissions.as_str()), (0xFF_FFFF, "8"));
+        // Gradients. A plain colour goes by `color`, as older clients change only that one.
+        let look = |v: Value| role_from(&v).map(|r| (r.color, r.blend)).unwrap();
+        assert_eq!(look(json!({"id": "70", "color": 5, "colors": {"primary_color": 1, "secondary_color": 2, "tertiary_color": null}})), (1, vec![2]));
+        assert_eq!(look(json!({"id": "70", "color": 0, "colors": {"primary_color": 1, "secondary_color": 2, "tertiary_color": 3}})), (1, vec![2, 3]));
+        assert_eq!(look(json!({"id": "70", "color": 5, "colors": {"primary_color": 1}})), (5, vec![]));
+        assert_eq!(look(json!({"id": "70", "color": 0, "colors": {"primary_color": 9, "secondary_color": 0}})), (9, vec![]));
+        assert_eq!(look(json!({"id": "70", "color": 0, "colors": {"primary_color": 0, "secondary_color": 2}})), (0, vec![]));
+        let b = badges_from(&json!({"badges": [{"id": "early", "description": "Early member", "icon": "abc123", "link": "https://x"},
+            {"id": "away", "description": "", "icon": "https://else.where/x.png"}, {"description": "no id"}]}));
+        assert_eq!(b.iter().map(|b| (b.id.as_str(), b.description.as_str(), b.icon.as_deref())).collect::<Vec<_>>(), [("early", "Early member", Some("abc123")), ("away", "away", None)]);
+        assert_eq!(role_counts_from(&json!({"7": 40, "70": 3, "x": 1, "71": "2"})).into_iter().collect::<Vec<_>>(), [("7".to_string(), 40), ("70".to_string(), 3)]);
         let c = channel_from(&json!({"id": "1", "type": 0, "permission_overwrites": [
             {"id": "70", "type": "role", "allow": "1024", "deny": "0"}, {"id": "x", "type": 0, "allow": "0", "deny": "0"}]}), Some("7")).unwrap();
         assert_eq!(c.overwrites.len(), 1);

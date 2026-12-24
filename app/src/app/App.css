@@ -271,68 +271,158 @@
    Each keyframe segment eases to zero speed, so the overshoot peak
    and the rest feel physical. Exits are short and accelerate away.
    Colour changes (hover, theme switch) cross-fade.
-   Reduced motion: mo() in ui.tsx swaps these for short fades.
+   Reduced motion: `Calm`, below.
    ============================================================ */
+/* Where moving parts start or end. Animations: Reduced (`Calm` on the root) puts them all in place,
+   which leaves only the fades. The animation classes stay the same either way: giving a part another
+   animation plays it again, which closed and opened Settings as you changed the setting. */
+.Root {
+  --k-hide: 1;
+  --k-pop-in: scale(0.92);
+  --k-pop-in-45: scale(1.016);
+  --k-pop-in-75: scale(0.997);
+  --k-pop-out: scale(0.95);
+  --k-drop-in: translateY(10px) scale(0.97);
+  --k-drop-in-50: translateY(-2px) scale(1.004);
+  --k-drop-in-78: translateY(0.5px) scale(1);
+  --k-drop-out: translateY(8px) scale(0.98);
+  --k-rise-in: translateY(12px);
+  --k-rise-in-55: translateY(-2px);
+  --k-rise-in-80: translateY(0.5px);
+  --k-slide-in: translateX(28px);
+  --k-slide-in-55: translateX(-3px);
+  --k-slide-in-80: translateX(1px);
+  --k-slide-out: translateX(24px);
+  --k-item-own: translateX(10px) translateY(10px) scale(0.9);
+  --k-item-own-55: translateX(-1px) translateY(-1px) scale(1.02);
+  --k-item-own-80: translateX(0px) translateY(0px) scale(0.997);
+  --k-item-in: translateX(-10px) translateY(10px) scale(0.9);
+  --k-item-in-55: translateX(1px) translateY(-1px) scale(1.02);
+  --k-item-in-80: translateX(0px) translateY(0px) scale(0.997);
+  --k-row-in: translateX(-10px);
+  --k-row-in-60: translateX(1px);
+  --k-badge: scale(0.3);
+  --k-badge-55: scale(1.18);
+  --k-badge-80: scale(0.95);
+  --k-swap: translateY(6px);
+  --k-shell: scale(0.985);
+  --k-tick-in: scale(0.2);
+  --k-tick-in-55: scale(1.14);
+  --k-tick-in-80: scale(0.97);
+  --k-tick-out: scale(0.2);
+  --k-sheet-in: translateY(100%);
+  --k-sheet-out: translateY(100%);
+  --k-bar-in: translateY(100%);
+  --k-bar-out: translateY(100%);
+  --k-page-in: translateX(100%);
+  --k-panel-in: translateY(18px) scale(0.98);
+  --k-panel-out: translateY(12px) scale(0.98);
+  --k-tab-right: translateX(22px);
+  --k-tab-left: translateX(-22px);
+}
+.Calm {
+  --k-hide: 0;
+  --k-pop-in: scale(1);
+  --k-pop-in-45: scale(1);
+  --k-pop-in-75: scale(1);
+  --k-pop-out: scale(1);
+  --k-drop-in: translateY(0px) scale(1);
+  --k-drop-in-50: translateY(0px) scale(1);
+  --k-drop-in-78: translateY(0px) scale(1);
+  --k-drop-out: translateY(0px) scale(1);
+  --k-rise-in: translateY(0px);
+  --k-rise-in-55: translateY(0px);
+  --k-rise-in-80: translateY(0px);
+  --k-slide-in: translateX(0px);
+  --k-slide-in-55: translateX(0px);
+  --k-slide-in-80: translateX(0px);
+  --k-slide-out: translateX(0px);
+  --k-item-own: translateX(0px) translateY(0px) scale(1);
+  --k-item-own-55: translateX(0px) translateY(0px) scale(1);
+  --k-item-own-80: translateX(0px) translateY(0px) scale(1);
+  --k-item-in: translateX(0px) translateY(0px) scale(1);
+  --k-item-in-55: translateX(0px) translateY(0px) scale(1);
+  --k-item-in-80: translateX(0px) translateY(0px) scale(1);
+  --k-row-in: translateX(0px);
+  --k-row-in-60: translateX(0px);
+  --k-badge: scale(1);
+  --k-badge-55: scale(1);
+  --k-badge-80: scale(1);
+  --k-swap: translateY(0px);
+  --k-shell: scale(1);
+  --k-tick-in: scale(1);
+  --k-tick-in-55: scale(1);
+  --k-tick-in-80: scale(1);
+  --k-tick-out: scale(1);
+  --k-sheet-in: translateY(0px);
+  --k-sheet-out: translateY(0px);
+  --k-bar-in: translateY(0px);
+  --k-bar-out: translateY(0px);
+  --k-page-in: translateX(0px);
+  --k-panel-in: translateY(0px) scale(1);
+  --k-panel-out: translateY(0px) scale(1);
+  --k-tab-right: translateX(0px);
+  --k-tab-left: translateX(0px);
+}
 @keyframes kf-fade-in { 0% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes kf-fade-out { 0% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes kf-pop-in {
-  0% { opacity: 0; transform: scale(0.92); }
-  45% { opacity: 1; transform: scale(1.016); }
-  75% { opacity: 1; transform: scale(0.997); }
+  0% { opacity: 0; transform: var(--k-pop-in); }
+  45% { opacity: 1; transform: var(--k-pop-in-45); }
+  75% { opacity: 1; transform: var(--k-pop-in-75); }
   100% { opacity: 1; transform: scale(1); }
 }
-@keyframes kf-pop-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(0.95); } }
+@keyframes kf-pop-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: var(--k-pop-out); } }
 @keyframes kf-drop-in {
-  0% { opacity: 0; transform: translateY(10px) scale(0.97); }
-  50% { opacity: 1; transform: translateY(-2px) scale(1.004); }
-  78% { opacity: 1; transform: translateY(0.5px) scale(1); }
+  0% { opacity: 0; transform: var(--k-drop-in); }
+  50% { opacity: 1; transform: var(--k-drop-in-50); }
+  78% { opacity: 1; transform: var(--k-drop-in-78); }
   100% { opacity: 1; transform: translateY(0px) scale(1); }
 }
-@keyframes kf-drop-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@keyframes kf-drop-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: var(--k-drop-out); } }
 @keyframes kf-rise-in {
-  0% { opacity: 0; transform: translateY(12px); }
-  55% { opacity: 1; transform: translateY(-2px); }
-  80% { opacity: 1; transform: translateY(0.5px); }
+  0% { opacity: 0; transform: var(--k-rise-in); }
+  55% { opacity: 1; transform: var(--k-rise-in-55); }
+  80% { opacity: 1; transform: var(--k-rise-in-80); }
   100% { opacity: 1; transform: translateY(0px); }
 }
 @keyframes kf-slide-in {
-  0% { opacity: 0; transform: translateX(28px); }
-  55% { opacity: 1; transform: translateX(-3px); }
-  80% { opacity: 1; transform: translateX(1px); }
+  0% { opacity: 0; transform: var(--k-slide-in); }
+  55% { opacity: 1; transform: var(--k-slide-in-55); }
+  80% { opacity: 1; transform: var(--k-slide-in-80); }
   100% { opacity: 1; transform: translateX(0px); }
 }
 @keyframes kf-dock-in { 0% { width: 0px; } 100% { width: 260px; } }
 @keyframes kf-dock-out { 0% { width: 260px; } 100% { width: 0px; } }
-@keyframes kf-slide-out { 0% { opacity: 1; transform: translateX(0px); } 100% { opacity: 0; transform: translateX(24px); } }
+@keyframes kf-slide-out { 0% { opacity: 1; transform: translateX(0px); } 100% { opacity: 0; transform: var(--k-slide-out); } }
 @keyframes kf-item-own {
-  0% { opacity: 0; transform: translateX(10px) translateY(10px) scale(0.9); }
-  55% { opacity: 1; transform: translateX(-1px) translateY(-1px) scale(1.02); }
-  80% { opacity: 1; transform: translateX(0px) translateY(0px) scale(0.997); }
+  0% { opacity: 0; transform: var(--k-item-own); }
+  55% { opacity: 1; transform: var(--k-item-own-55); }
+  80% { opacity: 1; transform: var(--k-item-own-80); }
   100% { opacity: 1; transform: translateX(0px) translateY(0px) scale(1); }
 }
 @keyframes kf-item-in {
-  0% { opacity: 0; transform: translateX(-10px) translateY(10px) scale(0.9); }
-  55% { opacity: 1; transform: translateX(1px) translateY(-1px) scale(1.02); }
-  80% { opacity: 1; transform: translateX(0px) translateY(0px) scale(0.997); }
+  0% { opacity: 0; transform: var(--k-item-in); }
+  55% { opacity: 1; transform: var(--k-item-in-55); }
+  80% { opacity: 1; transform: var(--k-item-in-80); }
   100% { opacity: 1; transform: translateX(0px) translateY(0px) scale(1); }
 }
 @keyframes kf-row-in {
-  0% { opacity: 0; transform: translateX(-10px); }
-  60% { opacity: 1; transform: translateX(1px); }
+  0% { opacity: 0; transform: var(--k-row-in); }
+  60% { opacity: 1; transform: var(--k-row-in-60); }
   100% { opacity: 1; transform: translateX(0px); }
 }
 @keyframes kf-badge {
-  0% { opacity: 0; transform: scale(0.3); }
-  55% { opacity: 1; transform: scale(1.18); }
-  80% { opacity: 1; transform: scale(0.95); }
+  0% { opacity: 0; transform: var(--k-badge); }
+  55% { opacity: 1; transform: var(--k-badge-55); }
+  80% { opacity: 1; transform: var(--k-badge-80); }
   100% { opacity: 1; transform: scale(1); }
 }
-@keyframes kf-swap { 0% { opacity: 0; transform: translateY(6px); } 100% { opacity: 1; transform: translateY(0px); } }
-@keyframes kf-shell { 0% { opacity: 0; transform: scale(0.985); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes kf-swap { 0% { opacity: 0; transform: var(--k-swap); } 100% { opacity: 1; transform: translateY(0px); } }
+@keyframes kf-shell { 0% { opacity: 0; transform: var(--k-shell); } 100% { opacity: 1; transform: scale(1); } }
 @keyframes kf-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
 .enter-fade { animation: kf-fade-in 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
-.enter-fade-q { animation: kf-fade-in 120ms linear backwards; }
 .exit-fade { animation: kf-fade-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .enter-pop { animation: kf-pop-in 340ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
 .exit-pop { animation: kf-pop-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
@@ -454,8 +544,8 @@
 }
 /* Over the box and its border. */
 .TickFill { position: absolute; top: -1px; left: -1px; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-check); background-color: var(--signal); }
-@keyframes kf-tick-in { 0% { opacity: 0; transform: scale(0.2); } 55% { opacity: 1; transform: scale(1.14); } 80% { opacity: 1; transform: scale(0.97); } 100% { opacity: 1; transform: scale(1); } }
-@keyframes kf-tick-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(0.2); } }
+@keyframes kf-tick-in { 0% { opacity: 0; transform: var(--k-tick-in); } 55% { opacity: 1; transform: var(--k-tick-in-55); } 80% { opacity: 1; transform: var(--k-tick-in-80); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes kf-tick-out { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: var(--k-tick-out); } }
 .enter-tick { animation: kf-tick-in 280ms cubic-bezier(0.33, 0, 0.3, 1) backwards; }
 .exit-tick { animation: kf-tick-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .CheckCopy { display: flex; flex-direction: column; flex: 1; margin-left: 9px; }
@@ -628,12 +718,12 @@
 .DayPill { display: flex; padding: 3px 10px; border-radius: 10px; background-color: var(--sunken); }
 .DayText { color: var(--text-2); font-size: 9.5px; font-family: Menlo; letter-spacing: 0.8px; }
 
-.Group { display: flex; flex-direction: row; align-items: flex-end; margin-top: 12px; padding: 0px 20px; }
-.Group-own { justify-content: flex-end; }
-.GroupAvatar { display: flex; width: 28px; margin-bottom: 18px; }
-.GroupMain { display: flex; flex-direction: column; align-items: flex-start; max-width: 72%; margin-left: 10px; }
-.GroupMain-own { align-items: flex-end; margin-left: 0px; }
-.Sender { font-size: 11.5px; font-weight: 650; margin: 0px 0px 3px 12px; }
+/* As on Spacebar, the space beside a bubble is its own (XRow). */
+.Group { position: relative; display: flex; flex-direction: column; padding-top: 12px; }
+.GroupAvatar { position: absolute; left: 20px; bottom: 18px; display: flex; width: 28px; }
+.XRow { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: 0px 20px 0px 58px; }
+.XRow-own { align-items: flex-end; padding-left: 20px; }
+.Sender { font-size: 11.5px; font-weight: 650; margin: 0px 20px 3px 70px; }
 
 .Bubble { display: flex; flex-direction: column; padding: 8px 13px; margin-top: 2px; }
 .Bubble-in { background-color: var(--bubble); border-width: 1px; border-style: solid; border-color: var(--bubble-border); }
@@ -643,7 +733,8 @@
 .BubbleText { font-size: 13.5px; line-height: 19px; }
 .BubbleText-in { color: var(--text); }
 .BubbleText-own { color: var(--on-ink); }
-.Stamp { display: flex; flex-direction: row; align-items: center; height: 16px; margin: 3px 4px 0px 4px; }
+.Stamp { display: flex; flex-direction: row; align-items: center; height: 16px; margin-top: 3px; padding: 0px 24px 0px 62px; }
+.Stamp-own { justify-content: flex-end; }
 .StampText { color: var(--text-3); font-size: 10px; font-family: Menlo; margin-left: 4px; }
 .StampText-failed { color: var(--danger); }
 
@@ -983,14 +1074,15 @@
 .SbDayLine { flex: 1; height: 1px; background-color: var(--line); }
 .SbDayText { color: var(--text-2); font-size: 10.5px; font-family: Menlo; letter-spacing: 0.4px; margin: 0px 10px; }
 
-.SbGroup { display: flex; flex-direction: column; padding: 8px 24px 2px 18px; }
-.SbGroupRow { display: flex; flex-direction: row; }
-.SbGroupAvatar { display: flex; width: 34px; margin-top: 2px; cursor: pointer; }
-.SbGroupMain { display: flex; flex-direction: column; flex: 1; margin-left: 12px; }
-.SbGroupHead { display: flex; flex-direction: row; align-items: center; }
+/* The space around a message is its own (SbLine's padding), so a hold or a swipe anywhere counts. */
+.SbGroup { display: flex; flex-direction: column; padding-top: 10px; }
+.SbGroupRow { position: relative; display: flex; flex-direction: column; }
+.SbGroupAvatar { position: absolute; left: 18px; top: 2px; display: flex; width: 34px; cursor: pointer; }
+.SbGroupMain { display: flex; flex-direction: column; }
+.SbGroupHead { display: flex; flex-direction: row; align-items: center; padding: 0px 24px 0px 64px; }
 .SbAuthor { font-size: 13.5px; font-weight: 650; cursor: pointer; }
 .SbTime { color: var(--text-3); font-size: 10.5px; font-family: Menlo; margin-left: 8px; }
-.SbLine { display: flex; flex-direction: column; margin-top: 2px; }
+.SbLine { position: relative; display: flex; flex-direction: column; padding: 2px 24px 0px 64px; }
 .SbLine-pending { opacity: 0.55; }
 .SbSpacer-ease { transition: height 250ms cubic-bezier(0.2, 0, 0, 1); }
 .SbText { color: var(--text); font-size: 14px; line-height: 20px; }
@@ -1041,7 +1133,7 @@
 .SbText-fwd { padding-left: 10px; border-left-width: 2px; border-style: solid; border-color: var(--line-strong); }
 .SbFwd { display: flex; flex-direction: row; align-items: center; margin-top: 2px; }
 .SbFwdText { color: var(--text-3); font-size: 11px; font-style: italic; margin-left: 3px; }
-.SbReply { display: flex; flex-direction: row; align-items: center; height: 20px; margin: 0px 0px 2px 17px; cursor: pointer; }
+.SbReply { display: flex; flex-direction: row; align-items: center; height: 20px; margin: 0px 24px 2px 35px; cursor: pointer; }
 .SbReplyHook { width: 26px; height: 9px; margin: 9px 6px 0px 0px; border-top-left-radius: 6px; border-top-width: 2px; border-left-width: 2px; border-style: solid; border-color: var(--line-strong); }
 .SbReplyName { color: var(--text-2); font-size: 12px; font-weight: 650; margin-left: 5px; }
 .SbReplyText { flex: 1; color: var(--text-2); font-size: 12px; margin-left: 6px; }
@@ -1128,6 +1220,20 @@
 .SbMemberText { display: flex; flex-direction: column; flex: 1; margin-left: 10px; }
 .SbMemberName { flex-shrink: 1; font-size: 13px; font-weight: 550; }
 .SbNameRow { display: flex; flex-direction: row; align-items: center; }
+.SbCrown { display: flex; flex-shrink: 0; margin-left: 5px; }
+.SbOwner .SbCrown { margin: 0px 5px 0px 0px; }
+.SbRoleMark { flex-shrink: 0; width: 16px; height: 16px; margin-left: 5px; }
+.SbRoleEmoji { flex-shrink: 0; margin-left: 5px; font-size: 12px; }
+.SbBadges { display: flex; flex-direction: row; flex-wrap: wrap; margin-top: 8px; }
+.SbBadge { display: flex; flex-direction: row; align-items: center; max-width: 100%; height: 24px; margin: 0px 6px 6px 0px; padding: 0px 9px 0px 7px; border-radius: 12px; background-color: var(--signal-tint); }
+.SbBadgeImg { flex-shrink: 0; width: 16px; height: 16px; }
+.SbBadgeText { flex-shrink: 1; margin-left: 5px; color: var(--text); font-size: 11.5px; font-weight: 600; }
+.SbRolePreview { align-self: flex-start; margin-top: 12px; font-size: 16px; font-weight: 700; }
+.SbSwatchRow { margin-top: 10px; }
+.Glow { padding: 6px 9px; margin: -6px -9px; }
+.SbReplyName.Glow { margin-left: -4px; }
+.SbRoleRowName.Glow { margin-left: 1px; }
+.SbRolePreview.Glow { margin-top: 6px; }
 .SbBot { display: flex; flex-shrink: 0; align-items: center; justify-content: center; height: 15px; margin-left: 5px; padding: 0px 4px; border-radius: 4px; background-color: var(--signal); }
 .SbBotText { color: var(--on-signal); font-size: 9.5px; line-height: 13px; font-weight: 700; letter-spacing: 0.3px; }
 .SbMemberNote { color: var(--text-2); font-size: 11.5px; margin-top: 1px; }
@@ -1155,10 +1261,9 @@
 .SbSideAction { display: flex; flex-direction: row; padding: 4px 12px; }
 .SbDmHead { margin-top: 10px; }
 
-.SbLine { position: relative; border-radius: 6px; }
 .SbLine-hover { background-color: var(--hover); }
 .SbLine-editing { background-color: var(--signal-tint); }
-.SbTools { position: absolute; top: -18px; right: 6px; display: flex; flex-direction: row; align-items: center; height: 32px; padding: 0px 3px; border-radius: 9px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 2px 8px var(--shadow-soft); }
+.SbTools { position: absolute; top: -16px; right: 30px; display: flex; flex-direction: row; align-items: center; height: 32px; padding: 0px 3px; border-radius: 9px; background-color: var(--raised); border-width: 1px; border-style: solid; border-color: var(--line-strong); box-shadow: 0px 2px 8px var(--shadow-soft); }
 .SbTool { display: flex; align-items: center; justify-content: center; width: 28px; height: 26px; border-radius: 6px; cursor: pointer; }
 .SbToolEmoji { width: 30px; }
 .SbToolEmojiText { font-size: 17px; }
@@ -1341,13 +1446,13 @@
 .LoginScroll-full { flex: 1; }
 
 /* Phones: the long-press sheet for a message (ActionSheet in ui.tsx). */
-@keyframes kf-sheet-in { 0% { transform: translateY(100%); } 100% { transform: translateY(0px); } }
-@keyframes kf-sheet-out { 0% { transform: translateY(0px); } 100% { transform: translateY(100%); } }
+@keyframes kf-sheet-in { 0% { opacity: var(--k-hide); transform: var(--k-sheet-in); } 100% { opacity: 1; transform: translateY(0px); } }
+@keyframes kf-sheet-out { 0% { opacity: 1; transform: translateY(0px); } 100% { opacity: var(--k-hide); transform: var(--k-sheet-out); } }
 .enter-sheet { animation: kf-sheet-in 280ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
 .exit-sheet { animation: kf-sheet-out 200ms cubic-bezier(0.3, 0, 0.8, 0.15) forwards; }
 /* The strip under it (BarSheets in ui.tsx): the first to fill, and the last to clear. */
-@keyframes kf-bar-in { 0% { transform: translateY(100%); } 100% { transform: translateY(0px); } }
-@keyframes kf-bar-out { 0% { transform: translateY(0px); } 85% { transform: translateY(0px); } 100% { transform: translateY(100%); } }
+@keyframes kf-bar-in { 0% { opacity: var(--k-hide); transform: var(--k-bar-in); } 100% { opacity: 1; transform: translateY(0px); } }
+@keyframes kf-bar-out { 0% { opacity: 1; transform: translateY(0px); } 85% { opacity: 1; transform: translateY(0px); } 100% { opacity: var(--k-hide); transform: var(--k-bar-out); } }
 .enter-bar { animation: kf-bar-in 50ms linear backwards; }
 .exit-bar { animation: kf-bar-out 210ms linear forwards; }
 .exit-bar-q { animation: kf-sheet-out 90ms linear forwards; }
@@ -1393,10 +1498,10 @@
 .PhoneList { display: flex; flex-direction: row; flex: 1; height: 100%; }
 /* The chat over the list it slides away to show. */
 .Main-over { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; }
-@keyframes kf-page-in { 0% { transform: translateX(100%); } 100% { transform: translateX(0px); } }
+@keyframes kf-page-in { 0% { opacity: var(--k-hide); transform: var(--k-page-in); } 100% { opacity: 1; transform: translateX(0px); } }
 .enter-page { animation: kf-page-in 260ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 /* Revealed as a message slides left to reply. */
-.SwipeReply { position: absolute; top: 0px; bottom: 0px; right: -44px; width: 36px; display: flex; align-items: center; justify-content: center; opacity: 0; }
+.SwipeReply { position: absolute; top: 0px; bottom: 0px; right: -20px; width: 36px; display: flex; align-items: center; justify-content: center; opacity: 0; }
 /* Phones: a picture full screen (viewer.tsx). */
 .Viewer { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; z-index: 80; }
 .ViewerBg { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; background-color: #000000; }
@@ -1410,7 +1515,10 @@
    and permissions / mutual servers on profiles.
    ============================================================ */
 /* A message that mentions you (or @everyone, or one of your roles). */
-.SbGroup-ping { background-color: var(--warn-tint); border-left-width: 2px; border-left-style: solid; border-left-color: var(--warn); padding-left: 16px; }
+.SbGroup-ping { background-color: var(--warn-tint); border-left-width: 2px; border-left-style: solid; border-left-color: var(--warn); }
+.SbGroup-ping .SbLine, .SbGroup-ping .SbGroupHead { padding-left: 62px; }
+.SbGroup-ping .SbGroupAvatar { left: 16px; }
+.SbGroup-ping .SbReply { margin-left: 33px; }
 .SbPill { display: flex; flex-direction: row; align-items: center; height: 19px; padding: 0px 5px; border-radius: 6px; background-color: var(--signal-tint); vertical-align: middle; }
 .SbPillText { color: var(--signal); font-size: 14px; line-height: 19px; font-weight: 600; }
 /* `middle` sits a little above the letters' own middle on the desktop. */
@@ -1586,12 +1694,12 @@
 .SbFoldedText { color: var(--text-3); font-size: 12px; margin-left: 7px; }
 
 /* Pickers above the message box: they float over the chat (0.5.0). */
-@keyframes kf-panel-in { 0% { opacity: 0; transform: translateY(18px) scale(0.98); } 100% { opacity: 1; transform: translateY(0px) scale(1); } }
-@keyframes kf-panel-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: translateY(12px) scale(0.98); } }
+@keyframes kf-panel-in { 0% { opacity: 0; transform: var(--k-panel-in); } 100% { opacity: 1; transform: translateY(0px) scale(1); } }
+@keyframes kf-panel-out { 0% { opacity: 1; transform: translateY(0px) scale(1); } 100% { opacity: 0; transform: var(--k-panel-out); } }
 .enter-panel { animation: kf-panel-in 240ms cubic-bezier(0.05, 0.7, 0.1, 1) backwards; }
 .exit-panel { animation: kf-panel-out 150ms cubic-bezier(0.3, 0, 0.8, 0.15) forwards; }
-@keyframes kf-tab-right { 0% { opacity: 0; transform: translateX(22px); } 100% { opacity: 1; transform: translateX(0px); } }
-@keyframes kf-tab-left { 0% { opacity: 0; transform: translateX(-22px); } 100% { opacity: 1; transform: translateX(0px); } }
+@keyframes kf-tab-right { 0% { opacity: 0; transform: var(--k-tab-right); } 100% { opacity: 1; transform: translateX(0px); } }
+@keyframes kf-tab-left { 0% { opacity: 0; transform: var(--k-tab-left); } 100% { opacity: 1; transform: translateX(0px); } }
 .enter-tab-right { animation: kf-tab-right 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 .enter-tab-left { animation: kf-tab-left 200ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 .SbPanel { position: absolute; left: 16px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; z-index: 6; }

@@ -7,7 +7,7 @@
 // the instance's relationship events update the lists.
 
 import { useRef, useState } from '@lynx-js/react';
-import { Avatar, Btn, Field, Icon, IconBtn, Tabs, mo, useHover, usePalette, DragBar, isCompact } from './ui';
+import { Avatar, Btn, Field, Icon, IconBtn, Tabs, mo, useHover, usePalette, DragBar, isCompact, IS_MOBILE } from './ui';
 import type { Command, SbRelationship, Show } from './xmpp';
 import { REL, friendRows, parseTag, userName, userTag, type FriendTab, type SbState } from './sbmodel';
 
@@ -172,7 +172,7 @@ export function FriendsPage({
               { value: 'all', label: 'All' },
               { value: 'pending', label: incoming ? `Pending · ${incoming}` : 'Pending' },
               { value: 'blocked', label: 'Blocked' },
-              { value: 'add', label: 'Add friend' },
+              { value: 'add', label: IS_MOBILE ? 'Add' : 'Add friend' },
             ]}
           />
         </view>
@@ -193,7 +193,7 @@ export function FriendsPage({
               { value: 'all', label: 'All' },
               { value: 'pending', label: incoming ? `Pending · ${incoming}` : 'Pending' },
               { value: 'blocked', label: 'Blocked' },
-              { value: 'add', label: 'Add friend' },
+              { value: 'add', label: IS_MOBILE ? 'Add' : 'Add friend' },
             ]}
           />
         </scroll-view>

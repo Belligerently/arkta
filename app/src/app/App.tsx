@@ -17,7 +17,7 @@ import { sbNotice, xmppNotice } from './notifications';
 import { IncomingCall, useCalls, XCallBar, XCallSheet } from './calls';
 import { CallBar } from './SbVoice';
 import { displayName, initialState, isPm, mediaAutoload, meIn, nextSeq, reduce, refId, replyTo, roomTitle, rows as buildRows, xmppPings, type Invite, type Msg, type Row } from './model';
-import { Backdrop, BarSheets, Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch } from './ui';
+import { Backdrop, BarSheets, Btn, Dock, MOTION, Spinner, ThemeCtx, mo, setReducedMotion, themeKey, usePresence, type Mode, setPreviewHover, DragBar, IS_MOBILE, setCompact, setTouch, setDesktop, DEVICE, isTouch, closeLastBack, useBacks } from './ui';
 import { SettingsSheet, type SettingsPage } from './Settings';
 import { Login, type Creds } from './Login';
 import { Sidebar } from './Sidebar';
@@ -130,7 +130,6 @@ export function App() {
 
   const mode: Mode = settings.mode === 'system' ? systemTheme : settings.mode;
   const theme = themeKey(settings.look, mode);
-  // Read by `mo()` while this render's children build their class names.
   setReducedMotion(settings.motion === 'reduced');
   if (sheet) lastSheet.current = sheet;
   if (settingsOpen) lastSettingsPage.current = settingsOpen;
@@ -1018,7 +1017,9 @@ export function App() {
   const [sbCanBack, setSbCanBack] = useState(false);
   const [sbInChat, setSbInChat] = useState(false);
   const xmppScreen = platform !== 'spacebar' && s.signedIn;
+  const menuOpen = useBacks();
   const canGoBack =
+    menuOpen ||
     !!viewing ||
     calls.open ||
     !!confirm ||
@@ -1030,6 +1031,7 @@ export function App() {
     (xmppScreen ? compact && !!s.active : platform === 'spacebar' && sb.signedIn && sbCanBack);
   const goBack = useRef<() => void>(() => {});
   goBack.current = () => {
+    if (closeLastBack()) return;
     if (viewing) setViewing(null);
     else if (calls.open) calls.setOpen(false);
     else if (confirm) setConfirm(null);
@@ -1122,7 +1124,7 @@ export function App() {
       onPhoto={() => {
         if (!previewMode) pickAvatar();
       }}
-      onSignOut={signOut}
+      onSignOut={() => askXmppOut()}
       passwordSaved={!!saved?.remember && saved.jid.toLowerCase() === me.toLowerCase()}
       onForgetPassword={() => {
         const acct = savedRef.current;
@@ -1146,7 +1148,7 @@ export function App() {
                 setSbSaved({ ...acct, remember: false });
                 if (sbCreds) sbCreds = { ...sbCreds, remember: false };
               },
-              onSignOut: sbSignOut,
+              onSignOut: () => askSbOut(),
               onUse: sbUse,
               onRemove: (a) => {
                 const acct = sbSavedRef.current;
@@ -1178,6 +1180,10 @@ export function App() {
       }
     />
   ) : null;
+  // Signing out is one tap away from other things in the profile menu, so it asks first.
+  const askSignOut = (from: string, body: string, run: () => void) => setConfirm({ title: `Sign out of ${from}?`, body, action: 'Sign out', icon: 'door', run });
+  const askXmppOut = () => askSignOut('XMPP', `Your saved password is removed from ${DEVICE}, so you type it the next time you sign in.`, signOut);
+  const askSbOut = () => askSignOut('Spacebar', `This ends your session on ${sb.instance || 'the instance'} and removes what Arkta kept of it on ${DEVICE}. You need your password to sign in again.`, sbSignOut);
   const confirmSheet =
     confirmP.mounted && lastConfirm.current ? (
       <ConfirmSheet
@@ -1243,7 +1249,7 @@ export function App() {
           }}
           onSwitch={() => setPlatform('xmpp')}
           xmppUnread={xmppUnread}
-          onSignOut={sbSignOut}
+          onSignOut={askSbOut}
           onE2eeInfo={() =>
             sbDispatch({
               t: 'notice',
@@ -1578,7 +1584,7 @@ export function App() {
                 send({ type: 'connect', jid: c.jid, password: c.password, server: c.server, remember_password: c.remember, use_saved_password: !!c.useSaved });
               }
             }}
-            onSignOut={signOut}
+            onSignOut={askXmppOut}
             onClose={() => setAccount(false)}
           />
         ) : null}
@@ -1639,7 +1645,7 @@ export function App() {
   ) : (
     <view
       key="root"
-      className={`Root ${mode} ${settings.look === 'm3' ? `m3-${mode}` : ''}`}
+      className={`Root ${settings.motion === 'reduced' ? 'Calm' : ''} ${mode} ${settings.look === 'm3' ? `m3-${mode}` : ''}`}
       style={phoneFrame ? { width: '392px' } : undefined}
       bindlayoutchange={layout}
     >

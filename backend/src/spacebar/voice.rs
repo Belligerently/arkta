@@ -370,7 +370,7 @@ impl Ctx {
                 let m = ctx.rest.get(&format!("guilds/{gid}/members/{uid}"), &[]).await.ok()?;
                 let member = api::member_from(&m, Some(&gid))?;
                 ctx.want_image("u", &member.user.id, member.user.avatar.as_deref());
-                ctx.emit(Event::SbMember { member });
+                ctx.emit(Event::SbMember { member, joined: false });
                 Some(())
             });
         }
@@ -381,7 +381,7 @@ impl Ctx {
         let Some(v) = state_from(d, None) else { return };
         if let Some(member) = d.get("member").and_then(|m| api::member_from(m, v.guild_id.as_deref())).filter(|m| m.user.id == v.user_id) {
             self.want_image("u", &member.user.id, member.user.avatar.as_deref());
-            self.emit(Event::SbMember { member });
+            self.emit(Event::SbMember { member, joined: false });
         }
         if self.me().as_deref() == Some(v.user_id.as_str()) {
             self.my_voice_state(&v, d.get("session_id").and_then(Value::as_str));

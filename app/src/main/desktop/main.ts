@@ -85,6 +85,7 @@ const ALLOWED = new Set([
   'sb_delete_channel',
   'sb_create_role',
   'sb_update_role',
+  'sb_role_counts',
   'sb_delete_role',
   'sb_member_role',
   'sb_create_thread',

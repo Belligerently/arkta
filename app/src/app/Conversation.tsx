@@ -208,6 +208,12 @@ function Reacts({ m, ctx }: { m: Msg; ctx: BubbleCtx }) {
   );
 }
 
+/** How many things can be done with a message. */
+const toolCount = (m: Msg, ctx: BubbleCtx) => [ctx.canReply(m), ctx.canReact(m), ctx.canEdit(m), ctx.canRetract(m)].filter(Boolean).length;
+
+/** Phones: a long press here opens this message's menu. */
+const holdOf = (m: Msg, ctx: BubbleCtx) => (isTouch() && !m.retracted && toolCount(m, ctx) > 0 ? () => ctx.onHold?.(m.key) : undefined);
+
 function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boolean; last: boolean; ctx: BubbleCtx }) {
   const p = usePalette();
   const hov = useHover();
@@ -231,22 +237,18 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
   const corners = own
     ? { borderTopLeftRadius: px(R), borderTopRightRadius: px(first ? R : r), borderBottomRightRadius: px(last ? R : r), borderBottomLeftRadius: px(R) }
     : { borderTopLeftRadius: px(first ? R : r), borderTopRightRadius: px(R), borderBottomRightRadius: px(R), borderBottomLeftRadius: px(last ? R : r) };
-  const tools = (reply ? 1 : 0) + (react ? 1 : 0) + (edit ? 1 : 0) + (del ? 1 : 0);
+  const tools = toolCount(m, ctx);
   const width = picking ? (QUICK.length + 1) * 30 + 14 : tools * 28 + 14;
   const showTools = (isTouch() ? !IS_MOBILE && ctx.toolsFor === m.key && !ctx.held : hov.hover || picking || ctx.toolsFor === m.key) && tools > 0 && !m.retracted;
   return (
-    <view
-      id={`xm-${m.key}`}
-      className={`XBubbleWrap XBubbleWrap-${side}`}
-      {...hov.bind}
-      {...claimProps(ctx.claim, m.key, reply)}
-      bindlongpress={isTouch() && tools > 0 && !m.retracted ? () => ctx.onHold?.(m.key) : undefined}
-    >
+    // The row is the message on a phone: a hold or a swipe beside the bubble counts too.
+    <view id={`xm-${m.key}`} className={`XRow XRow-${side}`} {...claimProps(ctx.claim, m.key, reply)} catchlongpress={holdOf(m, ctx)}>
       {ctx.claim && reply ? (
         <view className="SwipeReply">
           <Icon name="reply" color={p.text2} size={18} />
         </view>
       ) : null}
+      <view className={`XBubbleWrap XBubbleWrap-${side}`} {...hov.bind}>
       {bubble ? (
         <view
           className={`Bubble Bubble-${side} ${slow ? 'Bubble-pending' : ''} ${m.status === 'failed' ? 'Bubble-failed' : ''} ${m.retracted ? 'XBubble-deleted' : ''} ${ctx.flash === m.key ? 'XBubble-flash' : ''} ${fresh ? mo(`enter-item-${side}`) : ''}`}
@@ -336,6 +338,7 @@ function Bubble({ m, own, first, last, ctx }: { m: Msg; own: boolean; first: boo
           </view>
         </view>
       ) : null}
+      </view>
     </view>
   );
 }
@@ -374,22 +377,21 @@ function GroupView({
             : 'sent'
     : '';
   return (
-    <view className={`Group ${own ? 'Group-own' : ''}`}>
+    <view className="Group">
       {!own ? (
         <view className="GroupAvatar">
           <Avatar id={sender} label={label} src={avatar} size={28} />
         </view>
       ) : null}
-      <view className={`GroupMain ${own ? 'GroupMain-own' : ''}`}>
         {!own && isRoom ? (
-          <text className="Sender" style={{ color: nickColor(sender, p.dark) }}>
+          <text className="Sender" catchlongpress={holdOf(msgs[0], ctx)} style={{ color: nickColor(sender, p.dark) }}>
             {label}
           </text>
         ) : null}
         {msgs.map((m, i) => (
           <Bubble key={m.key} m={m} own={own} first={i === 0} last={i === msgs.length - 1} ctx={ctx} />
         ))}
-        <view className={`Stamp ${own ? 'Stamp-own' : ''}`}>
+        <view className={`Stamp ${own ? 'Stamp-own' : ''}`} catchlongpress={holdOf(last, ctx)}>
           {last.status === 'pending' ? <Spinner size={9} /> : null}
           <text className={`StampText ${last.status === 'failed' ? 'StampText-failed' : ''}`}>
             {timeLabel(last.ts)}
@@ -397,7 +399,6 @@ function GroupView({
             {state ? ` · ${state}` : ''}
           </text>
         </view>
-      </view>
     </view>
   );
 }

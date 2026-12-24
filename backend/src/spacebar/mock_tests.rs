@@ -109,7 +109,7 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
     log.lock().unwrap().push((method.to_string(), path.to_string(), raw));
     let multipart = head.to_ascii_lowercase().contains("content-type: multipart/form-data");
     match (method, path) {
-        ("GET", "/media/pic.png") => {
+        ("GET", p) if p == "/media/pic.png" || p.starts_with("/badge-icons/") => {
             let b = png();
             let h = format!("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
             let _ = s.write_all(h.as_bytes()).await;
@@ -177,8 +177,17 @@ async fn http_conn(mut s: TcpStream, http_port: u16, ws_port: u16, logged_out: A
         }
         ("POST", p) if p.ends_with("/ack") => respond(&mut s, "200 OK", &json!({"token": null})).await,
         ("POST", "/api/v9/read-states/ack-bulk") => respond(&mut s, "204 No Content", &Value::Null).await,
-        ("GET", "/api/v9/users/2/profile?with_mutual_guilds=true") => {
-            respond(&mut s, "200 OK", &json!({"user": {"id": "2", "username": "ana"}, "user_profile": {"bio": "hi"}, "mutual_guilds": [{"id": "8", "nick": null}]})).await
+        ("GET", p) if p.starts_with("/api/v9/users/2/profile?with_mutual_guilds=true") => {
+            respond(&mut s, "200 OK", &json!({"user": {"id": "2", "username": "ana", "public_flags": 1 << 9},
+                "badges": [{"id": "early", "description": "Early member", "icon": "0123abc", "link": null}], "user_profile": {"bio": "hi"}, "mutual_guilds": [{"id": "8", "nick": null}]})).await
+        }
+        ("GET", "/api/v9/guilds/7/roles/member-counts") => respond(&mut s, "200 OK", &json!({"7": 1234, "70": 56})).await,
+        ("PATCH", "/api/v9/guilds/7/roles/70") => {
+            let mut v = json!({"id": "70", "name": "Mods", "color": 15158332, "position": 2, "hoist": true, "permissions": "8192"});
+            for (k, x) in body.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            respond(&mut s, "200 OK", &v).await
         }
         ("PATCH", "/api/v9/users/@me/guilds/7/settings") => {
             // Merged into the stored settings, as the server does.
@@ -338,7 +347,7 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>, voice_port: u16)
         "guilds": [{"id": "7", "name": "Club", "icon": null, "banner": null, "owner_id": "2", "description": "A club",
             "roles": [
                 {"id": "7", "name": "@everyone", "color": 0, "position": 0, "hoist": false, "permissions": "3148800"},
-                {"id": "70", "name": "Mods", "color": 15158332, "position": 2, "hoist": true, "permissions": "8192"}
+                {"id": "70", "name": "Mods", "color": 15158332, "colors": {"primary_color": 15158332, "secondary_color": 10181046, "tertiary_color": null}, "unicode_emoji": "🛡️", "position": 2, "hoist": true, "permissions": "8192"}
             ],
             "channels": [
                 {"id": "10", "type": 0, "name": "general", "position": 1, "guild_id": "7", "permission_overwrites": []},
@@ -384,6 +393,8 @@ async fn ws_conn(s: TcpStream, log: Log, mute: Arc<AtomicBool>, voice_port: u16)
             "member": {"user": {"id": "2", "username": "ana"}, "roles": ["70"]}})),
         ("MESSAGE_REACTION_ADD", json!({"user_id": "1", "channel_id": "10", "message_id": "250", "guild_id": "7", "emoji": {"id": null, "name": "👍"}})),
         ("RELATIONSHIP_REMOVE", json!({"id": "5", "type": 3})),
+        ("GUILD_MEMBER_ADD", json!({"guild_id": "7", "user": {"id": "6", "username": "new"}, "roles": []})),
+        ("GUILD_MEMBER_REMOVE", json!({"guild_id": "7", "user": {"id": "6", "username": "new"}})),
     ];
     for (i, (t, d)) in extras.into_iter().enumerate() {
         let _ = ws.send(send(json!({"op": 0, "s": 10 + i, "t": t, "d": d}))).await;
@@ -563,11 +574,13 @@ async fn signs_in_reads_sends_and_signs_out() {
     ev.until("online", |e| matches!(e, Event::SbState { state: ConnState::Online, .. })).await;
 
     let mem = ev.until("author membership", |e| matches!(e, Event::SbMember { .. })).await;
-    let Event::SbMember { member } = mem else { unreachable!() };
+    let Event::SbMember { member, .. } = mem else { unreachable!() };
     assert_eq!((member.user.id.as_str(), member.roles.clone()), ("2", vec!["70".to_string()]));
     let live = ev.until("live message", |e| matches!(e, Event::SbMessage { .. })).await;
     let Event::SbMessage { message, client_id } = live else { unreachable!() };
     assert_eq!((message.content.as_str(), message.own, client_id), ("hello from ana", false, None));
+    ev.until("someone joined", |e| matches!(e, Event::SbMember { member, joined: true } if member.user.id == "6")).await;
+    ev.until("someone left", |e| matches!(e, Event::SbMemberRemoved { user_id, left: true, .. } if user_id == "6")).await;
 
     h.tx.send(SbCmd::Members { guild_id: "7".into(), channel_id: "10".into(), start: 0 }).await.unwrap();
     let list = ev.until("member list", |e| matches!(e, Event::SbMemberList { .. })).await;
@@ -887,11 +900,11 @@ async fn settings_profile_files_and_server_tools() {
 
     // Nickname, note, time-out.
     send(Command::SbSetNick { guild_id: "7".into(), user_id: "1".into(), nick: " Chief ".into() }).await;
-    ev.until("nick", |e| matches!(e, Event::SbMember { member } if member.nick.as_deref() == Some("Chief") && member.roles == ["70"])).await;
+    ev.until("nick", |e| matches!(e, Event::SbMember { member, .. } if member.nick.as_deref() == Some("Chief") && member.roles == ["70"])).await;
     send(Command::SbGetNote { user_id: "2".into() }).await;
     ev.until("note", |e| matches!(e, Event::SbNote { note, .. } if note == "met at the club")).await;
     send(Command::SbTimeout { guild_id: "7".into(), user_id: "2".into(), minutes: 10 }).await;
-    ev.until("timed out", |e| matches!(e, Event::SbMember { member } if member.user.id == "2" && member.timed_out_until.is_some())).await;
+    ev.until("timed out", |e| matches!(e, Event::SbMember { member, .. } if member.user.id == "2" && member.timed_out_until.is_some())).await;
 
     // A poll, GIFs, who reacted.
     m.log.lock().unwrap().clear();
@@ -919,6 +932,13 @@ async fn settings_profile_files_and_server_tools() {
     assert!(asked.contains("author_id=2") && asked.contains("min_id=") && asked.contains("sort_order=asc") && !asked.contains("content"), "{asked}");
 
     // Running a server.
+    send(Command::SbRoleCounts { guild_id: "7".into() }).await;
+    ev.until("role counts", |e| matches!(e, Event::SbRoleCounts { total: 1234, counts, .. } if counts["70"] == 56)).await;
+    send(Command::SbUpdateRole { guild_id: "7".into(), role_id: "70".into(), name: None, colors: Some(vec![1, 2]), hoist: None, permissions: None }).await;
+    ev.until("role", |e| matches!(e, Event::SbRole { .. })).await;
+    assert_eq!(sent("PATCH", "/api/v9/guilds/7/roles/70"), json!({"color": 1, "colors": {"primary_color": 1, "secondary_color": 2, "tertiary_color": null}}));
+    send(Command::SbUpdateRole { guild_id: "7".into(), role_id: "70".into(), name: None, colors: Some(vec![]), hoist: None, permissions: None }).await;
+    ev.until("no colour", |e| matches!(e, Event::Error { code: "sb_role", .. })).await;
     send(Command::SbBans { guild_id: "7".into() }).await;
     ev.until("bans", |e| matches!(e, Event::SbBans { bans, .. } if bans[0].reason.as_deref() == Some("spam"))).await;
     send(Command::SbUnban { guild_id: "7".into(), user_id: "9".into() }).await;

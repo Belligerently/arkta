@@ -190,7 +190,7 @@ function Updates({ auto, onAuto }: { auto: boolean; onAuto: (v: boolean) => void
         setBusy('');
         setNote(a.message || 'The update couldn\'t be installed.');
       } else {
-        setNote('Downloaded and checked. Confirm the install in the window Android shows.');
+        setNote('Downloaded and checked. Arkta closes while Android installs it; a notification says when it is ready. If Android asks something first, answer it to go on.');
         setBusy('');
       }
     });
@@ -213,8 +213,7 @@ function Updates({ auto, onAuto }: { auto: boolean; onAuto: (v: boolean) => void
       {note ? <text className="SetHint">{note}</text> : null}
       <Checkbox on={auto} onChange={onAuto} label="Check when Arkta starts" hint="Asks GitHub for the project's latest release. Nothing is downloaded until you tap Update." />
       <text className="SetHint">
-        Updates come from this project's GitHub releases. Before Android sees the download, Arkta checks its checksum, that it is Arkta, and that it carries Arkta's release signature. Android then asks you to confirm.
-      </text>
+        Updates come from this project's GitHub releases. Before Android sees the download, Arkta checks its checksum, that it is Arkta, and that it carries Arkta's release signature. Android may still ask you to confirm, or to let Play Protect scan the new version.      </text>
     </>
   );
 }

@@ -10,5 +10,8 @@
     <string name="call_in">Incoming call</string>
     <string name="call_answer">Answer</string>
     <string name="call_decline">Decline</string>
+    <string name="channel_updates">Updates</string>
+    <string name="updated_title">Arkta was updated</string>
+    <string name="updated_text">%1$s is ready. Tap to open it.</string>
     <string name="call_leave">Leave</string>
 </resources>

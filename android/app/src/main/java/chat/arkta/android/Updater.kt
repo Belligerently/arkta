@@ -32,7 +32,9 @@ import javax.net.ssl.HttpsURLConnection
  * than the installed one. Installing downloads the APK into the app's cache, then checks it
  * before Android sees it: its SHA-256 must match `update.json`, it must be this app, carry the
  * promised versionCode, and be signed with the same certificate as the installed app (Android
- * also refuses a different signer). Android then asks the person to confirm the install.
+ * also refuses a different signer). They tapped Update in Arkta, so Android 12 and later is asked not
+ * to ask again. It may anyway, and Play Protect may want to scan a version it hasn't seen: both are
+ * left to the person. Android closes Arkta to replace it; a notification then says it is ready.
  * Everything is HTTPS with the system's certificate checks; nothing about the person is sent.
  */
 class Updater(private val app: Context) {
@@ -44,6 +46,9 @@ class Updater(private val app: Context) {
         private const val DOWNLOADS = "https://github.com/$REPO/releases/download/"
         private const val MAX_APK = 200L * 1024 * 1024
         private val HEX64 = Regex("^[0-9a-f]{64}$")
+
+        /** Holds the version being installed, so the one that starts after it knows to say so. */
+        fun started(c: Context) = File(c.cacheDir, "update-started")
 
         /** The install's outcome goes to the UI (set while the host runs). */
         @Volatile
@@ -157,12 +162,13 @@ class Updater(private val app: Context) {
         return sigs.map { s -> md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
     }
 
-    /** Hand the checked APK to Android's installer; it asks the person to confirm. */
-    fun install(file: File) {
+    /** Hand the checked APK to Android's installer. */
+    fun install(file: File, info: Info) {
         val installer = app.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(app.packageName)
         params.setSize(file.length())
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
             session.openWrite("arkta.apk", 0, file.length()).use { out ->
@@ -171,6 +177,7 @@ class Updater(private val app: Context) {
             }
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
             val pending = PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java).setPackage(app.packageName), flags)
+            started(app).writeText(info.versionCode.toString())
             session.commit(pending.intentSender)
         }
     }
@@ -212,6 +219,21 @@ class Updater(private val app: Context) {
         } finally {
             c.disconnect()
         }
+    }
+}
+
+/** Android replaced Arkta: if that was started here, say it can be opened again. */
+class UpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val f = Updater.started(context)
+        val code = try {
+            if (f.exists()) f.readText().trim().toLongOrNull() else null
+        } catch (_: IOException) {
+            null
+        }
+        f.delete()
+        if (code == BuildConfig.VERSION_CODE.toLong()) Notifier(context).showUpdated(BuildConfig.VERSION_NAME)
     }
 }
 

@@ -51,8 +51,8 @@ export function previewSbState(which: string): SbState {
   });
   const roles: SbRole[] = [
     { id: '900', name: 'Maintainers', color: 0xe67e22, position: 3, hoist: true, permissions: String(1 << 5) },
-    { id: '901', name: 'Contributors', color: 0x3498db, position: 2, hoist: true, permissions: '0' },
-    { id: '902', name: 'Night shift', color: 0x9b59b6, position: 1, hoist: false, permissions: '0' },
+    { id: '901', name: 'Contributors', color: 0x3498db, blend: [0x1abc9c, 0x9b59b6], position: 2, hoist: true, permissions: '0' },
+    { id: '902', name: 'Night shift', color: 0x9b59b6, blend: [0x3498db], emoji: '🌙', position: 1, hoist: false, permissions: '0' },
     // @everyone: view, send, history, invite.
     { id: '7', name: '@everyone', color: 0, position: 0, hoist: false, permissions: String((1 << 10) | (1 << 11) | (1 << 16) | (1 << 15) | (1 << 6) | 1 | (1 << 20) | (1 << 21)) },
   ];
@@ -64,7 +64,7 @@ export function previewSbState(which: string): SbState {
       name: 'Lynx Makers',
       owner_id: which.includes('sbadmin') ? '100' : '101',
       description: 'People building desktop apps with Lynx.',
-      member_count: 6,
+      member_count: 7,
       roles,
       emojis: [
         { id: '800', name: 'lynx', animated: false },
@@ -325,8 +325,8 @@ function previewList() {
       { id: 'offline', count: 1 },
     ],
     entries,
-    memberCount: 6,
-    onlineCount: 5,
+    memberCount: 7,
+    onlineCount: 6,
     next: 300,
   };
 }
@@ -353,6 +353,8 @@ function previewProfile(id: string) {
     accent_color: 0x6c5ce7,
     member: e.member as SbMember,
     mutual_guilds: ['7', '9', '10'],
+    badges: [{ id: 'early', description: 'Early member' }],
+    flags: 1 << 22,
   };
 }
 
@@ -492,8 +494,10 @@ export function previewSbAnswer(c: Command, s: SbState): BackendEvent | BackendE
       return { type: 'sb_role', guild_id: c.guild_id, role: { id: String(Date.now()), name: c.name, color: 0, position: 1, hoist: false, permissions: '0' } };
     case 'sb_update_role': {
       const r = s.guilds.find((g) => g.id === c.guild_id)?.roles?.find((x) => x.id === c.role_id);
-      return r ? { type: 'sb_role', guild_id: c.guild_id, role: { ...r, name: c.name ?? r.name, color: c.color ?? r.color, hoist: c.hoist ?? r.hoist, permissions: c.permissions ?? r.permissions } } : null;
+      return r ? { type: 'sb_role', guild_id: c.guild_id, role: { ...r, name: c.name ?? r.name, color: c.colors?.[0] ?? r.color, blend: c.colors ? c.colors.slice(1) : r.blend, hoist: c.hoist ?? r.hoist, permissions: c.permissions ?? r.permissions } } : null;
     }
+    case 'sb_role_counts':
+      return { type: 'sb_role_counts', guild_id: c.guild_id, total: 7, counts: { '7': 7, '900': 1, '901': 2, '902': 2 } };
     case 'sb_member_role': {
       const mem = s.members[c.guild_id]?.[c.user_id];
       if (!mem) return null;

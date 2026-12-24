@@ -607,6 +607,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
             ctx.want_image("u", &user.id, user.avatar.as_deref());
             for g in &guilds {
                 ctx.want_image("g", &g.id, g.icon.as_deref());
+                ctx.want_role_icons(g.roles.as_deref().unwrap_or_default());
                 ctx.want_image("gb", &g.id, g.banner.as_deref());
                 if g.channels.is_none() {
                     fetch_channels(ctx, g.clone());
@@ -644,6 +645,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
         "GUILD_CREATE" | "GUILD_UPDATE" => {
             if let Some(g) = api::guild_from(d) {
                 ctx.want_image("g", &g.id, g.icon.as_deref());
+                ctx.want_role_icons(g.roles.as_deref().unwrap_or_default());
                 ctx.want_image("gb", &g.id, g.banner.as_deref());
                 if t == "GUILD_CREATE" && g.channels.is_none() {
                     fetch_channels(ctx, g.clone());
@@ -662,7 +664,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
             let uid = d.get("user").and_then(|u| u.get("id")).and_then(Value::as_str).filter(|u| api::is_snowflake(u));
             let gid = d.get("guild_id").and_then(Value::as_str).filter(|g| api::is_snowflake(g));
             if let (Some(gid), Some(uid)) = (gid, uid) {
-                ctx.emit(Event::SbMemberRemoved { guild_id: gid.to_string(), user_id: uid.to_string() });
+                ctx.emit(Event::SbMemberRemoved { guild_id: gid.to_string(), user_id: uid.to_string(), left: true });
             }
         }
         "USER_UPDATE" => {
@@ -732,7 +734,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
                         mem["user"] = d.get("author").cloned().unwrap_or(Value::Null);
                     }
                     if let Some(member) = api::member_from(&mem, Some(gid)) {
-                        ctx.emit(Event::SbMember { member });
+                        ctx.emit(Event::SbMember { member, joined: false });
                     }
                 }
                 ctx.emit(Event::SbMessage { message: m, client_id: None });
@@ -754,7 +756,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
         }
         "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_ADD" => {
             if let Some(member) = api::member_from(d, None) {
-                ctx.emit(Event::SbMember { member });
+                ctx.emit(Event::SbMember { member, joined: t == "GUILD_MEMBER_ADD" });
             }
         }
         "READY_SUPPLEMENTAL" => ctx.voice_states(d),
@@ -821,7 +823,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
             let member = member.and_then(|m| api::member_from(m, gid));
             let user = member.as_ref().map(|m| m.user.clone()).filter(|u| u.id == uid);
             if let Some(m) = member.filter(|m| m.user.id == uid) {
-                ctx.emit(Event::SbMember { member: m });
+                ctx.emit(Event::SbMember { member: m, joined: false });
             }
             ctx.emit(Event::SbTyping { channel_id: ch.to_string(), user_id: uid.to_string(), user });
         }
@@ -851,6 +853,7 @@ fn dispatch(ctx: &Ctx, t: &str, d: &Value, servers: Vec<ReadyGuild>) {
         }
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
             if let (Some(gid), Some(role)) = (d.get("guild_id").and_then(Value::as_str), d.get("role").and_then(api::role_from)) {
+                ctx.want_role_icons(std::slice::from_ref(&role));
                 ctx.emit(Event::SbRole { guild_id: gid.to_string(), role });
             }
         }

@@ -264,6 +264,8 @@ impl Ctx {
                 "g" => "icons",
                 "gb" | "ub" => "banners",
                 "ci" => "channel-icons",
+                "ri" => "role-icons",
+                "b" => "badge-icons",
                 _ => "avatars",
             };
             let banner = path == "banners";
@@ -282,6 +284,12 @@ impl Ctx {
                 ctx.emit(Event::SbAvatar { key, data: Some(uri) });
             }
         });
+    }
+
+    fn want_role_icons(&self, roles: &[crate::ipc::SbRole]) {
+        for r in roles {
+            self.want_image("ri", &r.id, r.icon.as_deref());
+        }
     }
 
     fn fail(&self, code: &'static str, e: SbError, room: Option<String>) {
@@ -330,11 +338,17 @@ impl Ctx {
                             ctx.want_image("u", &user.id, user.avatar.as_deref());
                             ctx.want_image("ub", &user.id, banner.as_deref());
                             if let Some(m) = &member {
-                                ctx.emit(Event::SbMember { member: m.clone() });
+                                ctx.emit(Event::SbMember { member: m.clone(), joined: false });
                             }
                             let mutual_guilds = api::mutual_guilds(&v);
+                            let badges = api::badges_from(&v);
+                            for hash in badges.iter().filter_map(|b| b.icon.as_deref()) {
+                                ctx.want_image("b", hash, Some(hash));
+                            }
                             ctx.emit(Event::SbProfile {
                                 mutual_guilds,
+                                badges,
+                                flags: v.get("user").and_then(|u| u.get("public_flags")).and_then(Value::as_u64).unwrap_or(0),
                                 user_id,
                                 guild_id,
                                 bio: text("bio").unwrap_or_default(),

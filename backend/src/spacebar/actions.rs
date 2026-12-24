@@ -163,7 +163,7 @@ impl Ctx {
                 }
                 self.task("sb_kick", move |ctx| async move {
                     ctx.rest.delete(&format!("guilds/{guild_id}/members/{user_id}")).await?;
-                    ctx.emit(Event::SbMemberRemoved { guild_id, user_id });
+                    ctx.emit(Event::SbMemberRemoved { guild_id, user_id, left: false });
                     Ok(())
                 });
             }
@@ -174,7 +174,7 @@ impl Ctx {
                 let days = delete_days.min(7);
                 self.task("sb_ban", move |ctx| async move {
                     ctx.rest.put(&format!("guilds/{guild_id}/bans/{user_id}"), &json!({ "delete_message_days": days })).await?;
-                    ctx.emit(Event::SbMemberRemoved { guild_id, user_id });
+                    ctx.emit(Event::SbMemberRemoved { guild_id, user_id, left: false });
                     Ok(())
                 });
             }
@@ -453,7 +453,23 @@ impl Ctx {
                     Ok(())
                 });
             }
-            Command::SbUpdateRole { guild_id, role_id, name, color, hoist, permissions } => {
+            Command::SbRoleCounts { guild_id } => {
+                if !is_snowflake(&guild_id) {
+                    return Next::Continue;
+                }
+                let ctx = self.clone();
+                tokio::spawn(async move {
+                    // Not every instance has this; without it the counts are left out.
+                    if let Ok(v) = ctx.rest.get(&format!("guilds/{guild_id}/roles/member-counts"), &[]).await {
+                        let counts = api::role_counts_from(&v);
+                        // Everyone has the @everyone role, whose id is the server's.
+                        if let Some(total) = counts.get(&guild_id).copied() {
+                            ctx.emit(Event::SbRoleCounts { guild_id, total, counts });
+                        }
+                    }
+                });
+            }
+            Command::SbUpdateRole { guild_id, role_id, name, colors, hoist, permissions } => {
                 if !is_snowflake(&guild_id) || !is_snowflake(&role_id) {
                     return Next::Continue;
                 }
@@ -464,11 +480,13 @@ impl Ctx {
                     }
                     body.insert("name".into(), json!(n));
                 }
-                if let Some(c) = color {
-                    if c > 0xFF_FFFF {
+                if let Some(c) = colors {
+                    if !(1..=3).contains(&c.len()) || c.iter().any(|c| *c > 0xFF_FFFF) {
                         return self.reject("sb_role", "That isn't a colour.");
                     }
-                    body.insert("color".into(), json!(c));
+                    // Both: the instance keeps them apart, and other clients read either.
+                    body.insert("color".into(), json!(c[0]));
+                    body.insert("colors".into(), json!({ "primary_color": c[0], "secondary_color": c.get(1), "tertiary_color": c.get(2) }));
                 }
                 if let Some(h) = hoist {
                     body.insert("hoist".into(), json!(h));

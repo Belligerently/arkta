@@ -290,7 +290,7 @@ impl Ctx {
                 self.task("sb_nick", move |ctx| async move {
                     let v = ctx.rest.patch(&format!("guilds/{guild_id}/members/{who}"), &json!({ "nick": nick })).await?;
                     if let Some(member) = api::member_from(&v, Some(&guild_id)) {
-                        ctx.emit(Event::SbMember { member });
+                        ctx.emit(Event::SbMember { member, joined: false });
                     }
                     ctx.emit(Event::SbDone { op: "sb_nick" });
                     Ok(())
@@ -431,7 +431,7 @@ impl Ctx {
                         .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
                     let v = ctx.rest.patch(&format!("guilds/{guild_id}/members/{user_id}"), &json!({ "communication_disabled_until": until })).await?;
                     if let Some(member) = api::member_from(&v, Some(&guild_id)) {
-                        ctx.emit(Event::SbMember { member });
+                        ctx.emit(Event::SbMember { member, joined: false });
                     }
                     ctx.emit(Event::SbDone { op: "sb_timeout" });
                     Ok(())

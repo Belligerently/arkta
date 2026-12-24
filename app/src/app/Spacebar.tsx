@@ -7,7 +7,7 @@
 
 import { steady } from './steady';
 import { useEffect, useMainThreadRef, useMemo, useRef, useState, type MainThreadRef } from '@lynx-js/react';
-import { Backdrop, Scrim, ScrimLayer, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, type SheetAction } from './ui';
+import { Backdrop, Scrim, ScrimLayer, Avatar, Btn, Checkbox, Dock, Field, Icon, IconBtn, ToolBtn, GLIDE_MS, useAppended, useSlow, useStickToBottom, useWindow, useSettled, OPEN_MESSAGES, Spinner, Tabs, mo, usePresence, useHover, usePalette, DragBar, isCompact, IS_MOBILE, VAULT, VAULT_SHORT, screenWidth, isTouch, ActionSheet, DEVICE, MONO, framed, useBackClose, type SheetAction } from './ui';
 import { Composer, ComposerBar } from './Conversation';
 import { viewImage, viewerReady } from './viewer';
 import { SLIDE, barEnter, claimProps, groupClaimProps, hideKeyboard, useSwipe, type Claim, type GestureProps } from './gestures';
@@ -76,6 +76,16 @@ import {
   type InboxRow,
   type TextPart,
   relationshipWith,
+  iconRole,
+  inkClass,
+  isSelfDm,
+  memberTotal,
+  nameInk,
+  num,
+  onlineAll,
+  profileBadges,
+  roleInk,
+  rolePaint,
   roleColor,
   sbTimeline,
   sizeLabel,
@@ -1140,7 +1150,7 @@ function Reactions({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
         <view
           key={r.emoji_id ?? r.emoji}
           className={`SbReact ${r.me ? 'SbReact-me' : ''} ${mo('enter-badge')}`}
-          bindlongpress={() => ctx.onReactors(m, r.emoji_id ? `${r.emoji}:${r.emoji_id}` : r.emoji)}
+          catchlongpress={() => ctx.onReactors(m, r.emoji_id ? `${r.emoji}:${r.emoji_id}` : r.emoji)}
           bindtap={() => (r.me || ctx.canReactExisting) && m.id && ctx.onReact(m, r.emoji, r.emoji_id, !r.me)}
         >
           {r.emoji_id ? <EmojiImg s={ctx.s} media={ctx.media} id={r.emoji_id} name={r.emoji} size={16} /> : <text className="SbReactEmoji">{r.emoji}</text>}
@@ -1307,7 +1317,7 @@ function Line({ m, ctx }: { m: SbMsg; ctx: MsgCtx }) {
     <view
       {...bind}
       {...claimProps(ctx.claim, m.key, live && ctx.canWrite)}
-      bindlongpress={isTouch() && live ? () => ctx.onHold?.(m.key) : undefined}
+      catchlongpress={isTouch() && live ? () => ctx.onHold?.(m.key) : undefined}
       id={m.id ? `sbm-${m.id}` : undefined}
       className={`SbLine ${slow ? 'SbLine-pending' : ''} ${(hover && live && !isTouch()) || ctx.held === m.key ? 'SbLine-hover' : ''} ${editing ? 'SbLine-editing' : ''} ${ctx.flash && ctx.flash === m.id ? 'SbLine-flash' : ''} ${fresh ? mo('enter-fade') : ''}`}
     >
@@ -1446,6 +1456,27 @@ function BotTag({ s, u }: { s: SbState; u: SbUser | null | undefined }) {
   );
 }
 
+/** The icon of someone's role (a picture, or an emoji), beside their name. */
+function RoleMark({ s, role }: { s: SbState; role: SbRole | undefined }) {
+  const src = role?.icon ? s.images[`ri:${role.id}`] : null;
+  if (!role || !(src || role.emoji)) return null;
+  return src ? (
+    <image src={src} mode="aspectFit" className="SbRoleMark" accessibility-label={`Role: ${role.name}`} />
+  ) : (
+    <text className="SbRoleEmoji" accessibility-label={`Role: ${role.name}`}>
+      {role.emoji}
+    </text>
+  );
+}
+
+function Crown({ size = 13 }: { size?: number }) {
+  return (
+    <view className="SbCrown" accessibility-element accessibility-label="Owns this server">
+      <Icon name="crown" color="#e0a021" size={size} stroke={2.2} />
+    </view>
+  );
+}
+
 const MsgGroup = steady(MsgGroupView, { bags: ['ctx'] });
 function MsgGroupView({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: SbUser; msgs: SbMsg[]; onProfile: (userId: string) => void }) {
   const p = usePalette();
@@ -1453,12 +1484,14 @@ function MsgGroupView({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: S
   const name = memberName(s, guild?.id, author);
   const first = msgs[0];
   if (isSystem(first.kind)) return <SysLine m={first} name={name} onProfile={() => onProfile(author.id)} />;
-  const color = roleColor(guild, guild ? s.members[guild.id]?.[author.id] : undefined);
+  const mem = guild ? s.members[guild.id]?.[author.id] : undefined;
+  const ink = nameInk(guild, mem);
   const reply = first.reply;
   const replyName = reply?.author ? memberName(s, guild?.id, reply.author) : null;
-  const replyColor = reply?.author && guild ? roleColor(guild, s.members[guild.id]?.[reply.author.id]) : null;
+  const replyInk = reply?.author && guild ? nameInk(guild, s.members[guild.id]?.[reply.author.id]) : null;
   return (
-    <view {...groupClaimProps(ctx.claim, first.key, ctx.canWrite)} className={`SbGroup ${ctx.ping(first, s) ? 'SbGroup-ping' : ''}`}>
+    // Holding the name, the picture or the reply line is holding the first message.
+    <view {...groupClaimProps(ctx.claim, first.key, ctx.canWrite)} catchlongpress={isTouch() && first.status === 'sent' && first.id ? () => ctx.onHold?.(first.key) : undefined} className={`SbGroup ${ctx.ping(first, s) ? 'SbGroup-ping' : ''}`}>
       {reply ? (
         <view className="SbReply" bindtap={reply.id ? () => ctx.onJump(reply.id!) : undefined} accessibility-element accessibility-label="Show the message this replies to">
           <view className="SbReplyHook" />
@@ -1467,7 +1500,7 @@ function MsgGroupView({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: S
               <Avatar id={reply.author.id} label={replyName} src={s.images[`u:${reply.author.id}`]} size={16} />
             </view>
           ) : null}
-          <text className="SbReplyName" style={replyColor ? { color: replyColor } : undefined} catchtap={reply.author ? () => onProfile(reply.author!.id) : undefined}>
+          <text className={`SbReplyName${inkClass(replyInk)}`} style={replyInk ?? undefined} catchtap={reply.author ? () => onProfile(reply.author!.id) : undefined}>
             {replyName ?? 'Original message was deleted'}
           </text>
           <BotTag s={s} u={reply.author} />
@@ -1479,20 +1512,22 @@ function MsgGroupView({ ctx, author, msgs, onProfile }: { ctx: MsgCtx; author: S
         </view>
       ) : null}
       <view className="SbGroupRow">
-        <view className="SbGroupAvatar" bindtap={() => onProfile(author.id)}>
-          <Avatar id={author.id} label={name} src={s.images[`u:${author.id}`]} size={34} />
-        </view>
         <view className="SbGroupMain">
           <view className="SbGroupHead">
-            <text className="SbAuthor L1" style={{ color: color ?? p.text }} text-maxline="1" bindtap={() => onProfile(author.id)}>
+            <text className={`SbAuthor L1${inkClass(ink)}`} style={ink ?? { color: p.text }} text-maxline="1" bindtap={() => onProfile(author.id)}>
               {name}
             </text>
+            <RoleMark s={s} role={iconRole(guild, mem)} />
             <BotTag s={s} u={author} />
             <text className="SbTime">{timeLabel(first.ts)}</text>
           </view>
           {msgs.map((m) => (
             <Line key={m.key} m={m} ctx={ctx} />
           ))}
+        </view>
+        {/* After the messages, which reach under it. */}
+        <view className="SbGroupAvatar" bindtap={() => onProfile(author.id)}>
+          <Avatar id={author.id} label={name} src={s.images[`u:${author.id}`]} size={34} />
         </view>
       </view>
     </view>
@@ -2006,6 +2041,7 @@ function SbConvoView({
   // Files for the next message, and what is open above the box: the + menu, emoji or GIFs.
   const [files, setFiles] = useState<Draft[]>(preview.includes('sbtray') ? PREVIEW_FILES : []);
   const [panel, setPanel] = useState<'plus' | 'emoji' | 'gif' | null>(preview.includes('sbplus') ? 'plus' : preview.includes('sbgifs') ? 'gif' : preview.includes('sbwrite') ? 'emoji' : null);
+  useBackClose(!!panel || !!emojiFor, () => (setPanel(null), setEmojiFor(null)));
   const [poll, setPoll] = useState(preview.includes('sbpoll'));
   const pollP = usePresence(poll);
   // They float over the messages, just above the box, so opening one doesn't move the chat.
@@ -2510,7 +2546,7 @@ function MemberRowView({ s, guild, e, index, onTap }: { s: SbState; guild: SbGui
   const { hover, pressed, bind } = useHover();
   const uid = e.member.user.id;
   const away = e.status === 'offline';
-  const color = roleColor(guild, e.member);
+  const ink = nameInk(guild, e.member);
   const name = e.member.nick || userName(e.member.user);
   const note = away ? null : s.activity[uid];
   return (
@@ -2523,9 +2559,11 @@ function MemberRowView({ s, guild, e, index, onTap }: { s: SbState; guild: SbGui
       <Avatar id={uid} label={name} src={s.images[`u:${uid}`]} size={34} show={showOf(e.status)} halo />
       <view className="SbMemberText">
         <view className="SbNameRow">
-          <text className="SbMemberName L1" style={{ color: color ?? p.text }} text-maxline="1">
+          <text className={`SbMemberName L1${inkClass(ink)}`} style={ink ?? { color: p.text }} text-maxline="1">
             {name}
           </text>
+          {guild.owner_id === uid ? <Crown /> : null}
+          <RoleMark s={s} role={iconRole(guild, e.member)} />
           <BotTag s={s} u={e.member.user} />
         </view>
         {note ? (
@@ -2592,7 +2630,7 @@ function MemberPanelView({
           <view className="SbOnline">
             <view className="StateDot" style={{ backgroundColor: p.ok }} />
             <text className="PanelCount">
-              {online} online · {list.memberCount}
+              {`${num(online)}${onlineAll(list) ? '' : '+'} online · ${num(list.memberCount)}`}
             </text>
           </view>
         ) : null}
@@ -2611,7 +2649,7 @@ function MemberPanelView({
               <view key={g.id} className="MemberSection">
                 <view className="SbMemberHead" bindtap={() => setShut({ ...shut, [key]: !closed })}>
                   <text className="MemberSectionLabel SbMemberLabel L1" text-maxline="1">
-                    {g.label.toUpperCase()} — {g.count}
+                    {`${g.label.toUpperCase()} — ${num(g.count)}`}
                   </text>
                   <view className={`SectionChevron ${closed ? 'SectionChevron-closed' : ''}`}>
                     <Icon name="chevronDown" color={p.text3} size={11} />
@@ -2627,7 +2665,7 @@ function MemberPanelView({
         {more ? (
           <view className="SbMembersMore">
             <text className="SectionEmpty SbMembersMoreText">
-              Showing {list!.entries.length} of {list!.memberCount} members.
+              {`Showing ${num(list!.entries.length)} of ${num(list!.memberCount)} members.`}
             </text>
             {asked === list!.next ? (
               <Spinner size={12} />
@@ -2709,6 +2747,8 @@ function ProfileCard({
   const mayNick = !!guild && !!member && (isMe ? can(s, guild, null, P.CHANGE_NICKNAME) || can(s, guild, null, P.MANAGE_NICKNAMES) : outranks && can(s, guild, null, P.MANAGE_NICKNAMES));
   const timedOut = !!member?.timed_out_until && member.timed_out_until > Date.now();
   const perms = guild && member ? memberPerms(guild, cur.userId, member.roles) : null;
+  const badges = d ? profileBadges(d) : [];
+  const ink = nameInk(guild, member ?? undefined);
   const mutual = isMe ? [] : (d?.mutual_guilds ?? []).map((id) => s.guilds.find((g) => g.id === id)).filter((g): g is SbGuild => !!g);
   const mutualShown = allMutual ? mutual : mutual.slice(0, 4);
   return (
@@ -2727,9 +2767,10 @@ function ProfileCard({
         </view>
         <view className="SbProfileBody">
           <view className="SbNameRow">
-            <text className="SbProfileName" text-maxline="2">
+            <text className={`SbProfileName${inkClass(ink)}`} style={ink ?? undefined} text-maxline="2">
               {name}
             </text>
+            {guild && guild.owner_id === cur.userId ? <Crown size={17} /> : null}
             <BotTag s={s} u={u} />
           </view>
           <text className="SbProfileUser L1" text-maxline="1">
@@ -2737,6 +2778,22 @@ function ProfileCard({
             {d?.pronouns ? ` · ${d.pronouns}` : ''}
             {rel === REL.FRIEND ? ' · Friend' : rel === REL.BLOCKED ? ' · Blocked' : ''}
           </text>
+          {badges.length ? (
+            <view className="SbBadges">
+              {badges.map((b) => (
+                <view key={b.id} className={`SbBadge ${mo('enter-fade')}`} accessibility-element accessibility-label={`Badge: ${b.description}`}>
+                  {b.icon && s.images[`b:${b.icon}`] ? (
+                    <image src={s.images[`b:${b.icon}`]} mode="aspectFit" className="SbBadgeImg" />
+                  ) : (
+                    <Icon name={b.id === 'flag0' || b.id === 'flag18' ? 'shield' : 'sparkle'} color={p.accent} size={13} />
+                  )}
+                  <text className="SbBadgeText L1" text-maxline="1">
+                    {b.description}
+                  </text>
+                </view>
+              ))}
+            </view>
+          ) : null}
           <view className="SbProfileStatus">
             <view className="StateDot" style={{ backgroundColor: status === 'online' ? p.ok : status === 'idle' ? p.away : status === 'dnd' ? p.dnd : p.text3 }} />
             <text className="SbProfileStatusText" text-maxline="2">
@@ -2778,8 +2835,9 @@ function ProfileCard({
                         <Icon name="x" color={r.color ? hex(r.color) : p.text2} size={10} stroke={2.4} />
                       </view>
                     ) : (
-                      <view className="SbRoleDot" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
+                      <view className="SbRoleDot" style={r.color ? rolePaint(r) : { backgroundColor: p.text3 }} />
                     )}
+                    <RoleMark s={s} role={r} />
                     <text className="SbRoleName L1" text-maxline="1">
                       {r.name}
                     </text>
@@ -3132,8 +3190,15 @@ function ServerSheet({
   const owner = guild.owner_id ? s.users[guild.owner_id] ?? s.members[guild.id]?.[guild.owner_id]?.user : undefined;
   const mine = s.me ? s.members[guild.id]?.[s.me.id] : undefined;
   const list = s.lists[guild.id];
-  const counts = new Map<string, number>();
-  for (const e of list?.entries ?? []) for (const r of e.member.roles) counts.set(r, (counts.get(r) ?? 0) + 1);
+  const total = memberTotal(s, guild);
+  // The instance counts members and roles for this sheet; what was loaded of the list stands in on ones that can't.
+  useEffect(() => {
+    if (s.conn !== 'online') return;
+    command({ type: 'sb_role_counts', guild_id: guild.id });
+    if (guild.owner_id && !owner) command({ type: 'sb_profile', user_id: guild.owner_id, guild_id: guild.id });
+  }, [guild.id]);
+  const counts = new Map<string, number>(Object.entries(s.roleCounts[guild.id] ?? {}));
+  if (!counts.size && list && list.entries.length >= list.memberCount) for (const e of list.entries) for (const r of e.member.roles) counts.set(r, (counts.get(r) ?? 0) + 1);
   const banner = s.images[`gb:${guild.id}`];
   const save = () => {
     const name = form.current.name.trim();
@@ -3161,7 +3226,7 @@ function ServerSheet({
               {guild.name}
             </text>
             <text className="SbProfileUser L1" text-maxline="1">
-              {list?.memberCount ?? guild.member_count ?? '?'} members · created {dateLabel(snowflakeMs(guild.id))}
+              {total === null ? '' : `${num(total)} ${total === 1 ? 'member' : 'members'} · `}created {dateLabel(snowflakeMs(guild.id))}
             </text>
           </view>
         </view>
@@ -3210,7 +3275,10 @@ function ServerSheet({
           <view className="WelcomeFacts SbServerFacts">
             <view className="Fact">
               <text className="FactLabel">OWNER</text>
-              <text className="FactValue">{owner ? userName(owner) : guild.owner_id ? 'someone not loaded yet' : 'none'}</text>
+              <view className="SbNameRow SbOwner">
+                {guild.owner_id ? <Crown /> : null}
+                <text className="FactValue">{owner ? memberName(s, guild.id, owner) : guild.owner_id ? 'someone not loaded yet' : 'none'}</text>
+              </view>
             </view>
             <view className="Fact">
               <text className="FactLabel">ROLES</text>
@@ -3272,12 +3340,13 @@ function ServerSheet({
             .filter((r) => r.id !== guild.id)
             .map((r) => (
               <view key={r.id} className={`SbRoleRow ${manageRoles ? 'SbRoleRow-tap' : ''}`} bindtap={manageRoles ? () => setRoleId(r.id) : undefined}>
-                <view className="SbRoleDotBig" style={{ backgroundColor: r.color ? hex(r.color) : p.text3 }} />
-                <text className="SbRoleRowName L1" style={r.color ? { color: hex(r.color) } : undefined} text-maxline="1">
+                <view className="SbRoleDotBig" style={r.color ? rolePaint(r) : { backgroundColor: p.text3 }} />
+                <text className={`SbRoleRowName L1${r.blend?.length ? ' Glow' : ''}`} style={r.color ? roleInk(r) : undefined} text-maxline="1">
                   {r.name}
                 </text>
+                <RoleMark s={s} role={r} />
                 {r.hoist ? <text className="MemberTag">listed separately</text> : null}
-                {list ? <text className="SbRoleCount">{counts.get(r.id) ?? 0}</text> : null}
+                {counts.size ? <text className="SbRoleCount">{num(counts.get(r.id) ?? 0)}</text> : null}
                 {manageRoles ? <Icon name="chevronRight" color={p.text3} size={13} /> : null}
               </view>
             ))}
@@ -3940,7 +4009,7 @@ function SbShellView({
               onAskThread={(channelId, m) => setThreadAsk({ channelId, m })}
               claim={gestures ? claim : undefined}
               replyHook={replyHook}
-              onCall={s.dms.some((d) => d.id === convoId) ? () => (s.call?.channelId === convoId ? setCallOpen(true) : ctl.join(null, s.dms.find((d) => d.id === convoId)!)) : undefined}
+              onCall={s.dms.some((d) => d.id === convoId && !isSelfDm(d, s.me?.id)) ? () => (s.call?.channelId === convoId ? setCallOpen(true) : ctl.join(null, s.dms.find((d) => d.id === convoId)!)) : undefined}
               onNotify={() => (activeGuild && s.active ? setNotifyFor({ guildId: activeGuild.id, channelId: s.active }) : s.active && onToggleCollapsed(`m:${s.active}`))}
             />
           ) : s.view === HOME ? (

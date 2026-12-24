@@ -45,16 +45,20 @@ The full list, with limits. What has and hasn't been tried on real servers is in
   and Administrator see everything; a timeout makes channels read-only). Channels you
   can't view are hidden, and channels you can't post in show a notice instead of the
   composer. While your roles are still unknown nothing is hidden.
-- **People:** author names in their highest role colour (nicknames first); a member
+- **People:** author names in their highest role colour (nicknames first), with the
+  role's gradient and a soft glow when it has more than one colour, and its icon beside
+  the name; a crown on the server's owner; a member
   sidebar grouped the way Discord-style clients do it (highest hoisted role, Online,
   Offline), with collapsible sections, a status ring around each picture (green online,
   amber idle, red do not disturb, none and dimmed when offline) and custom statuses.
   Arkta groups the list itself from live presence updates (Spacebar's own grouping
   makes groups for every role and leaves role headings with nobody under them), loads
-  300 members at a time and fetches more as you scroll. Arkta tells the instance it is
+  300 members at a time and fetches more as you scroll. The member count is the one the
+  instance counted when the list loaded, and joins and leaves are followed from there; a
+  **+** after the online count means more people online are still to load. Arkta tells the instance it is
   online when it connects, so other people see you online;
-  click a name or avatar for a profile card (banner, bio, pronouns, member-since dates,
-  roles) with a *Message* button that opens a DM.
+  click a name or avatar for a profile card (badges, banner, bio, pronouns, member-since
+  dates, roles) with a *Message* button that opens a DM.
 - **Messages:** text with mentions, role mentions, channel links and timestamps shown as
   names; markdown (bold, italics, underline, strikethrough, spoilers, inline code and
   code blocks, quotes, headers, `-#` small text, lists, links; a masked link asks before
@@ -92,8 +96,8 @@ The full list, with limits. What has and hasn't been tried on real servers is in
 - **Servers:** the green **+** in the rail joins a server by invite link or code, or
   creates your own. With Manage Channels, a gear on each channel and category (rename,
   topic, delete) and a **+** per category (text, announcement or category).
-- **Roles:** with Manage Roles, *Server settings → Roles* creates, renames, recolours,
-  hoists and deletes roles and toggles 14 common permissions; you can't edit roles at
+- **Roles:** with Manage Roles, *Server settings → Roles* creates, renames, recolours
+  (one colour, a gradient of two, or three), hoists and deletes roles and toggles 14 common permissions; you can't edit roles at
   or above your own highest role (the server enforces the same). Profile cards let you
   give or take roles.
 - **Threads:** start one from a message; threads appear under their channel and open
