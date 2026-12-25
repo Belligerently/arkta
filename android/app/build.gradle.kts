@@ -19,8 +19,8 @@ android {
         // 34, not 35+: avoids Android 15's forced edge-to-edge, so
         // windowSoftInputMode=adjustResize keeps the composer above the keyboard.
         targetSdk = 34
-        versionCode = 27
-        versionName = "0.6.5-alpha"
+        versionCode = 28
+        versionName = "0.6.6-alpha"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")

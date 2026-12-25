@@ -611,6 +611,21 @@ function putMember(s: SbState, m: SbMember): SbState {
   return withUsers({ ...s, members: { ...s.members, [m.guild_id]: { ...g, [m.user.id]: m } } }, [m.user]);
 }
 
+/** Many at once: each list is copied one time, not once per person. */
+function putMembers(s: SbState, list: SbMember[]): SbState {
+  if (!list.length) return s;
+  const members = { ...s.members };
+  const own = new Set<string>();
+  for (const m of list) {
+    if (!own.has(m.guild_id)) {
+      own.add(m.guild_id);
+      members[m.guild_id] = { ...members[m.guild_id] };
+    }
+    members[m.guild_id][m.user.id] = m;
+  }
+  return withUsers({ ...s, members }, list.map((m) => m.user));
+}
+
 function merge(list: SbMsg[], add: SbMsg[]): SbMsg[] {
   const byId = new Map<string, SbMsg>();
   const rest: SbMsg[] = [];
@@ -704,7 +719,7 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       // Shown from the last session's copy: the app opens signed in while it still connects.
       const early = ev.cached ? { signedIn: true, busy: false, loginError: '' } : {};
       let n: SbState = { ...s, ...early, cached: !!ev.cached, me: ev.user, guilds: ev.guilds, dms: ev.dms, view, lists: {}, voice: {}, relationships, chans, pings, notify };
-      for (const m of ev.members ?? []) n = putMember(n, m);
+      n = putMembers(n, ev.members ?? []);
       return withUsers(n, [ev.user, ...ev.dms.flatMap((d) => d.recipients), ...(ev.relationships ?? []).map((r) => r.user)]);
     }
     case 'sb_settings': {
@@ -838,8 +853,8 @@ function onEvent(s: SbState, ev: SbEvent | Extract<BackendEvent, { type: 'error'
       };
       const presence = { ...n.presence };
       const activity = { ...n.activity };
+      n = putMembers(n, ev.entries.map((e) => e.member));
       for (const e of ev.entries) {
-        n = putMember(n, e.member);
         presence[e.member.user.id] = e.status;
         if (e.activity) activity[e.member.user.id] = e.activity;
         else delete activity[e.member.user.id];
@@ -2071,6 +2086,19 @@ function relative(diff: number): string {
   return diff >= 0 ? `in ${what}` : `${what} ago`;
 }
 
+/** The names of a server's channels and roles, by id. Kept with the server: a changed one is a new object. */
+const names = new WeakMap<SbGuild, { chans: Map<string, string>; roles: Map<string, string> }>();
+function namesIn(g: SbGuild) {
+  let n = names.get(g);
+  if (!n) {
+    n = { chans: new Map(), roles: new Map() };
+    for (const c of g.channels ?? []) if (c.name) n.chans.set(c.id, c.name);
+    for (const r of g.roles ?? []) n.roles.set(r.id, r.name);
+    names.set(g, n);
+  }
+  return n;
+}
+
 /** Message text in pieces, with `<@id>`, `<#id>`, `<@&id>`, times and custom emoji made readable. */
 export function readableParts(
   content: string,
@@ -2078,16 +2106,26 @@ export function readableParts(
   authors: SbUser[] = [],
   guildId?: string | null
 ): TextPart[] {
-  const users = new Map<string, SbUser>(Object.entries(s.users ?? {}));
-  for (const u of authors) users.set(u.id, u);
-  for (const d of s.dms) for (const u of d.recipients) users.set(u.id, u);
-  if (s.me) users.set(s.me.id, s.me);
-  const chans = new Map<string, string>();
-  const roles = new Map<string, string>();
-  for (const g of s.guilds) {
-    for (const c of g.channels ?? []) if (c.name) chans.set(c.id, c.name);
-    for (const r of g.roles ?? []) roles.set(r.id, r.name);
-  }
+  // Looked up only for what the text names. This runs for every piece of text on every redraw:
+  // tables of everyone and every channel, made each time, took most of the time a channel needed to open.
+  const user = (id: string): SbUser | undefined => {
+    if (s.me?.id === id) return s.me;
+    // From the end: the latest message has someone's latest name.
+    const latest = (list: SbUser[]) => {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i].id === id) return list[i];
+    };
+    for (let i = s.dms.length - 1; i >= 0; i--) {
+      const u = latest(s.dms[i].recipients);
+      if (u) return u;
+    }
+    return latest(authors) ?? s.users?.[id];
+  };
+  const named = (id: string, of: 'chans' | 'roles'): string | undefined => {
+    for (const g of s.guilds) {
+      const name = namesIn(g)[of].get(id);
+      if (name) return name;
+    }
+  };
   const me = s.me?.id;
   const myRoles = guildId && me ? s.members?.[guildId]?.[me]?.roles ?? [] : [];
   const out: TextPart[] = [];
@@ -2098,15 +2136,16 @@ export function readableParts(
     else out.push({ text: t });
   };
   let at = 0;
+  let who: SbUser | undefined;
   TOKENS.lastIndex = 0;
   for (let x = TOKENS.exec(content); x; x = TOKENS.exec(content)) {
     // @everyone inside a word or code (`x@everyone`) stays text.
     if (x[8] && x.index > 0 && /[\w`]/.test(content[x.index - 1])) continue;
     plain(content.slice(at, x.index));
     at = x.index + x[0].length;
-    if (x[1]) out.push({ text: `@${users.has(x[1]) ? userName(users.get(x[1])) : 'someone'}`, kind: 'user', id: x[1], me: x[1] === me });
-    else if (x[2]) out.push({ text: `#${chans.get(x[2]) ?? 'channel'}`, kind: 'chan', id: x[2] });
-    else if (x[3]) out.push({ text: `@${roles.get(x[3]) ?? 'role'}`, kind: 'role', id: x[3], me: myRoles.includes(x[3]) });
+    if (x[1]) out.push({ text: `@${(who = user(x[1])) ? userName(who) : 'someone'}`, kind: 'user', id: x[1], me: x[1] === me });
+    else if (x[2]) out.push({ text: `#${named(x[2], 'chans') ?? 'channel'}`, kind: 'chan', id: x[2] });
+    else if (x[3]) out.push({ text: `@${named(x[3], 'roles') ?? 'role'}`, kind: 'role', id: x[3], me: myRoles.includes(x[3]) });
     else if (x[4]) plain(stamp(Number(x[4]), x[5] || 'f'));
     else if (x[6]) out.push({ text: `:${x[6]}:`, kind: 'emoji', id: x[7] });
     else if (x[9]) out.push({ text: `/${x[9]}`, kind: 'command' });

@@ -1047,18 +1047,39 @@ export interface Row {
   roomStatus?: Room['status'];
 }
 
+/**
+ * The first entry with each address, by address. Kept with the list: a changed list is a new one.
+ * The chat list asks for every chat on every change, so going through all contacts each time adds up.
+ */
+function byAddress<T extends object>(kept: WeakMap<T[], Map<string, T>>, list: T[], address: (x: T) => string): Map<string, T> {
+  let m = kept.get(list);
+  if (!m) {
+    m = new Map();
+    for (const x of list) {
+      const a = address(x);
+      if (!m.has(a)) m.set(a, x);
+    }
+    kept.set(list, m);
+  }
+  return m;
+}
+const contactMaps = new WeakMap<Contact[], Map<string, Contact>>();
+const bookmarkMaps = new WeakMap<Bookmark[], Map<string, Bookmark>>();
+const contactOf = (s: State, jid: string) => byAddress(contactMaps, s.contacts, (c) => bare(c.jid)).get(jid);
+const bookmarkOf = (s: State, room: string) => byAddress(bookmarkMaps, s.bookmarks, (b) => b.room).get(room);
+
 export function displayName(s: State, jid: string): string {
   if (isPm(jid)) {
     const i = jid.indexOf('/');
     return `${jid.slice(i + 1)} (${roomTitle(s, jid.slice(0, i))})`;
   }
-  const c = s.contacts.find((x) => bare(x.jid) === jid);
+  const c = contactOf(s, jid);
   return c?.name || jid.split('@')[0];
 }
 
 export function roomTitle(s: State, id: string): string {
   const r = s.rooms[id];
-  const b = s.bookmarks.find((x) => x.room === id);
+  const b = bookmarkOf(s, id);
   return r?.name || b?.name || id.split('@')[0];
 }
 
@@ -1081,7 +1102,7 @@ export function rows(s: State, filter: 'all' | 'dm' | 'room', query: string): Ro
       const r = s.rooms[id];
       preview = r?.status === 'joined' ? r.subject || 'No messages yet' : r?.status === 'joining' ? 'Joining…' : 'Not joined';
     } else {
-      const c = s.contacts.find((x) => bare(x.jid) === id);
+      const c = contactOf(s, id);
       preview = s.typing[id] ? 'typing…' : c?.pending ? 'Contact request sent' : s.presence[id]?.status || id;
     }
     out.push({
